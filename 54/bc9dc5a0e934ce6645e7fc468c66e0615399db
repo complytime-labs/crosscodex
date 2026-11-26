@@ -1,0 +1,19 @@
+internal/catalog/testdata/ingestion/README.md
+  s_99391fc011fbaf::t_fd997422487b44 61-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "54bc9dc5a0e934ce6645e7fc468c66e0615399db",
+  "prompts": {},
+  "sessions": {
+    "s_99391fc011fbaf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3097b112-8340-40e4-a465-971d1af83b18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
