@@ -1,0 +1,23 @@
+internal/catalog/ingestion_adapter.go
+  s_99391fc011fbaf::t_613f96bd62c70a 71-76,84-86,299-303
+internal/catalog/ingestion_adapter_bdd_test.go
+  s_99391fc011fbaf::t_0d7a5249a3746d 1049-1082
+internal/catalog/ingestion_parse_bdd_test.go
+  s_99391fc011fbaf::t_838eddf9b0629c 14,771-783,794-832
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c0bea194140e8cb51332885d63401b6e66d9b412",
+  "prompts": {},
+  "sessions": {
+    "s_99391fc011fbaf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3097b112-8340-40e4-a465-971d1af83b18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
