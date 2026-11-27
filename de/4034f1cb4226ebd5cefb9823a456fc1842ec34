@@ -1,0 +1,40 @@
+internal/catalog/testdata/ingestion/README.md
+  s_99391fc011fbaf::t_fd997422487b44 61-64
+README.md
+  s_99391fc011fbaf::t_f55b1016625881 19-20
+api/proto/crosscodex/v1/catalog.proto
+  s_99391fc011fbaf::t_dd25c01bc834c6 117-123
+docs/dev/attestation.md
+  s_99391fc011fbaf::t_b2c02981b3ec74 326
+internal/catalog/ingestion_adapter.go
+  s_99391fc011fbaf::t_5531865c11dd09 122-125,446-448
+  s_99391fc011fbaf::t_613f96bd62c70a 71-76,84-86,299-303
+internal/catalog/ingestion_adapter_bdd_test.go
+  s_99391fc011fbaf::t_943b9bab8cf934 951-962
+  s_99391fc011fbaf::t_0d7a5249a3746d 1049-1082
+internal/catalog/ingestion_parse_bdd_test.go
+  s_99391fc011fbaf::t_6fd15d18591974 763-770,784-793,833-843
+  s_99391fc011fbaf::t_838eddf9b0629c 14,771-783,794-832
+internal/catalog/service.go
+  s_99391fc011fbaf::t_968c0eb5e8a13c 553-563
+internal/gateway/document.go
+  s_99391fc011fbaf::t_d00cf53e792828 187-191
+internal/gateway/document_attestation_bdd_test.go
+  s_99391fc011fbaf::t_b39c8aa132a09b 211-234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "de4034f1cb4226ebd5cefb9823a456fc1842ec34",
+  "prompts": {},
+  "sessions": {
+    "s_99391fc011fbaf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3097b112-8340-40e4-a465-971d1af83b18",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
