@@ -1,0 +1,29 @@
+internal/catalog/ingestion_parse_bdd_test.go
+  s_2115f25b8b8cc3::t_5a8cbc6e48c9d0 83,184,216,235,253,374,394
+  s_2115f25b8b8cc3::t_e90d9c5f0b2622 148,298,315,322,333,354,411,454,557,576,755,758,760,770
+  s_2115f25b8b8cc3::t_c32c007771fdec 262,268
+cmd/crosscodex/embedded.go
+  s_2115f25b8b8cc3::t_e9238bb0383369 665
+internal/catalog/service.go
+  s_2115f25b8b8cc3::t_c32c007771fdec 55,65,355
+internal/catalog/structuring.go
+  s_2115f25b8b8cc3::t_c32c007771fdec 22-25,27-29,31
+cmd/crosscodexd/bootstrap.go
+  s_2115f25b8b8cc3::t_e9238bb0383369 413
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1dba31bbe50e9993c8530ccea57861ee186a804f",
+  "prompts": {},
+  "sessions": {
+    "s_2115f25b8b8cc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e35e720-04fe-4c22-9422-6470efa48c1b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
