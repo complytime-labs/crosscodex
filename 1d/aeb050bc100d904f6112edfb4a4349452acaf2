@@ -1,0 +1,23 @@
+internal/catalog/ingestion_parse_bdd_test.go
+  s_2115f25b8b8cc3::t_fcb9d52db58d96 271-273,275
+  s_2115f25b8b8cc3::t_0177c940c37fd6 274
+  s_2115f25b8b8cc3::t_68bc55c2e0f317 462,479,494,503,515,539,587,610,626,652,666,701,725,735,746
+internal/catalog/service.go
+  s_2115f25b8b8cc3::t_68bc55c2e0f317 357
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1daeb050bc100d904f6112edfb4a4349452acaf2",
+  "prompts": {},
+  "sessions": {
+    "s_2115f25b8b8cc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e35e720-04fe-4c22-9422-6470efa48c1b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
