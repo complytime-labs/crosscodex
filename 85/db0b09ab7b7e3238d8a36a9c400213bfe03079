@@ -1,0 +1,29 @@
+pkg/oscal/doc.go
+  s_2115f25b8b8cc3::t_836fc7bf00143f 1,7,13-14
+internal/analyzer/embedding/text.go
+  s_2115f25b8b8cc3::t_836fc7bf00143f 20
+pkg/oscal/text.go
+  s_2115f25b8b8cc3::t_990f295d4a9faa 23-24
+internal/analyzer/embedding/embedding_bdd_test.go
+  s_2115f25b8b8cc3::t_836fc7bf00143f 81
+pkg/oscal/buildtree.go
+  s_2115f25b8b8cc3::t_836fc7bf00143f 8
+pkg/config/types.go
+  s_2115f25b8b8cc3::t_836fc7bf00143f 418
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "85db0b09ab7b7e3238d8a36a9c400213bfe03079",
+  "prompts": {},
+  "sessions": {
+    "s_2115f25b8b8cc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e35e720-04fe-4c22-9422-6470efa48c1b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
