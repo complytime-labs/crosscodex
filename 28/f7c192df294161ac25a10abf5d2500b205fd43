@@ -1,0 +1,46 @@
+internal/catalog/service.go
+  s_2115f25b8b8cc3::t_13110a4187c3fd 65
+internal/catalog/ingestion_adapter_bdd_test.go
+  s_2115f25b8b8cc3::t_815ddcbed99df8 830-831,833,835-836,907,913,934,937-938,951,954-958,962-963,1025
+  s_2115f25b8b8cc3::t_670fd1bc7a660c 122-125,130,138,140,146
+  s_2115f25b8b8cc3::t_ff5fcd8aa07238 232,266-276
+  s_2115f25b8b8cc3::t_05c569bc81f169 231,233-263
+  s_2115f25b8b8cc3::t_8f21a8f51431d7 302,323,338,351,438,440-441,485,516,535,604,622,638,650,746,781,906,936,953,1016
+  s_2115f25b8b8cc3::t_a18842a6151302 886,891,912,968,996
+  s_2115f25b8b8cc3::t_9cbe91dd122bd6 99,101,103-107
+  s_2115f25b8b8cc3::t_30ea0d2e9e6166 277
+internal/catalog/ingestion_parse_bdd_test.go
+  s_2115f25b8b8cc3::t_52e90bb5e0bc1a 582
+  s_2115f25b8b8cc3::t_be95b3024a20cd 22,28-35,37-41,43,97-110,139-142,146,148-163,165-169,172-202,204-207,209-210,212-219,222,226-229,232,258-259,367,463,490,520,538,540,553,572-574,576,578-581,583-584,592,618,632,667,691,701,712,734
+  s_2115f25b8b8cc3::t_c100ae71d6b1ca 422
+internal/catalog/ingestion_adapter_property_test.go
+  s_2115f25b8b8cc3::t_2310b17e1b8e20 7,17-41,64,77-85,89-97,105,114-116,124,129,131-135,139-141,143-144,146-172,232
+internal/catalog/structuring.go
+  s_2115f25b8b8cc3::t_83aa5cb067aa67 5,28,35-46,49-59,61-64,67,70-75,77,81,87,89,91,93-97,99-100,103-104,109,118-119,121-123
+internal/catalog/catalog_fuzz_test.go
+  s_2115f25b8b8cc3::t_284cdd5f726bc5 81,94,98
+cmd/crosscodex/catalog_content_hash_bdd_test.go
+  s_2115f25b8b8cc3::t_9275a1971813c8 29,50-58
+  s_2115f25b8b8cc3::t_af382ca8fb9625 59-61
+internal/catalog/ingestion_adapter.go
+  s_2115f25b8b8cc3::t_1215a40f534371 18-25,65-70,95-96,100-102
+  s_2115f25b8b8cc3::t_59f47ca97928ee 103-106
+  s_2115f25b8b8cc3::t_52416c7922192b 396,406-414,515-518,521-524
+  s_2115f25b8b8cc3::t_3e8965f4c21c91 422,425,429,432,435,441,456,463,479,484,487,491,495,498-499
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "28f7c192df294161ac25a10abf5d2500b205fd43",
+  "prompts": {},
+  "sessions": {
+    "s_2115f25b8b8cc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e35e720-04fe-4c22-9422-6470efa48c1b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
