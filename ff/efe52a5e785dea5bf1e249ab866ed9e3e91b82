@@ -1,0 +1,23 @@
+pkg/config/knownkeys.go
+  s_bdee2de868d436::t_8ab954790f3c6c 23
+pkg/config/knownkeys_bdd_test.go
+  s_bdee2de868d436::t_668c65d0344e6e 22-24,192-193,196-245
+pkg/config/types.go
+  s_bdee2de868d436::t_6e425cf8c257a2 383,395
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ffefe52a5e785dea5bf1e249ab866ed9e3e91b82",
+  "prompts": {},
+  "sessions": {
+    "s_bdee2de868d436": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-aea21db3ebc1875b3",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
