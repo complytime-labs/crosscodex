@@ -380,7 +380,7 @@ type ObservabilityMetricsConfig struct {
 	Interval string `yaml:"interval" json:"interval"`
 }
 
-// CatalogConfig configures the catalog parsing and structuring pipeline.
+// CatalogConfig configures how catalog content is parsed.
 //
 // Every field is global-only: there is no tenant_overrides map. Catalog
 // parsing has no tenant overrides (the parser is built once per process at
@@ -392,31 +392,7 @@ type CatalogConfig struct {
 	// oscal.DecomposeStatements). The default is ["statement"]. At least one
 	// name is required, and each must be an OSCAL token. Wired to
 	// oscal.WithRequirementPartNames in the daemon and the embedded service.
-	RequirementPartNames []string          `yaml:"requirement_part_names" json:"requirement_part_names"`
-	Structuring          StructuringConfig `yaml:"structuring" json:"structuring"`
-}
-
-// StructuringConfig configures document-to-OSCAL structuring behavior.
-type StructuringConfig struct {
-	SectionPattern     string   `yaml:"section_pattern" json:"section_pattern"`
-	Decompose          bool     `yaml:"decompose" json:"decompose"`
-	MinDecomposeWords  int      `yaml:"min_decompose_words" json:"min_decompose_words"`
-	FilterByKeywords   bool     `yaml:"filter_by_keywords" json:"filter_by_keywords"`
-	Keywords           []string `yaml:"keywords" json:"keywords"`
-	ChunkChars         int      `yaml:"chunk_chars" json:"chunk_chars"`
-	MaxValidationChars int      `yaml:"max_validation_chars" json:"max_validation_chars"`
-	AllowedFormats     []string `yaml:"allowed_formats" json:"allowed_formats"`
-	MaxHeadingRepeats  int      `yaml:"max_heading_repeats" json:"max_heading_repeats"`
-	// PrintArtifactPatterns are regular expressions (RE2, compiled with the
-	// multiline flag so ^ and $ anchor at line boundaries) whose matches are
-	// removed from the titles and text of controls structured from a
-	// document; they never apply to OSCAL imports or search queries. Each
-	// publisher prints its own running headers, footers and file paths, so
-	// none are built in: the default is [] (no clean-up). A pattern may
-	// remove a whole line (end it with $\n?) or a span within one. A text
-	// the patterns would leave blank is kept whole. A pattern that matches
-	// empty text is rejected. Feeds oscal.StructureOptions.PrintArtifactPatterns.
-	PrintArtifactPatterns []string `yaml:"print_artifact_patterns" json:"print_artifact_patterns"`
+	RequirementPartNames []string `yaml:"requirement_part_names" json:"requirement_part_names"`
 }
 
 // AttestationConfig configures in-toto attestation generation and verification.

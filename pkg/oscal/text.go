@@ -20,8 +20,8 @@ var (
 // CleanForEmbedding strips artifacts before embedding generation. It runs on
 // every catalog and on search queries, so it removes only markup, never
 // publisher print artefacts: those are stripped from document-derived text
-// alone (StructureOptions.PrintArtifactPatterns), since an OSCAL statement is
-// often a single line that a line-deleting pattern would erase.
+// alone (stripped by crosscodex-ingestion, not here), since an OSCAL statement
+// is often a single line that a line-deleting pattern would erase.
 //
 // Operations applied in order:
 //  1. Strip OSCAL templates: \{\{[^}]*\}\} → empty

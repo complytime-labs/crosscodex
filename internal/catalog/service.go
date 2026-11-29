@@ -52,8 +52,7 @@ type Service struct {
 	retireOps         metric.Int64Counter
 	retiredVersions   metric.Int64Counter
 	retireDuration    metric.Int64Histogram
-	structurer        oscal.Structurer
-	structureOpts     oscal.StructureOptions
+	ingestionImport   bool
 	structuredTotal   metric.Int64Counter
 }
 
@@ -63,7 +62,7 @@ type ServiceOption func(*Service)
 // NewService creates a new CatalogService with the given options.
 // Required: WithParser, WithStore, WithStorage.
 // Optional: WithAssembler, WithVectorDB, WithEmbedder, WithBus, WithRetention,
-// WithStructurer, WithStructuring, WithTracer, WithMeter, WithLogger.
+// WithIngestionImport, WithTracer, WithMeter, WithLogger.
 func NewService(opts ...ServiceOption) *Service {
 	s := &Service{
 		logger: slog.Default(),
@@ -353,9 +352,9 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 			}
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("parse OSCAL: %v", err))
 		}
-	case s.structurer != nil && req.Msg.GetFormat() != crosscodexv1.CatalogFormat_CATALOG_FORMAT_GEMARA && IsIngestionOutput(data):
+	case s.ingestionImport && req.Msg.GetFormat() != crosscodexv1.CatalogFormat_CATALOG_FORMAT_GEMARA && IsIngestionOutput(data):
 		// Auto-detected crosscodex-ingestion output: a converted document.
-		// Without a structurer (ingestion.address unset) the same JSON is a
+		// Without ingestion import (ingestion.address unset) the same JSON is a
 		// caller's upload, not conversion output, and takes the default.
 		var cerr *connect.Error
 		tree, ingestionMeta, cerr = s.structureIngestion(ctx, prov, req.Msg.GetDocumentId(), req.Msg.GetIngestionMapping(), data)

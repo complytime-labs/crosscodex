@@ -220,17 +220,17 @@ var _ = Describe("AssembleMessages", func() {
 })
 
 var _ = Describe("Embedded Defaults", func() {
-	It("loads all four default prompts", func() {
+	It("loads the classify and enrichment default prompts", func() {
 		specs, err := prompt.ExportLoadEmbeddedDefaults()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(specs).To(HaveKey("section-detect"))
-		Expect(specs).To(HaveKey("structured-extract"))
 		Expect(specs).To(HaveKey("enrichment"))
 		Expect(specs).To(HaveKey("classify"))
-		Expect(specs["section-detect"].Version).To(Equal("1.0.0"))
-		Expect(specs["section-detect"].Templates.System).NotTo(BeEmpty())
-		Expect(specs["section-detect"].Templates.User).To(Equal("${document_chunk}"))
 		Expect(specs["classify"].Version).To(Equal("1.2.0"))
+		Expect(specs["classify"].Templates.System).NotTo(BeEmpty())
+		Expect(specs["classify"].Templates.User).To(And(
+			ContainSubstring("${context}"),
+			ContainSubstring("${title}"),
+			ContainSubstring("${requirement}")))
 	})
 })
 
@@ -304,6 +304,14 @@ var _ = Describe("MergeSpecs", func() {
 	})
 })
 
+// classifyVars supplies every placeholder in the embedded classify prompt.
+var classifyVars = map[string]string{
+	"few_shot_examples": "shot-block",
+	"context":           "ctx-value",
+	"title":             "title-value",
+	"requirement":       "req-value",
+}
+
 var _ = Describe("Registry", func() {
 	var (
 		cfg config.PromptConfig
@@ -330,17 +338,15 @@ var _ = Describe("Registry", func() {
 		It("lists all embedded prompts", func() {
 			names, err := reg.List(context.Background())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(names).To(ContainElement("section-detect"))
-			Expect(names).To(ContainElement("structured-extract"))
 			Expect(names).To(ContainElement("enrichment"))
 			Expect(names).To(ContainElement("classify"))
 		})
 
 		It("resolves an embedded prompt", func() {
-			spec, err := reg.Resolve(context.Background(), "section-detect")
+			spec, err := reg.Resolve(context.Background(), "classify")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(spec.Name).To(Equal("section-detect"))
-			Expect(spec.Version).To(Equal("1.0.0"))
+			Expect(spec.Name).To(Equal("classify"))
+			Expect(spec.Version).To(Equal("1.2.0"))
 			Expect(spec.Templates.System).NotTo(BeEmpty())
 		})
 
@@ -350,19 +356,28 @@ var _ = Describe("Registry", func() {
 		})
 
 		It("renders a prompt with variables", func() {
-			resolved, err := reg.Render(context.Background(), "section-detect",
-				map[string]string{"document_chunk": "test content"})
+			spec, err := reg.Resolve(context.Background(), "classify")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resolved.Name).To(Equal("section-detect"))
+			Expect(spec.FewShot).NotTo(BeEmpty())
+
+			resolved, err := reg.Render(context.Background(), "classify", classifyVars)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolved.Name).To(Equal("classify"))
 			Expect(resolved.ContentHash).NotTo(BeEmpty())
-			Expect(resolved.Messages).To(HaveLen(2)) // system + user
+			// system + an input/output pair per few-shot example + user
+			lastIdx := 1 + 2*len(spec.FewShot)
+			Expect(resolved.Messages).To(HaveLen(lastIdx + 1))
 			Expect(resolved.Messages[0].Role).To(Equal("system"))
-			Expect(resolved.Messages[1].Role).To(Equal("user"))
-			Expect(resolved.Messages[1].Content).To(Equal("test content"))
+			Expect(resolved.Messages[0].Content).To(ContainSubstring("shot-block"))
+			Expect(resolved.Messages[lastIdx].Role).To(Equal("user"))
+			Expect(resolved.Messages[lastIdx].Content).To(And(
+				ContainSubstring("Context: ctx-value"),
+				ContainSubstring("Title: title-value"),
+				ContainSubstring("req-value")))
 		})
 
 		It("returns ErrMissingPlaceholder when vars are incomplete", func() {
-			_, err := reg.Render(context.Background(), "section-detect", nil)
+			_, err := reg.Render(context.Background(), "classify", nil)
 			Expect(err).To(MatchError(prompt.ErrMissingPlaceholder))
 		})
 	})
@@ -375,17 +390,17 @@ var _ = Describe("Registry", func() {
 			tmpDir, err = os.MkdirTemp("", "prompt-test-*")
 			Expect(err).NotTo(HaveOccurred())
 
-			// Create a project overlay that overrides section-detect
+			// Create a project overlay that overrides classify
 			promptDir := filepath.Join(tmpDir, ".crosscodex", "prompts")
 			Expect(os.MkdirAll(promptDir, 0o755)).To(Succeed())
 
 			overlayYAML := `
-name: section-detect
+name: classify
 version: 2.0.0
 templates:
   system: "Overridden system prompt"
 `
-			Expect(os.WriteFile(filepath.Join(promptDir, "section_detect.yaml"),
+			Expect(os.WriteFile(filepath.Join(promptDir, "classify.yaml"),
 				[]byte(overlayYAML), 0o644)).To(Succeed())
 
 			reg, err = prompt.NewRegistry(cfg, prompt.WithProjectDir(tmpDir))
@@ -397,14 +412,14 @@ templates:
 		})
 
 		It("merges project overlay on top of embedded defaults", func() {
-			spec, err := reg.Resolve(context.Background(), "section-detect")
+			spec, err := reg.Resolve(context.Background(), "classify")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(spec.Version).To(Equal("2.0.0"))
 			Expect(spec.Templates.System).To(Equal("Overridden system prompt"))
 		})
 
 		It("reports layers contributing to the prompt", func() {
-			layers, err := reg.Layers(context.Background(), "section-detect")
+			layers, err := reg.Layers(context.Background(), "classify")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(len(layers)).To(BeNumerically(">=", 2))
 
@@ -446,7 +461,7 @@ templates:
 
 			names, err := reg.List(context.Background())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(names).To(ContainElement("section-detect"))
+			Expect(names).To(ContainElement("classify"))
 			Expect(names).To(ContainElement("enrichment"))
 		})
 	})
@@ -464,12 +479,12 @@ templates:
 
 			// Replacement overlay: only provides system template, no few-shot
 			overlayYAML := `
-name: section-detect
+name: classify
 version: 3.0.0
 templates:
   system: "Replacement only"
 `
-			Expect(os.WriteFile(filepath.Join(promptDir, "section_detect.yaml"),
+			Expect(os.WriteFile(filepath.Join(promptDir, "classify.yaml"),
 				[]byte(overlayYAML), 0o644)).To(Succeed())
 
 			cfg.Layers.Order = []config.PromptLayerEntry{
@@ -485,7 +500,7 @@ templates:
 		})
 
 		It("replaces the entire spec from the replacing layer", func() {
-			spec, err := reg.Resolve(context.Background(), "section-detect")
+			spec, err := reg.Resolve(context.Background(), "classify")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(spec.Version).To(Equal("3.0.0"))
 			Expect(spec.Templates.System).To(Equal("Replacement only"))
@@ -575,7 +590,7 @@ templates:
 		})
 
 		It("does not corrupt the cache when returned spec is modified", func() {
-			spec1, err := reg.Resolve(context.Background(), "section-detect")
+			spec1, err := reg.Resolve(context.Background(), "classify")
 			Expect(err).NotTo(HaveOccurred())
 			originalVersion := spec1.Version
 			originalSystem := spec1.Templates.System
@@ -589,7 +604,7 @@ templates:
 			spec1.Metadata["injected"] = "value"
 
 			// Second resolve should return the original, uncorrupted values
-			spec2, err := reg.Resolve(context.Background(), "section-detect")
+			spec2, err := reg.Resolve(context.Background(), "classify")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(spec2.Version).To(Equal(originalVersion))
 			Expect(spec2.Templates.System).To(Equal(originalSystem))
@@ -615,12 +630,12 @@ templates:
 					defer wg.Done()
 					defer GinkgoRecover()
 
-					spec, err := reg.Resolve(context.Background(), "section-detect")
+					spec, err := reg.Resolve(context.Background(), "classify")
 					if err != nil {
 						errs <- err
 						return
 					}
-					if spec.Name != "section-detect" {
+					if spec.Name != "classify" {
 						errs <- context.DeadlineExceeded // sentinel
 						return
 					}
@@ -661,7 +676,7 @@ templates:
 		})
 
 		It("includes merge and sliceStrategy for each layer", func() {
-			layers, err := reg.Layers(context.Background(), "section-detect")
+			layers, err := reg.Layers(context.Background(), "classify")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(layers).NotTo(BeEmpty())
 
@@ -689,8 +704,7 @@ templates:
 		})
 
 		It("includes source layer info in Sources", func() {
-			resolved, err := reg.Render(context.Background(), "section-detect",
-				map[string]string{"document_chunk": "test"})
+			resolved, err := reg.Render(context.Background(), "classify", classifyVars)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resolved.Sources).NotTo(BeEmpty())
 			Expect(resolved.Sources[0]).To(ContainSubstring("embedded"))
@@ -1195,19 +1209,19 @@ var _ = Describe("SubstitutePlaceholders (extended)", func() {
 })
 
 var _ = Describe("Embedded Defaults (extended)", func() {
-	It("loads exactly nine defaults", func() {
+	It("loads exactly seven defaults", func() {
 		specs, err := prompt.ExportLoadEmbeddedDefaults()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(specs).To(HaveLen(9))
+		Expect(specs).To(HaveLen(7))
 		Expect(specs).To(HaveKeyWithValue("critique", HaveField("Version", "1.0.0")))
 		Expect(specs).To(HaveKey("artifacts"))
 		Expect(specs).To(HaveKey("requires"))
 		Expect(specs).To(HaveKey("relationship"))
 		Expect(specs).To(HaveKey("classify"))
 		Expect(specs).To(HaveKey("enrichment"))
-		Expect(specs).To(HaveKey("section-detect"))
-		Expect(specs).To(HaveKey("structured-extract"))
 		Expect(specs).To(HaveKey("artifact_same_as"))
+		Expect(specs).NotTo(HaveKey("section-detect"))
+		Expect(specs).NotTo(HaveKey("structured-extract"))
 	})
 })
 
@@ -1303,14 +1317,13 @@ var _ = Describe("Registry with WithTelemetry", func() {
 		// Verify the registry operates correctly with telemetry configured
 		names, err := reg.List(context.Background())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(names).To(ContainElement("section-detect"))
+		Expect(names).To(ContainElement("classify"))
 
-		spec, err := reg.Resolve(context.Background(), "section-detect")
+		spec, err := reg.Resolve(context.Background(), "classify")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(spec.Name).To(Equal("section-detect"))
+		Expect(spec.Name).To(Equal("classify"))
 
-		resolved, err := reg.Render(context.Background(), "section-detect",
-			map[string]string{"document_chunk": "test content"})
+		resolved, err := reg.Render(context.Background(), "classify", classifyVars)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resolved.ContentHash).NotTo(BeEmpty())
 	})

@@ -62,10 +62,6 @@ analysis:
     enabled: false
     models: []
 
-catalog:
-  structuring:
-    decompose: false
-
 prompt:
   layers:
     enabled: true

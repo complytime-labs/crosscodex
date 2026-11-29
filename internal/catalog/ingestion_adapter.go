@@ -15,12 +15,14 @@ import (
 	"github.com/complytime-labs/crosscodex/pkg/storage"
 )
 
-// This file adapts crosscodex-ingestion's structured output (the JSON document
-// at a conversion's structured_json_uri) to oscal.StructuredDoc. The contract
-// is the ingestion repo's docs/usage/output-format.md and its JSON Schema
-// structured-output-v1.json. The output comes from another service through
-// object storage, so it is untrusted: AdaptIngestionOutput checks every rule
-// it relies on before building anything.
+// This file reads crosscodex-ingestion's structured output (the JSON document
+// at a conversion's structured_json_uri) into the source items a catalog is
+// built from. The contract is the ingestion repo's docs/usage/output-format.md
+// and its JSON Schema structured-output-v1.json. The output comes from another
+// service through object storage, so it is untrusted: AdaptIngestionOutput
+// checks every rule it relies on before building anything. Only output whose
+// elements carry roles names its controls; this server does not structure
+// role-less documents itself.
 
 // Ingestion output schema rules this adapter is written against (schema v1).
 const (
@@ -60,12 +62,16 @@ var (
 	// ErrInvalidIngestionOutput reports ingestion output that breaks a rule of
 	// the schema it declares.
 	ErrInvalidIngestionOutput = errors.New("invalid ingestion output")
+	// ErrRolelessIngestionOutput reports ingestion output below schema 1.4 whose
+	// elements carry no role: it does not name its controls, and this server no
+	// longer structures documents itself. The IngestionMeta returned with it is
+	// the output's identity (schema version, content hash, mapping and HTML
+	// profile); SourceItems is nil.
+	ErrRolelessIngestionOutput = errors.New("ingestion output without roles")
 )
 
 var (
 	ingestionVersionPattern = regexp.MustCompile(`^(\d+)\.(\d+)$`)
-	// markdownSeparatorCell matches one cell of a GFM table delimiter row.
-	markdownSeparatorCell = regexp.MustCompile(`^:?-+:?$`)
 	// ingestionPropertyName is the schema's rule for element property names.
 	ingestionPropertyName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	// htmlProfileIDPattern, with maxHTMLProfileIDLen, is crosscodex-ingestion's
@@ -86,17 +92,18 @@ const maxHTMLProfileIDLen = 128
 
 const ingestionContentPrefix = "crosscodex.ingestion-content.v1\n"
 
-// IngestionMeta describes the ingestion output a StructuredDoc came from.
+// IngestionMeta describes an ingestion output: its identity and, for output
+// that carries element roles, the source items a catalog is built from.
 type IngestionMeta struct {
 	// SchemaVersion is the output's schema_version, MAJOR.MINOR.
 	SchemaVersion string
-	// SourceItems is non-nil exactly when the output carries element roles
-	// (schema 1.3 and later): one item per element with an id, in element
-	// order, holding the source's own ID, title, text and properties. The
-	// StructuredDoc returned with it is then zero. A role "control" item has
-	// Class ClassRequirement; a role "group" item has no Class and becomes a
-	// Container through oscal.BuildTree, because the items under it name it as
-	// their GroupID. An item under a control names it as ParentID.
+	// SourceItems is non-nil exactly when the output is accepted, which needs
+	// element roles (schema 1.3 and later): one item per element with an id,
+	// in element order, holding the source's own ID, title, text and
+	// properties. It is nil with ErrRolelessIngestionOutput. A role "control"
+	// item has Class ClassRequirement; a role "group" item has no Class and
+	// becomes a Container through oscal.BuildTree, because the items under it
+	// name it as their GroupID. An item under a control names it as ParentID.
 	SourceItems []oscal.ControlItem
 	// CatalogTitle is metadata.title, the catalog's name as the conversion's
 	// mapping gives it; "" when null or absent. Set only with SourceItems.
@@ -386,27 +393,26 @@ func IsIngestionOutput(data []byte) bool {
 //
 // When any element has a role key (schema 1.3 and later), the output is a
 // structured source whose structure is taken as given (the source-ID path):
-// the StructuredDoc is zero and IngestionMeta carries SourceItems,
-// CatalogTitle and CatalogVersion. Each element with an id becomes one item
-// with that id, title, text and properties; id-less elements (text kept for
-// older readers) are skipped. An item whose parent element is a control names
-// it as ParentID; one whose parent is a group names it as GroupID. Output that
+// IngestionMeta carries SourceItems, CatalogTitle and CatalogVersion. Each
+// element with an id becomes one item with that id, title, text and
+// properties; id-less elements (text kept for older readers) are skipped. An
+// item whose parent element is a control names it as ParentID; one whose
+// parent is a group names it as GroupID. Output that
 // breaks the role contract (an id without role, title or text key, a role
 // without an id, a role other than group or control, a parent without an id,
 // a group under a control, a group without children, a blank id, title, text,
 // metadata.title or catalog_version, a property name that is not a lowercase
 // identifier or a blank property value) returns ErrInvalidIngestionOutput.
 //
-// Otherwise it maps the output to an oscal.StructuredDoc:
-//   - each heading becomes a Section, in document order, with its level; its
-//     Text is the content of the non-heading elements whose parent_id is that
-//     heading, joined by blank lines;
-//   - each table's Markdown becomes a Table: its first block of "|" lines
-//     with a header and delimiter row. Lines before it (a caption) and after
-//     it (trailing text or a further block) are not in the Table but stay in
-//     Section Text and RawText;
-//   - RawText is every element's content in document order, joined by blank
-//     lines.
+// Output with no role names no controls. At schema 1.4 and later that breaks
+// the schema and returns ErrInvalidIngestionOutput. Below 1.4 the output is
+// valid but cannot be imported: once every element passes the schema v1
+// element rules, it returns ErrRolelessIngestionOutput together with the
+// output's identity (SchemaVersion, ContentHash, MappingID, MappingSHA256,
+// HTMLProfileID and HTMLProfileSHA256; SourceItems, CatalogTitle and
+// CatalogVersion unset). Checks run in order: decode, schema_version,
+// structure_method, at least one element, content hash, role test, so a
+// malformed role-less output reports its defect, not the sentinel.
 //
 // Fields the adapter does not know are ignored, as the schema requires of
 // readers; keys match exactly, so a wrong-case key is an unknown field. A
@@ -414,26 +420,26 @@ func IsIngestionOutput(data []byte) bool {
 // output that breaks a schema rule the adapter relies on returns
 // ErrInvalidIngestionOutput. Error messages name elements by index and never
 // quote document text.
-func AdaptIngestionOutput(data []byte) (oscal.StructuredDoc, IngestionMeta, error) {
+func AdaptIngestionOutput(data []byte) (IngestionMeta, error) {
 	out, err := decodeIngestionOutput(data)
 	if err != nil {
-		return oscal.StructuredDoc{}, IngestionMeta{}, err
+		return IngestionMeta{}, err
 	}
 	version, minor, err := checkIngestionVersion(out.SchemaVersion)
 	if err != nil {
-		return oscal.StructuredDoc{}, IngestionMeta{}, err
+		return IngestionMeta{}, err
 	}
 	if err := checkStructureMethod(out, minor); err != nil {
-		return oscal.StructuredDoc{}, IngestionMeta{}, err
+		return IngestionMeta{}, err
 	}
 	if len(out.Elements) == 0 {
-		return oscal.StructuredDoc{}, IngestionMeta{}, fmt.Errorf(
+		return IngestionMeta{}, fmt.Errorf(
 			"%w: the output has no elements, so there is no content to structure into a catalog. Check that the source document has text (a scanned image without OCR text converts to nothing) and convert it again",
 			ErrInvalidIngestionOutput)
 	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
-		return oscal.StructuredDoc{}, IngestionMeta{}, fmt.Errorf("encoding the ingestion output for its content hash: %w", err)
+		return IngestionMeta{}, fmt.Errorf("encoding the ingestion output for its content hash: %w", err)
 	}
 	digest := sha256.Sum256(append([]byte(ingestionContentPrefix), encoded...))
 	identity := IngestionMeta{SchemaVersion: version, ContentHash: hex.EncodeToString(digest[:])}
@@ -448,14 +454,14 @@ func AdaptIngestionOutput(data []byte) (oscal.StructuredDoc, IngestionMeta, erro
 	}
 	hasRoles := slices.ContainsFunc(out.Elements, func(e ingestionElement) bool { return e.HasRole })
 	if !hasRoles && minor >= structureMethodMinor {
-		return oscal.StructuredDoc{}, IngestionMeta{}, fmt.Errorf(
+		return IngestionMeta{}, fmt.Errorf(
 			"%w: schema 1.%d output has no element with a role; every 1.%d conversion names its controls. Re-run the conversion; if it recurs, report it as an ingestion service bug",
 			ErrInvalidIngestionOutput, minor, structureMethodMinor)
 	}
 	if hasRoles {
 		items, err := sourceItems(out.Elements, minor)
 		if err != nil {
-			return oscal.StructuredDoc{}, IngestionMeta{}, err
+			return IngestionMeta{}, err
 		}
 		meta := identity
 		meta.SourceItems = items
@@ -471,49 +477,27 @@ func AdaptIngestionOutput(data []byte) (oscal.StructuredDoc, IngestionMeta, erro
 				continue
 			}
 			if strings.TrimSpace(*f.value) == "" {
-				return oscal.StructuredDoc{}, IngestionMeta{}, fmt.Errorf("%w: %s is blank; in output with roles it is a non-blank string or null. Re-run the conversion",
+				return IngestionMeta{}, fmt.Errorf("%w: %s is blank; in output with roles it is a non-blank string or null. Re-run the conversion",
 					ErrInvalidIngestionOutput, f.key)
 			}
 			*f.dst = *f.value
 		}
-		return oscal.StructuredDoc{}, meta, nil
+		return meta, nil
 	}
 
-	var doc oscal.StructuredDoc
-	sectionOf := make(map[string]int, len(out.Elements)) // heading element_id -> index in doc.Sections
+	sectionOf := make(map[string]int, len(out.Elements)) // heading element_ids, for parent_id checks
 	seen := make(map[string]bool, len(out.Elements))
-	sectionText := make([][]string, 0)
-	raw := make([]string, 0, len(out.Elements))
 	for i, e := range out.Elements {
 		if err := checkIngestionElement(i, e, seen, sectionOf); err != nil {
-			return oscal.StructuredDoc{}, IngestionMeta{}, err
+			return IngestionMeta{}, err
 		}
 		seen[e.ElementID] = true
-		raw = append(raw, e.Content)
-
 		if e.Type == ingestionTypeHeading {
-			sectionOf[e.ElementID] = len(doc.Sections)
-			doc.Sections = append(doc.Sections, oscal.DocSection{Level: *e.Level, Title: e.Content})
-			sectionText = append(sectionText, nil)
-			continue
-		}
-		if e.Type == ingestionTypeTable {
-			table, err := parseMarkdownTable(i, e.Content)
-			if err != nil {
-				return oscal.StructuredDoc{}, IngestionMeta{}, err
-			}
-			doc.Tables = append(doc.Tables, table)
-		}
-		if e.ParentID != nil {
-			s := sectionOf[*e.ParentID]
-			sectionText[s] = append(sectionText[s], e.Content)
+			sectionOf[e.ElementID] = len(sectionOf)
 		}
 	}
-	for i := range doc.Sections {
-		doc.Sections[i].Text = strings.Join(sectionText[i], "\n\n")
-	}
-	doc.RawText = strings.Join(raw, "\n\n")
-	return doc, identity, nil
+	return identity, fmt.Errorf("%w: schema 1.%d output has no element with a role, so it does not name its controls, and this server no longer structures documents itself. Convert the document again with crosscodex-ingestion output schema 1.4 or later (upgrade, or ask an operator to upgrade, the ingestion service), naming a mapping (--mapping, API field ingestion_mapping) if the ingestion server has one for this source",
+		ErrRolelessIngestionOutput, minor)
 }
 
 // Content identity kinds returned by ContentIdentity.
@@ -529,10 +513,16 @@ const (
 // takes the adapter's stable hash; anything else takes the SHA-256 of its
 // bytes. It assumes a daemon with ingestion configured and no format hint, so
 // it reports what an import would record, not whether the import would be
-// accepted. Malformed ingestion output returns the adapter's error.
+// accepted. It reports the hash even for output an import would refuse:
+// role-less output below schema 1.4 (ErrRolelessIngestionOutput) gets its
+// adapter hash, which is the hash an earlier server imported it under.
+// Malformed ingestion output returns the adapter's error.
 func ContentIdentity(data []byte) (kind, hash string, err error) {
 	if !oscal.DetectCatalogJSON(data).IsCatalog && IsIngestionOutput(data) {
-		_, meta, err := AdaptIngestionOutput(data)
+		meta, err := AdaptIngestionOutput(data)
+		if errors.Is(err, ErrRolelessIngestionOutput) {
+			return ContentKindIngestion, meta.ContentHash, nil
+		}
 		if err != nil {
 			return "", "", err
 		}
@@ -764,85 +754,4 @@ func sourceItems(elements []ingestionElement, minor int) ([]oscal.ControlItem, e
 		}
 	}
 	return items, nil
-}
-
-// parseMarkdownTable parses the first GFM table block in a table element's
-// content: a header row, a delimiter row and body rows, each a line starting
-// with "|", up to the first other line. Lines outside that block are not
-// parsed. The delimiter and every body row must have as many cells as the
-// header.
-func parseMarkdownTable(i int, content string) (oscal.DocTable, error) {
-	lines := strings.Split(content, "\n")
-	start := -1
-	for j := 0; j+1 < len(lines); j++ {
-		if isMarkdownRow(lines[j]) && isMarkdownSeparator(lines[j+1]) {
-			start = j
-			break
-		}
-	}
-	if start < 0 {
-		return oscal.DocTable{}, fmt.Errorf(
-			"%w: elements[%d] is a table with no Markdown header row (a \"| ... |\" line followed by a \"|---|\" line); schema v1 tables are Markdown. Re-run the conversion",
-			ErrInvalidIngestionOutput, i)
-	}
-	table := oscal.DocTable{Headers: splitMarkdownRow(lines[start])}
-	if delimiter := splitMarkdownRow(lines[start+1]); len(delimiter) != len(table.Headers) {
-		return oscal.DocTable{}, fmt.Errorf(
-			"%w: elements[%d] is a table whose delimiter row has %d cells, but its header has %d. Re-run the conversion",
-			ErrInvalidIngestionOutput, i, len(delimiter), len(table.Headers))
-	}
-	for _, line := range lines[start+2:] {
-		if !isMarkdownRow(line) {
-			break
-		}
-		row := splitMarkdownRow(line)
-		if len(row) != len(table.Headers) {
-			return oscal.DocTable{}, fmt.Errorf(
-				"%w: elements[%d] is a table whose row %d has %d cells, but its header has %d; the adapter does not guess which cells are missing. Re-run the conversion",
-				ErrInvalidIngestionOutput, i, len(table.Rows)+1, len(row), len(table.Headers))
-		}
-		table.Rows = append(table.Rows, row)
-	}
-	return table, nil
-}
-
-func isMarkdownRow(line string) bool {
-	return strings.HasPrefix(strings.TrimSpace(line), "|")
-}
-
-func isMarkdownSeparator(line string) bool {
-	if !isMarkdownRow(line) {
-		return false
-	}
-	for _, cell := range splitMarkdownRow(line) {
-		if !markdownSeparatorCell.MatchString(cell) {
-			return false
-		}
-	}
-	return true
-}
-
-// splitMarkdownRow splits a "| a | b |" line into trimmed cells. A "\|" is a
-// literal pipe inside a cell.
-func splitMarkdownRow(line string) []string {
-	line = strings.TrimSpace(line)
-	line = strings.TrimPrefix(line, "|")
-	if strings.HasSuffix(line, "|") && !strings.HasSuffix(line, `\|`) {
-		line = line[:len(line)-1]
-	}
-	var cells []string
-	var cell strings.Builder
-	for j := 0; j < len(line); j++ {
-		switch {
-		case line[j] == '\\' && j+1 < len(line) && line[j+1] == '|':
-			cell.WriteByte('|')
-			j++
-		case line[j] == '|':
-			cells = append(cells, strings.TrimSpace(cell.String()))
-			cell.Reset()
-		default:
-			cell.WriteByte(line[j])
-		}
-	}
-	return append(cells, strings.TrimSpace(cell.String()))
 }

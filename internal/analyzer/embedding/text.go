@@ -17,7 +17,7 @@ var (
 	// end of its line. Publisher print artefacts are not stripped here: a
 	// control's text may come from any catalog, and those patterns are
 	// applied to document-derived text alone
-	// (oscal.StructureOptions.PrintArtifactPatterns).
+	// (applied by crosscodex-ingestion, not here).
 	tableSeparatorRE = regexp.MustCompile(`\|[-| ]+\|.*`)
 
 	// multiNewlineRE matches runs of 3+ newlines for collapsing.

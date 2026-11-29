@@ -2,7 +2,7 @@
 
 ## Status
 
-**NOT IMPLEMENTED** - Gemara structuring is not implemented in the service layer.
+**NOT IMPLEMENTED** - Gemara import is not implemented in the service layer. The core has no structurer: unstructured text is structured by crosscodex-ingestion, and a Gemara path would import its output.
 
 `ParseCatalog` (`internal/catalog/service.go`) rejects any document that is not
 an OSCAL JSON catalog, including one declared as `CATALOG_FORMAT_GEMARA`, with
@@ -34,13 +34,13 @@ Create `test/e2e/ingest-gemara.venom.yml` following the pattern in `ingest-to-ag
    - Assert: count = 4
 
 4. **Verify catalog name extraction**
-   - If structurer extracts titles, verify name field populated from content
+   - If the imported output carries a title, verify name field populated from content
    - Otherwise, verify provided catalog_name used
 
 ## Implementation Checklist
 
-- [ ] Implement structurer for unstructured text
-- [ ] Wire structurer into ParseCatalog service layer
+- [ ] Route unstructured text through crosscodex-ingestion (the core has no structurer)
+- [ ] Wire the Gemara import into ParseCatalog service layer
 - [ ] Create `ingest-gemara.venom.yml` test suite
 - [ ] Run test and verify all assertions pass
-- [ ] Document any structurer-specific behavior or limitations
+- [ ] Document any Gemara-specific behavior or limitations

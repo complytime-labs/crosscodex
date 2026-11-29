@@ -1,8 +1,6 @@
 package oscal_test
 
 import (
-	"context"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -135,61 +133,6 @@ var _ = Describe("BuildTree", func() {
 			`the ParentID chain of item "a" loops back on itself`),
 	)
 })
-
-var _ = Describe("Structurer tier reporting", func() {
-	DescribeTable("StructureWithTier names the tier that produced the items",
-		func(doc oscal.StructuredDoc, opts oscal.StructureOptions, completer oscal.Completer, want oscal.StructureTier) {
-			var s oscal.Structurer
-			if completer == nil {
-				s = oscal.NewStructurer(nil, nil)
-			} else {
-				s = oscal.NewStructurer(completer, nil)
-			}
-			items, tier, err := s.StructureWithTier(context.Background(), doc, opts)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(items).NotTo(BeEmpty())
-			Expect(tier).To(Equal(want))
-
-			plain, err := s.Structure(context.Background(), doc, opts)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(plain).To(Equal(items))
-		},
-		Entry("regex for a matching section pattern",
-			oscal.StructuredDoc{RawText: "X-1: first\nX-2: second"},
-			oscal.StructureOptions{SectionPattern: `^([A-Z]-\d+):\s*(.+)`}, nil, oscal.StructureTierRegex),
-		Entry("heading for sections",
-			oscal.StructuredDoc{Sections: []oscal.DocSection{{Level: 1, Title: "One", Text: "a"}}, RawText: "One\n\na"},
-			oscal.StructureOptions{}, nil, oscal.StructureTierHeading),
-		Entry("table for tables only",
-			oscal.StructuredDoc{Tables: []oscal.DocTable{{Headers: []string{"ID", "Text"}, Rows: [][]string{{"R1", "do it"}}}}},
-			oscal.StructureOptions{}, nil, oscal.StructureTierTable),
-		Entry("pattern for numbered text",
-			oscal.StructuredDoc{RawText: "1.1 One\n1.2 Two\n1.3 Three"},
-			oscal.StructureOptions{}, nil, oscal.StructureTierPattern),
-		Entry("llm-detect when a completer returns a usable pattern",
-			oscal.StructuredDoc{RawText: "Rq one: first\nRq two: second"},
-			oscal.StructureOptions{}, &testCompleter{response: `^Rq (\w+):\s*(.+)`}, oscal.StructureTierLLMDetect),
-		Entry("llm-extract when a completer extracts items",
-			oscal.StructuredDoc{RawText: "some prose without structure"},
-			oscal.StructureOptions{}, &replyCompleter{replies: []string{"none", `[{"id":"r1","title":"T","text":"shall"}]`}}, oscal.StructureTierLLMExtract),
-		Entry("fallback when nothing else matches and there is no completer",
-			oscal.StructuredDoc{RawText: "plain prose.\n\nmore prose."},
-			oscal.StructureOptions{}, nil, oscal.StructureTierFallback),
-	)
-})
-
-// replyCompleter answers each Complete call with the next of replies; the
-// first goes to the detect tier, the second to the extract tier.
-type replyCompleter struct {
-	replies []string
-	calls   int
-}
-
-func (c *replyCompleter) Complete(_ context.Context, _ []oscal.Message) (string, error) {
-	reply := c.replies[c.calls%len(c.replies)]
-	c.calls++
-	return reply, nil
-}
 
 // haveLinks matches a ControlItem's ID, ParentID, GroupID and ContainerKey.
 func haveLinks(id, parentID, groupID, containerKey string) OmegaMatcher {

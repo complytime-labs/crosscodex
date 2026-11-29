@@ -20,6 +20,8 @@ var removedKeys = map[string]string{
 		"to limit them, set analysis.candidates.generators[].config.top_k on the semantic generator",
 	"tenants.allowed_tenants": "it never enforced anything; the gateway serves only tenants provisioned with " +
 		"`crosscodexd admin tenant create`",
+	"catalog.structuring": "crosscodex no longer structures documents itself; " +
+		"crosscodex-ingestion (output schema 1.4 or later) structures them, and a mapping (--mapping) is how to choose a document's structure",
 }
 
 // maxSuggestionDistance is the largest edit distance at which a valid sibling

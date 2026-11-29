@@ -5,7 +5,7 @@ import (
 	"strconv"
 )
 
-// BuildTree turns structured items (for example Structurer output) into a
+// BuildTree turns structured items (for example ingestion output) into a
 // Tree. The hierarchy comes only from the items' link fields, never from the
 // form of their IDs:
 //

@@ -46,40 +46,6 @@ func FuzzCleanForEmbedding(f *testing.F) {
 	})
 }
 
-func FuzzDecomposeText(f *testing.F) {
-	// Seed corpus: baseID, text, minWords
-	f.Add("ac-2", "(a) First requirement\n(b) Second requirement", 1)
-	f.Add("sc-1", "Simple text without structure.", 5)
-	f.Add("", "", 1)
-	f.Add("ctrl-1", "1. First item\n2. Second item\n3. Third item", 8)
-	f.Add("au-3", "(a) The organization monitors all activity\n(b) The system logs events", 0)
-
-	f.Fuzz(func(t *testing.T, baseID string, text string, minWords int) {
-		// Clamp minWords to [1, 1000] to avoid degenerate cases
-		if minWords < 1 {
-			minWords = 1
-		}
-		if minWords > 1000 {
-			minWords = 1000
-		}
-
-		// Must not panic
-		items := oscal.DecomposeText(baseID, text, minWords)
-
-		// Must always return at least one item
-		if len(items) == 0 {
-			t.Error("DecomposeText returned zero items")
-		}
-
-		// Every item must have non-nil Props
-		for i, item := range items {
-			if item.Props == nil {
-				t.Errorf("item %d (%s) has nil Props", i, item.ID)
-			}
-		}
-	})
-}
-
 func FuzzDetectCatalogJSON(f *testing.F) {
 	f.Add([]byte(`{"catalog":{"uuid":"abc","metadata":{"title":"t"}}}`))
 	f.Add([]byte(`{"document":{"title":"test"}}`))

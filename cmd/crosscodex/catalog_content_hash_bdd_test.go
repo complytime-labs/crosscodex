@@ -26,7 +26,7 @@ var _ = Describe("catalog content-hash", func() {
 		GinkgoHelper()
 		data, err := os.ReadFile(asvsFixture)
 		Expect(err).NotTo(HaveOccurred())
-		_, meta, err := catalog.AdaptIngestionOutput(data)
+		meta, err := catalog.AdaptIngestionOutput(data)
 		Expect(err).NotTo(HaveOccurred())
 		return meta.ContentHash
 	}
@@ -44,6 +44,18 @@ var _ = Describe("catalog content-hash", func() {
 		Expect(json.Unmarshal([]byte(stdout), &got)).To(Succeed())
 		Expect(got).To(Equal(map[string]string{
 			"path": asvsFixture, "kind": "ingestion", "content_hash": asvsHash(),
+		}))
+	})
+
+	It("prints the content hash a role-less 1.2 output was imported under", func() {
+		const path = "../../internal/catalog/testdata/ingestion/nist-sp800-171r3-excerpt.json"
+		stdout, _, err := execute(newRootCmd(), "catalog", "content-hash", "--json", path)
+		Expect(err).NotTo(HaveOccurred())
+		var got map[string]string
+		Expect(json.Unmarshal([]byte(stdout), &got)).To(Succeed())
+		// Pinned in internal/catalog's "pins the v1 hash of each fixture".
+		Expect(got).To(Equal(map[string]string{
+			"path": path, "kind": "ingestion", "content_hash": "4972a9e2932b12f9a072daed8cb733ad51f0cc70da2194bd8e242cdd73cff3cf",
 		}))
 	})
 

@@ -90,10 +90,6 @@ analysis:
     fuzzy_threshold: 0.6
     sampling_temperature: 0
 
-catalog:
-  structuring:
-    decompose: false
-
 prompt:
   layers:
     enabled: true
