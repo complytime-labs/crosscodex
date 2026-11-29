@@ -1,0 +1,33 @@
+README.md
+  s_23fbf20072473b::t_9c84546052930f 19-30,451,462,466,484,760,767,1049,1051
+api/proto/crosscodex/v1/catalog.proto
+  s_23fbf20072473b::t_1d413bef12ad10 112
+api/proto/crosscodex/v1/ingestion.proto
+  s_23fbf20072473b::t_f5295e6eccfff7 33-36
+docs/dev/service-runtime.md
+  s_23fbf20072473b::t_eced90b15baab0 222,226,228,230-233,242
+docs/dev/telemetry.md
+  s_23fbf20072473b::t_4f42eae1556e11 189,344
+docs/dev/test-sources.md
+  s_23fbf20072473b::t_114dfaafb1f4c7 53
+internal/catalog/testdata/ingestion/README.md
+  s_23fbf20072473b::t_5c20bfa4a3ee06 6-9
+test/e2e/README-gemara.md
+  s_23fbf20072473b::t_fadd5ea2591f79 5,37,42-43,46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7a797d089ecde010fcb36a75244303574be67109",
+  "prompts": {},
+  "sessions": {
+    "s_23fbf20072473b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a560d2c133d7f5389",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
