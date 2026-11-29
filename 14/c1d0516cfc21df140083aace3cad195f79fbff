@@ -1,0 +1,19 @@
+pkg/prompt/prompt_bdd_test.go
+  s_2115f25b8b8cc3::t_537fea742d7011 359-362,367-369,372-373
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "14c1d0516cfc21df140083aace3cad195f79fbff",
+  "prompts": {},
+  "sessions": {
+    "s_2115f25b8b8cc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e35e720-04fe-4c22-9422-6470efa48c1b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
