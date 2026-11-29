@@ -1,0 +1,89 @@
+pkg/oscal/doc.go
+  s_2115f25b8b8cc3::t_836fc7bf00143f 1,7,13-14
+internal/analyzer/embedding/text.go
+  s_2115f25b8b8cc3::t_836fc7bf00143f 20
+pkg/oscal/text.go
+  s_2115f25b8b8cc3::t_990f295d4a9faa 23-24
+internal/analyzer/embedding/embedding_bdd_test.go
+  s_2115f25b8b8cc3::t_836fc7bf00143f 81
+pkg/oscal/buildtree.go
+  s_2115f25b8b8cc3::t_836fc7bf00143f 8
+pkg/config/knownkeys_bdd_test.go
+  s_bdee2de868d436::t_668c65d0344e6e 22-24,192-193,196-245
+pkg/config/types.go
+  s_bdee2de868d436::t_6e425cf8c257a2 383,395
+pkg/prompt/doc.go
+  s_2115f25b8b8cc3::t_f38bce9c5933eb 20,24-28,35-36,38,41,43-47,49-50
+pkg/prompt/prompt_bdd_test.go
+  s_2115f25b8b8cc3::t_f38bce9c5933eb 307-314,1223
+  s_2115f25b8b8cc3::t_a15c06b230adf7 638
+  s_2115f25b8b8cc3::t_8ac08f01e712de 223,229-233,346,348-349,363,365,371,374-376,380,393,398,403,415,422,464,482,487,503,593,607,633,679,707,1212,1215,1224,1320,1322,1324,1326
+  s_2115f25b8b8cc3::t_537fea742d7011 359-362,367-369,372-373
+README.md
+  s_23fbf20072473b::t_9c84546052930f 19-30,451,462,466,484,760,767,1049,1051
+  s_2115f25b8b8cc3::t_94e4dc7101c780 757-759,761-765
+api/proto/crosscodex/v1/catalog.proto
+  s_23fbf20072473b::t_1d413bef12ad10 112
+api/proto/crosscodex/v1/ingestion.proto
+  s_23fbf20072473b::t_f5295e6eccfff7 33-36
+docs/dev/service-runtime.md
+  s_23fbf20072473b::t_eced90b15baab0 222,226,228,230-233,242
+docs/dev/telemetry.md
+  s_23fbf20072473b::t_4f42eae1556e11 189,344
+docs/dev/test-sources.md
+  s_23fbf20072473b::t_114dfaafb1f4c7 53
+  s_2115f25b8b8cc3::t_b76c9232b025bc 69-72
+internal/catalog/testdata/ingestion/README.md
+  s_23fbf20072473b::t_5c20bfa4a3ee06 6-9
+  s_2115f25b8b8cc3::t_b76c9232b025bc 86-102
+test/e2e/README-gemara.md
+  s_23fbf20072473b::t_fadd5ea2591f79 5,37,42-43,46
+deploy/compose.ingestion.yaml
+  s_2115f25b8b8cc3::t_94204be3e14003 33,35
+internal/catalog/testdata/ingestion/contract-1.6-heading.json
+  s_2115f25b8b8cc3::t_641ee6cf74f9c7 1-14
+test/ingestion/testdata/README.md
+  s_2115f25b8b8cc3::t_23170681a17643 14
+internal/catalog/ingestion_parse_bdd_test.go
+  s_2115f25b8b8cc3::t_aa1f3051151793 389-444
+test/ingestion/ingestion_integration_bdd_test.go
+  s_2115f25b8b8cc3::t_23170681a17643 8-9
+  s_2115f25b8b8cc3::t_2d03bb5cfd785e 24,366-369,378-386,400-404,406-413,416,447-451,453,456,460,465,468,489
+  s_2115f25b8b8cc3::t_94ea2bae738553 444-446
+  s_2115f25b8b8cc3::t_85833c8aa4970f 370,417-443,469-486
+  s_2115f25b8b8cc3::t_b900815e741fed 371-374
+pkg/config/knownkeys.go
+  s_2115f25b8b8cc3::t_94e4dc7101c780 23-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a24610b5a063d4a314171c8bcb0800554d15e9dc",
+  "prompts": {},
+  "sessions": {
+    "s_2115f25b8b8cc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e35e720-04fe-4c22-9422-6470efa48c1b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    },
+    "s_23fbf20072473b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a560d2c133d7f5389",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    },
+    "s_bdee2de868d436": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-aea21db3ebc1875b3",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
