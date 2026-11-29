@@ -1,0 +1,25 @@
+test/ingestion/ingestion_integration_bdd_test.go
+  s_2115f25b8b8cc3::t_94ea2bae738553 444-446
+  s_2115f25b8b8cc3::t_85833c8aa4970f 370,417-443,469-486
+  s_2115f25b8b8cc3::t_b900815e741fed 371-374
+README.md
+  s_2115f25b8b8cc3::t_94e4dc7101c780 757-759,761-765
+pkg/config/knownkeys.go
+  s_2115f25b8b8cc3::t_94e4dc7101c780 23-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "77e890639687e1a8c2aad2c2741ad0dd847d68fe",
+  "prompts": {},
+  "sessions": {
+    "s_2115f25b8b8cc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e35e720-04fe-4c22-9422-6470efa48c1b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
