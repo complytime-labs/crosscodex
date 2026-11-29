@@ -1,0 +1,23 @@
+pkg/prompt/doc.go
+  s_2115f25b8b8cc3::t_f38bce9c5933eb 20,24-28,35-36,38,41,43-47,49-50
+pkg/prompt/prompt_bdd_test.go
+  s_2115f25b8b8cc3::t_f38bce9c5933eb 307-314,1218
+  s_2115f25b8b8cc3::t_a15c06b230adf7 633
+  s_2115f25b8b8cc3::t_8ac08f01e712de 223,229-233,346,348-349,359,361,363-364,366-371,375,388,393,398,410,417,459,477,482,498,588,602,628,674,702,1207,1210,1219,1315,1317,1319,1321
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bcbfbacf079a370e988677c132b9f66e26b51cab",
+  "prompts": {},
+  "sessions": {
+    "s_2115f25b8b8cc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e35e720-04fe-4c22-9422-6470efa48c1b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
