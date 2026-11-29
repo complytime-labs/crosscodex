@@ -386,6 +386,62 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Expect(tier.AsString()).To(Equal("source-ids"))
 		})
 
+		It("imports the ingestion 1.6 contract example by its source IDs", func() {
+			tp, err := telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+			data, _ := readIngestionFixture("contract-1.6-heading.json")
+
+			resp, err := parseWith(newService(catalog.WithTracer(tp.TracerProvider().Tracer("catalog")),
+				catalog.WithMeter(tp.MeterProvider().Meter("test"))), data, "")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.IngestionStructureMethod).To(Equal("heading"))
+			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"ingestion_heading", "structured"}: 1}))
+			classes, parents := map[string]string{}, map[string]string{}
+			for _, c := range ms.controlRecords {
+				classes[c.Identifier], parents[c.Identifier] = c.Class, c.ParentID
+			}
+			Expect(classes).To(Equal(map[string]string{
+				"sec-1.a": oscal.ClassSection, "sec-1.a.1": oscal.ClassSection,
+				"sec-1.a.1.i": oscal.ClassRequirement, "sec-1.a.1.ii": oscal.ClassRequirement,
+				"sec-1.a.2": oscal.ClassRequirement, "sec-1.b": oscal.ClassRequirement,
+			}))
+			Expect(parents).To(Equal(map[string]string{
+				"sec-1.a": "", "sec-1.a.1": "sec-1.a", "sec-1.a.1.i": "sec-1.a.1",
+				"sec-1.a.1.ii": "sec-1.a.1", "sec-1.a.2": "sec-1.a", "sec-1.b": "",
+			}))
+			Expect(ms.containerRecords).To(BeEmpty())
+			Expect(ms.catalogRecords[resp.CatalogId].ContentHash).To(Equal(
+				"28b29a6536598cf93736255a3a6b932df05b3a1638122359c1764e30a430a26d"))
+		})
+
+		It("ignores 1.6 document-source metadata on output with roles", func() {
+			tp, err := telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+			data := withMappingRecord(withStructureMethod(ingestionDoc("1.6",
+				withRole(map[string]any{"element_id": "e-1", "content": "One."}, "c1", "control", nil, "One.", nil)),
+				"mapping"))
+			var doc map[string]any
+			Expect(json.Unmarshal(data, &doc)).To(Succeed())
+			meta := doc["metadata"].(map[string]any)
+			source := meta["source"].(map[string]any)
+			source["kind"], source["format"], source["node_count"] = "document", "pdf", 1
+			meta["dropped"] = []any{map[string]any{"type": "section", "page": 3, "reason": "mapping path not read"}}
+			data, err = json.Marshal(doc)
+			Expect(err).NotTo(HaveOccurred())
+
+			resp, err := parseWith(newService(catalog.WithTracer(tp.TracerProvider().Tracer("catalog")),
+				catalog.WithMeter(tp.MeterProvider().Meter("test"))), data, "m")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.IngestionStructureMethod).To(Equal("mapping"))
+			Expect(ms.controlRecords).To(HaveLen(1))
+			Expect(ms.controlRecords).To(HaveKey(resp.CatalogId + "/c1"))
+			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"ingestion_mapping", "structured"}: 1}))
+		})
+
 		It("fails closed without leaking detail when a group has no children, and stores nothing", func() {
 			seed()
 			cats, ctrls, conts := snapshot()

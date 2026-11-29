@@ -6,5 +6,4 @@ import (
 )
 
 // Compile-time interface satisfaction checks.
-var _ oscal.Completer = (*catalog.LLMCompleter)(nil)
 var _ oscal.Embedder = (*catalog.LLMEmbedder)(nil)

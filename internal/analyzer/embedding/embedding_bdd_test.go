@@ -78,7 +78,7 @@ var _ = Describe("Text Preparation", func() {
 		})
 
 		// Print-artefact clean-up belongs to the document path
-		// (oscal.StructureOptions.PrintArtifactPatterns); an OSCAL statement
+		// (applied by crosscodex-ingestion, not here); an OSCAL statement
 		// is often one line, so stripping here would erase it.
 		DescribeTable("keeps text that resembles a print artefact",
 			func(input string) {

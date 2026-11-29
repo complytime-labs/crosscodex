@@ -50,7 +50,7 @@ Nine OSCAL catalogs fetched together at `2026-11-10T22:18:12Z` (`sweep/FETCHED_A
 
 ## Shipped ingestion output: `internal/catalog/testdata/ingestion/`
 
-Untrimmed crosscodex-ingestion output (schema 1.2) for two document excerpts that crosscodex-ingestion ships as its own fixtures; the converter version, inputs and their hashes are in [that directory's README](../../internal/catalog/testdata/ingestion/README.md).
+Untrimmed crosscodex-ingestion output (schema 1.2) for two document excerpts that crosscodex-ingestion ships as its own fixtures; the converter version, inputs and their hashes are in [that directory's README](../../internal/catalog/testdata/ingestion/README.md). These 1.2 fixtures carry no element roles, so the import refuses them; they are kept as role-less refusal fixtures and content-hash pins.
 
 | File | Canonical URL of the original | Version | Retrieved | SHA-256 of the fixture |
 | --- | --- | --- | --- | --- |
@@ -65,6 +65,10 @@ Trimmed crosscodex-ingestion (`d68ecb0`) output for two release files; trim rule
 | --- | --- | --- | --- | --- | --- | --- |
 | `owasp-asvs-5.0.0-excerpt.json` | <https://github.com/OWASP/ASVS/releases/download/v5.0.0_release/OWASP_Application_Security_Verification_Standard_5.0.0_en.json> | ASVS 5.0.0, chapters V1 and V5 | 2026-11-25 (converted) | `bcdbec214d70abcfad9284a31d4f9e5134305831d628aad3aa85d7e26626cb35` | `b04c41c86467c72b67869b3df5414f4b011be3c85539cfe6edacafe403ab4654` | CC-BY-SA-4.0 |
 | `nist-sp800-53r5-excerpt.json` | <https://csrc.nist.gov/files/pubs/sp/800/53/r5/upd1/final/docs/sp800-53r5-control-catalog.xlsx> | SP 800-53 Rev. 5 (update 1) control catalog, AC-1 to AC-3 | 2026-11-25 (converted) | `1777ed6f839bccd55516e6e703bfe75e3cf63efb2ec80bb9309ed960af2c9ea4` | `73e22a48c4de0aacf411b4777c70eb08b458ec77379061ade8c0e83a200baa39` | US Government work, not subject to copyright in the US (17 U.S.C. 105) |
+
+### Ingestion 1.6 contract example
+
+`contract-1.6-heading.json` is the first JSON block of crosscodex-ingestion `docs/usage/output-format.md` at commit `c5c2b57051b760d318ffd5983bcdf87dccfa98d2`, copied unchanged with the owner's approval (2026-11-28). File SHA-256 `28a1bfb479daeb281cecbe15d9a98f6a9a032c1a8249c7d09b04059da7a43ade`; content hash `28b29a6536598cf93736255a3a6b932df05b3a1638122359c1764e30a430a26d`. Coverage limit: no `metadata.source` of kind `document`. Extraction command and details are in the README above.
 
 ## Shipped ingestion input: `test/ingestion/testdata/`
 

@@ -16,6 +16,18 @@ CrossCodex is in early development. All foundational, domain, and service packag
 
 ## Upgrading
 
+Documents are structured only by crosscodex-ingestion (#309). Breaking: removed config keys stop the daemon until deleted, and converted output without element roles is refused. No migration, no wire change. Needs crosscodex-ingestion with output schema 1.4 or later; the bundled compose pin (`deploy/compose.ingestion.yaml`) now builds one (commit `c5c2b57`, schema 1.6).
+
+- **Config.** `catalog.structuring` and every key under it (`section_pattern`, `decompose`, `min_decompose_words`, `filter_by_keywords`, `keywords`, `chunk_chars`, `max_validation_chars`, `allowed_formats`, `max_heading_repeats`, `print_artifact_patterns`) are removed. A config file or override that still sets one stops `crosscodexd` and the embedded CLI at startup with `unknown configuration key "catalog.structuring" at <file>:<line>:<column>: it was removed: ...`. Delete the whole `structuring:` block. Environment variables are the exception: `CROSSCODEX_CATALOG_STRUCTURING_*` variables give no error and no warning. They are ignored like any `CROSSCODEX_` variable that names no setting, so remove them from your unit files and compose overrides. Nothing replaces these settings: ingestion's structure is fixed per ingestion version, and a mapping (`--mapping`) is how to choose a source's structure.
+- **Refusal.** Converted output below schema 1.4 whose elements carry no `role` (a PDF, DOCX, HTML or text document converted by an older ingestion service) is refused with `FAILED_PRECONDITION`, nothing is stored and the converted output is discarded. The message names the schema version and asks for a conversion with ingestion schema 1.4 or later. Output with roles (schema 1.3 structured sources, every 1.4 or later output) and OSCAL import as before.
+- **Removed behaviour.** The heading, table, numbering-pattern, LLM and paragraph-fallback structuring inside crosscodex is gone, with its keyword filter, decomposition of document text, `section_pattern` and print-artefact clean-up. crosscodex-ingestion 1.4 and later does the structuring.
+- **One-time effect.** Catalogs already imported from role-less output stay readable and analysable, and `catalog content-hash` still reproduces their content hash, but their converted output can no longer be imported again. Convert the original document again with the new ingestion: its output has a new content hash, so it imports as one new catalog (with `--document`, one new version with a change report). Re-converting any source with the new pin, structured sources included, also gives a new content hash, because the output's schema version changes. Retire the old catalog as described under [Import a compliance catalog](#6-import-a-compliance-catalog).
+- **Compose pin.** The first `task deploy:local INGESTION=1` after upgrading builds the new ingestion image (several GB of Docling models). An ingestion service you run yourself must emit schema 1.4 or later.
+- **Telemetry.** `crosscodex.catalog.structured.total` keeps its name and labels. `tier` is now only `none`, `source-ids` or `ingestion_<method>`, and `result` loses `refused` and `failed` and gains `roleless`. The `oscal.Structure` span is gone. See `docs/dev/telemetry.md`.
+- **Prompts.** The embedded prompts `section-detect` and `structured-extract` are removed. No running daemon ever rendered them. Copies in a prompt layer directory are now unused; delete them (`crosscodex prompt list` still lists them until you do).
+- **Proto.** Comments only: `ParseCatalogResponse.ingestion_structure_method` no longer mentions the removed refusal, and `ConvertDocumentRequest.mapping` now says a mapping is optional for documents (a document mapping), as in crosscodex-ingestion.
+- **Go API.** `pkg/oscal` drops `Structurer`, `StructurerOption`, `NewStructurer`, `WithStructurerTracer`, the `Tier*` structurers, `StructureTier`, `StructuredDoc`, `DocSection`, `DocTable`, `StructureOptions`, `DefaultKeywords`, `Completer`, `Message`, `DecomposeText`, `ChunkText`, `ErrStructureFailed` and `ErrInvalidPrintArtifactPattern`. `pkg/config` drops `StructuringConfig` and `DefaultStructuringConfig`.
+
 HTML profile in the ingest attestation (#314). Additive proto, no migration, no config change. `ParseCatalogResponse` gains `ingestion_html_profile` (10) and `ingestion_html_profile_sha256` (11), empty unless ingestion applied an HTML profile; the gateway's client-facing messages and the CLI are unchanged. The import's signed ingest attestation gains the byproducts `ingestion_html_profile` and `ingestion_html_profile_sha256` when a profile was applied, and neither otherwise, so an auditor can tell which profile file shaped an HTML conversion.
 
 Ingestion output schema 1.4: how a document was structured (crosscodex-ingestion#38 phase 1). Additive proto, no migration, no config change. The bundled compose pin (`deploy/compose.ingestion.yaml`) is not bumped yet; this release can read 1.4 output for when you upgrade ingestion. Output below 1.4 imports as before.
@@ -436,7 +448,7 @@ Without `--yes` the command refuses and lists the `<slug>@<label>` versions it w
 
 #### Import a document (PDF, HTML, DOCX)
 
-With the ingestion service configured (`ingestion.address`, see [Document ingestion](#document-ingestion)), `catalog import` also takes a PDF, HTML, DOCX or text document; no flag is needed. The CLI sends a file that is OSCAL JSON as OSCAL and lets the server detect the format of any other file (or of every file, with `--raw`). The document is converted by [crosscodex-ingestion](https://github.com/complytime-labs/crosscodex-ingestion) (Docling), then split into controls by the heading, table and numbering rules:
+With the ingestion service configured (`ingestion.address`, see [Document ingestion](#document-ingestion)), `catalog import` also takes a PDF, HTML, DOCX or text document; no flag is needed. The CLI sends a file that is OSCAL JSON as OSCAL and lets the server detect the format of any other file (or of every file, with `--raw`). The document is converted by [crosscodex-ingestion](https://github.com/complytime-labs/crosscodex-ingestion) (Docling), which also structures it into controls (crosscodex does not):
 
 ```sh
 crosscodex catalog import --document sp800-171 --version-label "Rev 3" nist-sp800-171r3.pdf
@@ -447,11 +459,11 @@ Conversion can take minutes for a long PDF. The import fails and no catalog is s
 - the document is larger than `ingestion.max_document_bytes` (50 MiB by default; `ResourceExhausted`, refused before upload to the service);
 - conversion takes longer than `ingestion.convert_timeout` (10 minutes by default);
 - the ingestion service refuses the document for exceeding one of its own limits: pages, extracted output size, CPU or conversion time (`ResourceExhausted`; split the document, or ask an operator to raise the limit; the error reference leads to the service's reason in the server log);
-- no heading, table or numbering rule in the converted text finds the controls (`FailedPrecondition` naming `catalog.structuring.section_pattern`: set it to a regular expression whose group 1 is the control identifier and group 2 its text, then import again).
+- the converted output carries no element roles, which is output from an ingestion service older than schema 1.4 (`FailedPrecondition`, nothing stored: convert the document again with crosscodex-ingestion schema 1.4 or later).
 
 A failed import can still leave objects in the tenant's storage; see the orphaned-output limitation under [Document ingestion](#document-ingestion).
 
-For converted documents the import prints a `Structure:` line (and `--json` an `ingestion_structure_method` field) saying how the controls were found. Output from ingestion schema 1.4 or later says `guessed by ingestion` with the method (`heading`, `table` or `pattern`) when ingestion read the structure from the document's layout, so the control IDs are not the document's own; a mapped import says `from mapping <id>`. Older output prints no line. A guessed structure is refused while `catalog.structuring` settings that only tuned the older rules are off their defaults; see "Upgrading".
+For converted documents the import prints a `Structure:` line (and `--json` an `ingestion_structure_method` field) saying how the controls were found. Output from ingestion schema 1.4 or later says `guessed by ingestion` with the method (`heading`, `table` or `pattern`) when ingestion read the structure from the document's layout, so the control IDs are not the document's own; a mapped import says `from mapping <id>`. Older output prints no line.
 
 Without ingestion configured, a document that is not OSCAL JSON is rejected as before.
 
@@ -469,7 +481,7 @@ A mapping ID is 1-128 lowercase letters and digits separated by single `.` or `-
 - one group (container) per `role: group` element, with the hierarchy taken from `parent_id`;
 - the catalog name is `metadata.title` unless the API request names one (the CLI sets none), and the catalog version is `metadata.source.catalog_version`.
 
-With ingestion schema 1.4 the import also prints `Structure: from mapping <id>` and the output's `metadata.structure_method` is `mapping`. No `catalog.structuring.*` option applies to this path (keyword filter, decomposition, `section_pattern`, print artifacts): the mapping is the authority. Output without roles goes through the structuring rules as before. Output that breaks the role contract (an id without role, an unknown role, a group without children, a group without a title, a group under a control, a blank title or id) is refused as an internal error and nothing is stored.
+With ingestion schema 1.4 the import also prints `Structure: from mapping <id>` and the output's `metadata.structure_method` is `mapping`. The mapping is the authority. Output without roles is refused (`FailedPrecondition`, see [Import a document](#import-a-document-pdf-html-docx)). Output that breaks the role contract (an id without role, an unknown role, a group without children, a group without a title, a group under a control, a blank title or id) is refused as an internal error and nothing is stored.
 
 ### 7. List and inspect catalogs
 
@@ -742,17 +754,17 @@ flowchart TD
 
 ### Service Responsibilities
 
-| Service             | Purpose                                         | Technology          |
-|---------------------|-------------------------------------------------|---------------------|
-| **Ingestion**       | Docling conversion; optional, own repo          | Python gRPC service |
-| **Catalog**         | OSCAL parsing, document structuring, validation | Go                  |
-| **Analysis Engine** | Host for analyzer plugins, DAG execution        | Go                  |
-| **LLM Workers**     | Horizontally scalable LLM task execution        | Go                  |
-| **Synthesis**       | Ranking, viability weighting, quality metrics   | Go                  |
-| **Graph**           | openCypher queries via Apache AGE on PostgreSQL | Go                  |
-| **Pipeline**        | Job orchestration, state tracking, retry logic  | Go                  |
+| Service             | Purpose                                            | Technology          |
+|---------------------|----------------------------------------------------|---------------------|
+| **Ingestion**       | Docling conversion; optional, own repo             | Python gRPC service |
+| **Catalog**         | OSCAL parsing, ingestion output import, validation | Go                  |
+| **Analysis Engine** | Host for analyzer plugins, DAG execution           | Go                  |
+| **LLM Workers**     | Horizontally scalable LLM task execution           | Go                  |
+| **Synthesis**       | Ranking, viability weighting, quality metrics      | Go                  |
+| **Graph**           | openCypher queries via Apache AGE on PostgreSQL    | Go                  |
+| **Pipeline**        | Job orchestration, state tracking, retry logic     | Go                  |
 
-The Ingestion service lives in its own repository, [complytime-labs/crosscodex-ingestion](https://github.com/complytime-labs/crosscodex-ingestion). When `ingestion.address` is set, the gateway sends every upload except OSCAL JSON to it and the Catalog service structures the result into controls; without it, uploads are stored unchanged and the Catalog service imports only OSCAL JSON. See [Document ingestion](#document-ingestion).
+The Ingestion service lives in its own repository, [complytime-labs/crosscodex-ingestion](https://github.com/complytime-labs/crosscodex-ingestion). When `ingestion.address` is set, the gateway sends every upload except OSCAL JSON to it and the Catalog service imports the result as controls; without it, uploads are stored unchanged and the Catalog service imports only OSCAL JSON. See [Document ingestion](#document-ingestion).
 
 ### Deployment Modes
 
@@ -997,8 +1009,6 @@ ingestion:                                # Document conversion service; see "Do
 
 catalog:
   requirement_part_names: [statement]     # Ordered OSCAL part names that hold a control's requirement text; the first a control has wins; at least one, each an OSCAL token (global-only)
-  structuring:
-    print_artifact_patterns: []           # RE2 (multiline) patterns removed from controls structured from a document, never from OSCAL imports; default [] (none); a pattern matching empty text is rejected (global-only). See "Print-artefact patterns"
 
 synthesis:
   confidence_threshold: 0.5               # Minimum confidence for viable mappings (see "Confidence" under "Read a job's mappings")
@@ -1020,26 +1030,6 @@ synthesis:
 
 The collector retries a failed LLM task by the result code the worker reports. A rate limit that outlasts the gateway's own retries, and any other failure, are re-sent after `analysis.engine.retry_backoff` (doubling each attempt), at most `analysis.engine.max_retries` times, so one task makes at most (1 + `analysis.engine.max_retries`) × A upstream calls, where A is `1 + llm.max_retries` when `llm.gateway_mode` is false (the default), and otherwise 1 + the retries the gateway itself is configured with (the client makes one attempt per call and ignores `llm.max_retries`, as `deploy/config.yaml` sets `gateway_mode: true`). A task that timed out (the client's deadline, or HTTP 408 or 504 from the gateway or provider) is sent once unless `analysis.engine.retry_on_timeout` is true, because the provider may already have billed the call. A truncated answer (`max_tokens` too small) and a malformed payload are never re-sent: the same request fails the same way. `analysis.tasks.retried` counts re-sends by `cause` (`timeout`, `rate_limit`, `other`).
 
-#### Print-artefact patterns
-
-Documents converted from PDF can carry a publisher's running headers, footers and file paths in their text. `catalog.structuring.print_artifact_patterns` removes them from controls structured from a document. It never touches OSCAL imports or search queries, and none are on by default. Each entry is an RE2 pattern compiled with the multiline flag, so `^` and `$` match at line boundaries. End a pattern with `$\n?` to remove a whole line with its line break, or leave out the anchors to remove a span within a line. Keep patterns specific: a pattern that matches ordinary prose removes it, unless it would leave the control's text blank, in which case the text is kept whole.
-
-```yaml
-catalog:
-  structuring:
-    print_artifact_patterns:
-      # US GPO (Federal Register, CFR) page header, on one line
-      - '^.*\bVerDate\b.*\bJkt\s+\d+.*\bPO\s+\d{5}.*\bFrm\s+\d+.*\bFmt\s+\d+.*\bSfmt\s+\d+.*$\n?'
-      # US Code compilation file path
-      - '^[ \t]*G:\\COMP\\.*$\n?'
-      # A German page footer such as "Seite 3 von 12"
-      - '^[ \t]*Seite \d+ von \d+[ \t]*$\n?'
-      # A draft marker anywhere in a line
-      - ' ?\[DRAFT\]'
-```
-
-A header the extractor wraps across lines does not match a one-line pattern; write the pattern for the layout your documents have.
-
 #### Document ingestion
 
 The `ingestion` block points the gateway at the [crosscodex-ingestion](https://github.com/complytime-labs/crosscodex-ingestion) service, which converts PDF, HTML, DOCX and text to structured JSON.
@@ -1056,9 +1046,9 @@ All four fields are global-only (no `tenant_overrides`): the service and its cap
 
 - **Routing.** OSCAL JSON of any OSCAL model is stored unchanged, as before; every other document goes to ingestion. Known limitation: with ingestion configured, OSCAL XML and YAML also go to ingestion, so the advice to convert them with `oscal-cli` is no longer shown. Convert them to JSON first.
 - **Shared storage.** Ingestion writes its output to storage the gateway also reads: the same directory at the same absolute path (`storage.objects.base_path`, which must exist) or the same S3 bucket (`storage.objects.bucket`). The gateway accepts only output inside the calling tenant's own path and refuses any other URI. The embedded daemon shares its data directory.
-- **Structuring.** Output whose elements carry a `role` (schema 1.3; every 1.4 output) skips this and imports by the IDs and groups the converter found; none of the options below applies to it, and from 1.4 a guessed structure is refused while any of them is off its default. They stay for output below 1.4 until #309. Otherwise controls are found by the heading, table and numbering rules, or by `catalog.structuring.section_pattern` when set. No LLM is wired for structuring, so a document those rules cannot split is refused and no catalog is stored. `catalog.structuring.section_pattern`, `decompose` (default `true`), `min_decompose_words`, `filter_by_keywords`, `keywords`, `max_heading_repeats` and `print_artifact_patterns` apply; `chunk_chars` affects only the LLM tiers and `max_validation_chars` and `allowed_formats` are not read.
+- **Structuring.** crosscodex-ingestion structures the document; crosscodex imports the output's elements by the IDs and groups the converter declares. Output without element roles (ingestion schema below 1.4) is refused with `FailedPrecondition`; convert the document again with schema 1.4 or later. No `catalog.structuring` setting exists any more; see "Upgrading".
 - **Provenance.** A stored catalog's `source_uri` is the converted document's storage key, and its extractor is `crosscodex-ingestion` at the output's `schema_version`.
-- **Groups.** Documents split by the structuring rules produce titled controls but no group containers, so their hierarchy is flat. Structured sources converted with element roles import with groups; see [Import a structured source](#import-a-structured-source).
+- **Groups.** Every import has the groups the converter declares: output with `group` elements produces group containers and a nested hierarchy, and output with none is flat. See [Import a structured source](#import-a-structured-source).
 - **Errors.** The ingestion service's error text is logged on the server and never returned. The caller gets a generic message with an error reference, to give to an operator, who finds the cause in the server log.
 - **Known limitation: orphaned output.** A conversion that fails, times out or is cancelled can leave files in the shared storage that CrossCodex does not remove. When the converted document is refused (`InvalidArgument`, `FailedPrecondition`) the gateway deletes the converted output, but when structuring or storing it fails with an internal error the output stays in the tenant's storage. With its attestation enabled, the ingestion service also writes a second object per conversion (`attestation.link`, next to the output), which CrossCodex never deletes. The ingestion service has no cancel or delete call, so CrossCodex cannot reclaim any of these; clear them from storage when it matters.
 - **Cost.** A conversion can take minutes on CPU; `ingestion.convert_timeout` and `ingestion.max_document_bytes` bound it, and `crosscodex.ingestion.conversion.duration_ms` shows how long conversions take. No LLM calls are made.

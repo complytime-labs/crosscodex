@@ -1,33 +1,12 @@
 package oscal
 
 import (
-	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
 	oscalTypes "github.com/defenseunicorns/go-oscal/src/types/oscal-1-1-3"
-)
-
-// Regex patterns for text decomposition (5 tiers)
-// Note: Go regexp doesn't support lookahead, so we match line by line
-var (
-	// Tier 1: Parenthesized clauses (a), (b), (1), (2), etc.
-	tierParenthesized = regexp.MustCompile(`(?m)^\s*\(([a-zA-Z]{1,3}|\d+)\)\s+(.+)$`)
-
-	// Tier 2: Numbered paragraphs (1. 2. 3.)
-	tierNumbered = regexp.MustCompile(`(?m)^\s*(\d{1,4})\.\s+(.+)$`)
-
-	// Tier 3: Roman numeral paragraphs (i. ii. iii.)
-	tierRoman = regexp.MustCompile(`(?m)^\s*(xiii|xii|xi|viii|vii|vi|iv|iii|ii|ix|x|v|i)\.\s+(.+)$`)
-
-	// Tier 4: Lowercase letter paragraphs (a. b. c.)
-	tierLowercase = regexp.MustCompile(`(?m)^\s*([a-z])\.\s+(.+)$`)
-
-	// Tier 5: Uppercase letter paragraphs (A. B. C.)
-	tierUppercase = regexp.MustCompile(`(?m)^\s*([A-Z])\.\s+(.+)$`)
 )
 
 // DefaultRequirementPartNames is the requirement part name list used when the
@@ -116,171 +95,6 @@ func isSection(text string, children []oscalTypes.Part) bool {
 	return strings.TrimSpace(text) == "" || slices.ContainsFunc(children, hasProse)
 }
 
-// DecomposeText applies a 5-tier regex cascade to split unstructured text into sub-requirements.
-//
-// 5-tier regex cascade for splitting unstructured text into sub-requirements:
-//
-//	| Tier | Pattern                                          | Min words per match |
-//	|------|--------------------------------------------------|---------------------|
-//	| 1    | ^\s*\(([a-zA-Z]{1,3}|\d+)\)\s+(.+)$             | none                |
-//	| 2    | ^\s*(\d{1,4})\.\s+(.+)$                         | 8                   |
-//	| 3    | ^\s*(xiii|xii|xi|viii|vii|vi|iv|iii|ii|ix|x|v|i)\.\s+(.+)$ | 8    |
-//	| 4    | ^\s*([a-z])\.\s+(.+)$                           | 8                   |
-//	| 5    | ^\s*([A-Z])\.\s+(.+)$                           | 8                   |
-//
-// Rules:
-//   - Each tier requires at least 2 matches to trigger
-//   - Tiers tried in order; first that produces results wins
-//   - minWords check: if text has fewer than minWords words, return single item (no decomposition)
-//   - Decomposition is recursive: matched sub-clauses are passed through the cascade again
-//   - Containers (items with sub-matches) get ClassSection; leaves get ClassRequirement
-//   - A sub-item's ID is baseID + "." + its label; when a label repeats among
-//     siblings (a restarted list), its nth use gets a "-n" suffix ("x.a-2")
-//     so IDs stay unique, while Props["label"] keeps the published label
-func DecomposeText(baseID, text string, minWords int) []ControlItem {
-	// Check minimum word count
-	if wordCount(text) < minWords {
-		return []ControlItem{{
-			ID:    baseID,
-			Text:  strings.TrimSpace(text),
-			Class: ClassRequirement,
-			Props: make(map[string]string),
-		}}
-	}
-
-	// Try each tier in order
-	tiers := []struct {
-		pattern     *regexp.Regexp
-		minWordsReq int
-		tierName    string
-	}{
-		{tierParenthesized, 0, "parenthesized"},
-		{tierNumbered, 8, "numbered"},
-		{tierRoman, 8, "roman"},
-		{tierLowercase, 8, "lowercase"},
-		{tierUppercase, 8, "uppercase"},
-	}
-
-	for _, tier := range tiers {
-		items := extractItems(text, tier.pattern, tier.minWordsReq)
-		if len(items) < 2 {
-			continue
-		}
-
-		// This tier produced valid results — process items
-		var result []ControlItem
-		// A list can restart within one text, repeating a label; the nth use
-		// of a label gets "-n" so sibling IDs stay unique. Labels never hold
-		// "-", so a numbered ID cannot equal a plain one.
-		uses := make(map[string]int, len(items))
-
-		for _, item := range items {
-			uses[item.label]++
-			childID := fmt.Sprintf("%s.%s", baseID, item.label)
-			if n := uses[item.label]; n > 1 {
-				childID = fmt.Sprintf("%s-%d", childID, n)
-			}
-
-			// Recursively decompose the matched text
-			children := DecomposeText(childID, item.text, minWords)
-
-			if len(children) > 1 {
-				// Recursive decomposition produced sub-items → this is a section
-				section := ControlItem{
-					ID:    childID,
-					Text:  item.text,
-					Class: ClassSection,
-					Props: map[string]string{
-						"label": item.label,
-					},
-				}
-				result = append(result, section)
-
-				// Add children with parent linkage
-				for _, child := range children {
-					child.ParentID = childID
-					if child.Props == nil {
-						child.Props = make(map[string]string)
-					}
-					child.Props["parent-id"] = childID
-					result = append(result, child)
-				}
-			} else {
-				// No sub-decomposition → this is a requirement
-				result = append(result, ControlItem{
-					ID:    childID,
-					Text:  item.text,
-					Class: ClassRequirement,
-					Props: map[string]string{
-						"label": item.label,
-					},
-				})
-			}
-		}
-
-		if len(result) > 0 {
-			return result
-		}
-	}
-
-	// No tier produced results → return single item
-	return []ControlItem{{
-		ID:    baseID,
-		Text:  strings.TrimSpace(text),
-		Class: ClassRequirement,
-		Props: make(map[string]string),
-	}}
-}
-
-// extractedItem holds a labeled text segment extracted by a tier pattern.
-type extractedItem struct {
-	label string
-	text  string
-}
-
-// extractItems groups consecutive matching lines into labeled text segments.
-// It scans the text line by line, grouping consecutive lines that match the pattern
-// together under the same label.
-func extractItems(text string, pattern *regexp.Regexp, minWords int) []extractedItem {
-	lines := strings.Split(text, "\n")
-	var items []extractedItem
-	var currentLabel string
-	var currentText strings.Builder
-
-	flush := func() {
-		if currentLabel != "" && currentText.Len() > 0 {
-			itemText := strings.TrimSpace(currentText.String())
-			if minWords == 0 || wordCount(itemText) >= minWords {
-				items = append(items, extractedItem{
-					label: currentLabel,
-					text:  itemText,
-				})
-			}
-			currentLabel = ""
-			currentText.Reset()
-		}
-	}
-
-	for _, line := range lines {
-		match := pattern.FindStringSubmatch(line)
-		if len(match) >= 3 {
-			// New labeled item
-			flush()
-			currentLabel = match[1]
-			currentText.WriteString(match[2])
-		} else if currentLabel != "" {
-			// Continuation of current item
-			if currentText.Len() > 0 {
-				currentText.WriteString("\n")
-			}
-			currentText.WriteString(line)
-		}
-	}
-
-	flush()
-	return items
-}
-
 // findRequirementPart returns the control's requirement part: for each name in
 // order, the first direct child part with that name whose subtree has prose.
 // It returns nil when no name yields one.
@@ -360,9 +174,4 @@ func labelToken(label string) string {
 		return -1
 	}, label)
 	return strings.Trim(token, ".")
-}
-
-// wordCount counts words in a string using strings.Fields.
-func wordCount(s string) int {
-	return len(strings.Fields(s))
 }

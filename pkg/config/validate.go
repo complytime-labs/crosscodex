@@ -316,41 +316,6 @@ func validateCatalog(cat *CatalogConfig, tracker *sourceTracker) error {
 				path, name, formatSource(tracker, "catalog.requirement_part_names"), ErrInvalidConfig)
 		}
 	}
-	s := &cat.Structuring
-	if s.MinDecomposeWords < 0 {
-		p.add("catalog.structuring.min_decompose_words", "catalog.structuring.min_decompose_words %d%s must be non-negative: %w",
-			s.MinDecomposeWords, formatSource(tracker, "catalog.structuring.min_decompose_words"), ErrInvalidConfig)
-	}
-	if s.ChunkChars < 0 {
-		p.add("catalog.structuring.chunk_chars", "catalog.structuring.chunk_chars %d%s must be non-negative: %w",
-			s.ChunkChars, formatSource(tracker, "catalog.structuring.chunk_chars"), ErrInvalidConfig)
-	}
-	if s.MaxValidationChars < 0 {
-		p.add("catalog.structuring.max_validation_chars", "catalog.structuring.max_validation_chars %d%s must be non-negative: %w",
-			s.MaxValidationChars, formatSource(tracker, "catalog.structuring.max_validation_chars"), ErrInvalidConfig)
-	}
-	if s.MaxHeadingRepeats < 0 {
-		p.add("catalog.structuring.max_heading_repeats", "catalog.structuring.max_heading_repeats %d%s must be non-negative: %w",
-			s.MaxHeadingRepeats, formatSource(tracker, "catalog.structuring.max_heading_repeats"), ErrInvalidConfig)
-	}
-	if s.SectionPattern != "" {
-		if _, err := regexp.Compile(s.SectionPattern); err != nil {
-			p.add("catalog.structuring.section_pattern", "catalog.structuring.section_pattern %q%s is not valid regex: %w",
-				s.SectionPattern, formatSource(tracker, "catalog.structuring.section_pattern"), ErrInvalidConfig)
-		}
-	}
-	for i, pattern := range s.PrintArtifactPatterns {
-		path := fmt.Sprintf("catalog.structuring.print_artifact_patterns[%d]", i)
-		re, err := regexp.Compile("(?m)" + pattern)
-		switch {
-		case err != nil:
-			p.add(path, "%s %q%s is not valid regex: %v: %w",
-				path, pattern, formatSource(tracker, "catalog.structuring.print_artifact_patterns"), err, ErrInvalidConfig)
-		case re.MatchString(""):
-			p.add(path, "%s %q%s matches empty text, so it would match at every position; anchor it to the artefact it removes, such as ^Page \\d+$: %w",
-				path, pattern, formatSource(tracker, "catalog.structuring.print_artifact_patterns"), ErrInvalidConfig)
-		}
-	}
 	return p.err()
 }
 

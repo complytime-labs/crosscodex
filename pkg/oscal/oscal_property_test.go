@@ -1,7 +1,6 @@
 package oscal_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -205,78 +204,6 @@ var _ = Describe("Property Specifications", Ordered, func() {
 		})
 	})
 
-	Context("Structure — print-artefact clean-up", func() {
-		It("removes header lines from prose but never leaves an item blank", func() {
-			opts := oscal.StructureOptions{PrintArtifactPatterns: examplePrintArtifactPatterns}
-			structurer := oscal.NewStructurer(nil, nil)
-			headers := []string{gpoHeader, "G:\\COMP\\INTEL\\NSA1947.XML", deFooter}
-			prose := []string{"The agency shall review access.", "Obtain approval for PO 12345.", "Siehe Seite 3 von 12 im Anhang."}
-			lines := append(append([]string{}, headers...), prose...)
-
-			rapid.Check(GinkgoT(), func(t *rapid.T) {
-				drawn := rapid.SliceOfN(rapid.SampledFrom(lines), 1, 8).Draw(t, "lines")
-				items, err := structurer.Structure(context.Background(), oscal.StructuredDoc{RawText: strings.Join(drawn, "\n")}, opts)
-				if err != nil {
-					t.Fatalf("Structure: %v", err)
-				}
-				hasProse := false
-				for _, l := range drawn {
-					hasProse = hasProse || slices.Contains(prose, l)
-				}
-				for _, item := range items {
-					if strings.TrimSpace(item.Text) == "" {
-						t.Fatalf("item %s has blank text from lines %q", item.ID, drawn)
-					}
-					for _, h := range headers {
-						if hasProse && slices.Contains(strings.Split(item.Text, "\n"), h) {
-							t.Fatalf("item %s kept header line %q beside prose: %q", item.ID, h, item.Text)
-						}
-					}
-				}
-			})
-		})
-	})
-
-	Context("DecomposeText — structural guarantees", func() {
-		It("always returns at least one ControlItem", func() {
-			rapid.Check(GinkgoT(), func(t *rapid.T) {
-				baseID := rapid.StringMatching(`[a-z]{2,4}-[0-9]{1,3}`).Draw(t, "baseID")
-				text := rapid.String().Draw(t, "text")
-				minWords := rapid.IntRange(1, 50).Draw(t, "minWords")
-
-				items := oscal.DecomposeText(baseID, text, minWords)
-				Expect(items).NotTo(BeEmpty())
-			})
-		})
-
-		It("every item has non-nil Props", func() {
-			rapid.Check(GinkgoT(), func(t *rapid.T) {
-				baseID := rapid.StringMatching(`[a-z]{2,4}-[0-9]{1,3}`).Draw(t, "baseID")
-				text := rapid.String().Draw(t, "text")
-				minWords := rapid.IntRange(1, 50).Draw(t, "minWords")
-
-				items := oscal.DecomposeText(baseID, text, minWords)
-				for i, item := range items {
-					Expect(item.Props).NotTo(BeNil(), "item %d (%s) has nil Props", i, item.ID)
-				}
-			})
-		})
-
-		It("preserves baseID prefix in all item IDs", func() {
-			rapid.Check(GinkgoT(), func(t *rapid.T) {
-				baseID := rapid.StringMatching(`[a-z]{2,4}-[0-9]{1,3}`).Draw(t, "baseID")
-				text := rapid.StringMatching(`[a-zA-Z0-9 .,()\n]{10,200}`).Draw(t, "text")
-				minWords := rapid.IntRange(1, 20).Draw(t, "minWords")
-
-				items := oscal.DecomposeText(baseID, text, minWords)
-				for i, item := range items {
-					Expect(item.ID).To(HavePrefix(baseID),
-						"item %d ID %q does not start with baseID %q", i, item.ID, baseID)
-				}
-			})
-		})
-	})
-
 	Context("CollectParams — parameter rendering", func() {
 		It("renders a label-only parameter as an assignment containing the label", func() {
 			rapid.Check(GinkgoT(), func(t *rapid.T) {
@@ -299,25 +226,6 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				if got := oscal.CollectParams(nil, ctrl)["p"]; got != value {
 					t.Fatalf("value %q (label %q) rendered as %q", value, label, got)
 				}
-			})
-		})
-	})
-
-	Context("wordCount — consistency with strings.Fields", func() {
-		It("matches len(strings.Fields(s)) for arbitrary strings", func() {
-			rapid.Check(GinkgoT(), func(t *rapid.T) {
-				s := rapid.String().Draw(t, "input")
-				got := oscal.ExportWordCount(s)
-				want := len(strings.Fields(s))
-				Expect(got).To(Equal(want))
-			})
-		})
-
-		It("returns zero for whitespace-only input", func() {
-			rapid.Check(GinkgoT(), func(t *rapid.T) {
-				s := rapid.StringMatching(`[ \t\n\r]{0,50}`).Draw(t, "whitespace")
-				got := oscal.ExportWordCount(s)
-				Expect(got).To(Equal(0))
 			})
 		})
 	})

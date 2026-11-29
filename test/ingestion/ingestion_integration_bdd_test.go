@@ -5,8 +5,8 @@
 // with deploy/compose.ingestion.yaml (shared object volume) or with
 // compose.rustfs.yaml as well (one RustFS bucket), a real PDF is imported
 // through the gateway over mTLS, and the stored catalog is read back. No LLM
-// is involved: the heading tier structures the converted PDF. Run it with
-// `task test:integration:ingestion`.
+// is involved: ingestion structures the converted PDF and crosscodex imports
+// it by its source IDs. Run it with `task test:integration:ingestion`.
 package ingestion_test
 
 import (
@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -362,13 +363,27 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 
 			var output struct {
 				SchemaVersion string `json:"schema_version"`
-				Elements      []struct {
-					Type    string `json:"type"`
-					Content string `json:"content"`
+				Metadata      struct {
+					StructureMethod string `json:"structure_method"`
+				} `json:"metadata"`
+				Elements []struct {
+					ElementID string  `json:"element_id"`
+					ID        *string `json:"id"`
+					Role      string  `json:"role"`
+					Title     string  `json:"title"`
+					ParentID  *string `json:"parent_id"`
 				} `json:"elements"`
 			}
 			Expect(json.Unmarshal(s.readObject(s3, tenantID+"/"+docID), &output)).To(Succeed())
-			Expect(output.SchemaVersion).NotTo(BeEmpty())
+			// Schema 1.4 is the first that carries element roles and
+			// metadata.structure_method; crosscodex refuses older output.
+			major, minor, _ := strings.Cut(output.SchemaVersion, ".")
+			minorVersion, err := strconv.Atoi(minor)
+			Expect(err).NotTo(HaveOccurred(), "schema_version %q", output.SchemaVersion)
+			Expect(major).To(Equal("1"), "schema_version %q", output.SchemaVersion)
+			Expect(minorVersion).To(BeNumerically(">=", 4), "schema_version %q", output.SchemaVersion)
+			Expect(output.Metadata.StructureMethod).NotTo(BeEmpty())
+			Expect(output.Metadata.StructureMethod).To(Equal(resp.GetIngestionStructureMethod()))
 
 			got, err := gw.GetCatalog(context.Background(), connect.NewRequest(&pb.GetCatalogRequest{
 				TenantContext: &pb.TenantContext{TenantId: tenantID}, CatalogId: catalogID,
@@ -382,38 +397,96 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 			))
 			Expect(listCatalogIDs(gw)).To(ContainElement(catalogID))
 
-			Expect(cat.GetControlCount()).To(BeNumerically(">", 0))
-
-			// The gateway lists controls only by full-text query, so search for
-			// each heading of the converted document. Every control the heading
-			// tier made is titled with its document heading.
-			var headings []string
+			// roleEls are the elements ingestion declared as catalog nodes;
+			// each becomes one control.
+			titles := map[string]bool{}
+			wantIDs := map[string]bool{}
+			roleEls := 0
 			for _, e := range output.Elements {
-				if e.Type == "heading" {
-					headings = append(headings, e.Content)
+				if e.Role != "control" && e.Role != "section" {
+					continue
+				}
+				roleEls++
+				Expect(e.ID).NotTo(BeNil(), "a %s element has no id", e.Role)
+				wantIDs[catalogID+"/"+*e.ID] = true
+				if e.Title != "" {
+					titles[e.Title] = true
 				}
 			}
-			Expect(headings).NotTo(BeEmpty())
+			Expect(roleEls).To(BeNumerically(">", 0))
+
+			// Expected hierarchy, from the converted output: each role element's
+			// parent is its nearest role-bearing ancestor along parent_id.
+			byElementID := map[string]int{}
+			for i, e := range output.Elements {
+				byElementID[e.ElementID] = i
+			}
+			wantParent := map[string]string{} // qualified child ID -> qualified parent ID
+			for _, e := range output.Elements {
+				if e.Role != "control" && e.Role != "section" {
+					continue
+				}
+				seen := map[string]bool{e.ElementID: true}
+				for p := e.ParentID; p != nil && !seen[*p]; {
+					seen[*p] = true
+					i, ok := byElementID[*p]
+					if !ok {
+						break
+					}
+					anc := output.Elements[i]
+					if (anc.Role == "control" || anc.Role == "section") && anc.ID != nil {
+						wantParent[catalogID+"/"+*e.ID] = catalogID + "/" + *anc.ID
+						break
+					}
+					p = anc.ParentID
+				}
+			}
+			// The converted PDF may be flat (no nested role-bearing elements); the
+			// equality below then asserts that no PARENT_OF edge was invented.
+			GinkgoWriter.Printf("expected %d parent links among %d role-bearing elements\n", len(wantParent), roleEls)
+			Expect(cat.GetControlCount()).To(BeEquivalentTo(roleEls))
+			Expect(titles).NotTo(BeEmpty())
+
+			// The gateway lists controls only by full-text query, so search for
+			// each distinct title of the role-bearing elements.
 			found := map[string]*pb.Control{}
-			for _, h := range headings {
+			for title := range titles {
 				resp, err := gw.SearchControls(context.Background(), connect.NewRequest(&pb.SearchControlsRequest{
 					TenantContext: &pb.TenantContext{TenantId: tenantID},
-					Query:         h,
+					Query:         title,
 					CatalogIds:    []string{catalogID},
 					Options:       &pb.ListOptions{Pagination: &pb.Pagination{PageSize: 1000}},
 				}))
-				Expect(err).NotTo(HaveOccurred(), "search %q", h)
+				Expect(err).NotTo(HaveOccurred(), "search %q", title)
 				for _, c := range resp.Msg.GetControls() {
 					found[c.GetControlId()] = c
 				}
 			}
-			GinkgoWriter.Printf("catalog %s: %d controls, %d found by %d heading searches\n", catalogID, cat.GetControlCount(), len(found), len(headings))
+			GinkgoWriter.Printf("catalog %s: %d controls, %d found by %d title searches\n", catalogID, cat.GetControlCount(), len(found), len(titles))
 			Expect(found).NotTo(BeEmpty())
 			Expect(len(found)).To(Equal(int(cat.GetControlCount())),
-				"heading searches found %d of the catalog's %d controls: a control not titled with a document heading is never found", len(found), cat.GetControlCount())
+				"title searches found %d of the catalog's %d controls: a control whose title is not an element title is never found", len(found), cat.GetControlCount())
+			// The graph role projects PARENT_OF edges asynchronously; every
+			// imported control's parent is empty or another imported control.
+			Eventually(func(g Gomega) {
+				resp, err := gw.QueryGraph(context.Background(), connect.NewRequest(&pb.QueryGraphRequest{
+					Cypher: "MATCH (p:Control)-[e:PARENT_OF]->(c:Control) RETURN e",
+				}))
+				g.Expect(err).NotTo(HaveOccurred(), "QueryGraph")
+				gotParent := map[string]string{}
+				for _, row := range resp.Msg.GetResponse().GetRows() {
+					for _, v := range row.GetValues() {
+						edge := v.GetEdge()
+						g.Expect(wantIDs).To(HaveKey(edge.GetSourceNodeId()), "a PARENT_OF source that is not an imported control")
+						gotParent[edge.GetTargetNodeId()] = edge.GetSourceNodeId()
+					}
+				}
+				g.Expect(gotParent).To(Equal(wantParent))
+			}, 60*time.Second, time.Second).Should(Succeed())
+
 			for id, c := range found {
 				Expect(c.GetCatalogId()).To(Equal(catalogID))
-				Expect(headings).To(ContainElement(c.GetTitle()), "control %s is not titled with a document heading", id)
+				Expect(wantIDs).To(HaveKey(id), "control %s is not a source ID of a role-bearing element", id)
 			}
 		})
 	})

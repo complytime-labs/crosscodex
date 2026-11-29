@@ -109,10 +109,7 @@ message ParseCatalogResponse {
   // "heading", "table" or "pattern" (found by ingestion in the document's
   // layout, so the structure is a guess). Empty for OSCAL, Gemara and converted
   // output below schema 1.4. A client that shows an import to a person should
-  // say so when the value is "heading", "table" or "pattern". An import of such
-  // output is refused (FAILED_PRECONDITION, nothing stored) when a
-  // catalog.structuring setting that only tuned the pre-1.4 structuring
-  // cascade is not at its default; the error names each such setting.
+  // say so when the value is "heading", "table" or "pattern".
   string ingestion_structure_method = 9;
   // The ID of the HTML profile crosscodex-ingestion applied, as recorded in its
   // converted output (metadata.html_profile). Empty when the conversion applied

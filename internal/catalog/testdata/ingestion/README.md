@@ -3,7 +3,10 @@
 Real crosscodex-ingestion structured output, used by the
 `AdaptIngestionOutput` specs. The two document fixtures (schema 1.2) are the
 converter's output for document excerpts that crosscodex-ingestion ships as
-its own test fixtures; they were not edited or trimmed. The ASVS and
+its own test fixtures; they were not edited or trimmed. Their elements carry
+no `role`, so they are kept as role-less refusal fixtures (the import refuses
+them with `FAILED_PRECONDITION`) and as content-hash pins: `catalog
+content-hash` still reproduces the hash the old cascade imported them under. The ASVS and
 SP 800-53 files are trimmed schema 1.3 output.
 
 How they were made (2026-11-24): crosscodex-ingestion at commit
@@ -80,3 +83,20 @@ and their SHA-256 are those in the first table.
 `metadata.structure_method` set to `mapping` (placed after `metadata.dropped`),
 so a mapped import under schema 1.4 can be tested. It has the same release file
 and mapping as the 1.3 row above.
+
+## `contract-1.6-heading.json`
+
+The first JSON block of crosscodex-ingestion `docs/usage/output-format.md` at
+commit `c5c2b57051b760d318ffd5983bcdf87dccfa98d2` (schema 1.6), copied
+unchanged with the owner's approval (2026-11-28). It is the contract's own
+example, not a converter run.
+
+Extracted with:
+`git -C <crosscodex-ingestion> show c5c2b57:docs/usage/output-format.md | awk '/^```json/{f=1;next} f&&/^```/{exit} f'`
+
+- SHA-256 of the file: `28a1bfb479daeb281cecbe15d9a98f6a9a032c1a8249c7d09b04059da7a43ade`
+- `crosscodex catalog content-hash`: `28b29a6536598cf93736255a3a6b932df05b3a1638122359c1764e30a430a26d (ingestion)`
+
+Coverage limit: its method is `heading`, so it has no `metadata.source` of kind
+`document`. The 1.6 document-source and `dropped` metadata is covered only by a
+synthetic tolerance spec in `ingestion_parse_bdd_test.go`.

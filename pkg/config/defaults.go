@@ -89,17 +89,6 @@ observability:
     interval: 30s
 catalog:
   requirement_part_names: [statement]
-  structuring:
-    section_pattern: ""
-    decompose: true
-    min_decompose_words: 40
-    filter_by_keywords: false
-    keywords: []
-    chunk_chars: 3000
-    max_validation_chars: 800
-    allowed_formats: []
-    max_heading_repeats: 3
-    print_artifact_patterns: []
 attestation:
   enabled: true
   private_key_path: ""
@@ -304,20 +293,4 @@ func defaultNode() (*yaml.Node, error) {
 		return nil, fmt.Errorf("compiled defaults produced empty document")
 	}
 	return doc.Content[0], nil
-}
-
-// DefaultStructuringConfig returns the compiled defaults of catalog.structuring,
-// the values an operator who sets nothing gets. A caller that must know whether
-// a setting was changed (catalog import refuses settings that no longer apply
-// to schema 1.4 output) compares against it rather than re-typing the values.
-func DefaultStructuringConfig() (StructuringConfig, error) {
-	node, err := defaultNode()
-	if err != nil {
-		return StructuringConfig{}, err
-	}
-	var cfg Config
-	if err := node.Decode(&cfg); err != nil {
-		return StructuringConfig{}, fmt.Errorf("decoding compiled defaults: %w", err)
-	}
-	return cfg.Catalog.Structuring, nil
 }

@@ -17,28 +17,35 @@
 //
 // Resolve a prompt (layered, unrendered):
 //
-//	spec, err := reg.Resolve(ctx, "section-detect")
+//	spec, err := reg.Resolve(ctx, "classify")
 //
 // Render a prompt with variables:
 //
-//	resolved, err := reg.Render(ctx, "section-detect", map[string]string{
-//	    "document_chunk": docText,
+//	resolved, err := reg.Render(ctx, "classify", map[string]string{
+//	    "few_shot_examples": "",
+//	    "context":           sectionPath,
+//	    "title":             controlTitle,
+//	    "requirement":       controlText,
 //	})
 //	// resolved.Messages contains []Message ready for LLM
 //	// resolved.ContentHash is SHA-256 of the rendered messages
 //
 // # Prompt YAML Format
 //
-//	name: section-detect
-//	version: 1.0.0
+//	name: classify
+//	version: 1.2.0
 //	metadata:
-//	  domain: oscal
+//	  domain: analysis
 //	templates:
 //	  system: |
-//	    Analyze the section pattern in: ${document_chunk}
+//	    Classify the requirement. ${few_shot_examples}
 //	  user: |
-//	    Return the regex pattern.
+//	    <requirement>
+//	    Context: ${context}
+//	    Title: ${title}
+//	    ${requirement}
+//	    </requirement>
 //	few_shot_examples:
-//	  - input: "1.1 Access Control"
-//	    output: '^\d+\.\d+\s+'
+//	  - input: "The system shall enforce a 15-minute session timeout."
+//	    output: "Technical|Operational"
 package prompt

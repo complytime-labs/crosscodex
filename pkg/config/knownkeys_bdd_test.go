@@ -19,6 +19,9 @@ import (
 	"github.com/complytime-labs/crosscodex/pkg/config"
 )
 
+// removedStructuringGuidance is the guidance removedKeys gives catalog.structuring.
+const removedStructuringGuidance = "crosscodex no longer structures documents itself; crosscodex-ingestion (output schema 1.4 or later) structures them, and a mapping (--mapping) is how to choose a document's structure"
+
 // loadConfigFile writes content to a temporary config file and loads it as
 // the only file layer, with an empty XDG config home so no user file leaks in.
 func loadConfigFile(content string) (string, *config.Config, error) {
@@ -186,7 +189,59 @@ var _ = Describe("Unknown configuration keys", func() {
 			"analysis.relationship.top_k", "analysis.candidates.generators[].config.top_k"),
 		Entry("tenants.allowed_tenants", "tenants:\n  allowed_tenants: [acme]\n",
 			"tenants.allowed_tenants", "crosscodexd admin tenant"),
+		Entry("catalog.structuring", "catalog:\n  structuring:\n    decompose: false\n",
+			"catalog.structuring", "crosscodex-ingestion"),
 	)
+
+	It("reports a removed block with several children as one key", func() {
+		path, _, err := loadConfigFile("catalog:\n  structuring:\n    decompose: false\n    keywords: [a]\n    chunk_chars: 10\n")
+		Expect(err).To(MatchError(config.ErrUnknownKey))
+		Expect(err).To(MatchError(config.ErrInvalidConfig))
+		Expect(strings.Count(err.Error(), "was removed")).To(Equal(1))
+		Expect(err.Error()).To(ContainSubstring(`"catalog.structuring" at ` + path + ":2:3"))
+		Expect(err.Error()).To(ContainSubstring("it was removed: " + removedStructuringGuidance + ". Delete it."))
+	})
+
+	DescribeTable("refuses an empty or null removed block",
+		func(content string) {
+			_, _, err := loadConfigFile(content)
+			Expect(err).To(MatchError(config.ErrUnknownKey))
+			Expect(err.Error()).To(ContainSubstring("was removed"))
+		},
+		Entry("an empty mapping", "catalog:\n  structuring: {}\n"),
+		Entry("a null value", "catalog:\n  structuring:\n"),
+	)
+
+	DescribeTable("refuses a removed key given as a CLI flag override",
+		func(key string) {
+			cfg, err := config.NewLoader().Load(context.Background(),
+				config.WithOverrides(map[string]string{key: "false"}))
+			Expect(err).To(MatchError(config.ErrUnknownKey))
+			Expect(err.Error()).To(ContainSubstring(`"catalog.structuring" at CLI flag ` + key))
+			Expect(err.Error()).To(ContainSubstring("was removed"))
+			Expect(err.Error()).NotTo(ContainSubstring("did you mean"))
+			Expect(cfg).To(BeNil())
+		},
+		Entry("a child key", "catalog.structuring.decompose"),
+		Entry("the parent key", "catalog.structuring"),
+	)
+
+	It("ignores a removed key's environment variable, as it does every unknown one", func() {
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv("CROSSCODEX_CATALOG_STRUCTURING_DECOMPOSE", "false")
+		_, err := config.NewLoader().Load(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("loads requirement_part_names alone", func() {
+		_, cfg, err := loadConfigFile("catalog:\n  requirement_part_names: [item]\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Catalog.RequirementPartNames).To(Equal([]string{"item"}))
+	})
+
+	It("leaves structuring out of the compiled defaults", func() {
+		Expect(config.ExportDefaultConfigYAML()).NotTo(ContainSubstring("structuring"))
+	})
 
 	It("reports every unknown key in a file in one error", func() {
 		path, _, err := loadConfigFile("pipeline:\n  stage_timout: 1h\nlogging:\n  levle: info\n")

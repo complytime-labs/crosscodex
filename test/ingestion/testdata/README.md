@@ -11,4 +11,4 @@ retrieved 2026-11-19. US Government work, not subject to copyright in the US
 SHA-256: `61f5d194715293bb7debdc5d8efc8285ca9f9593a3e0abbba2799a231bbbb07b`
 
 Its converted output is `internal/catalog/testdata/ingestion/nist-sp800-171r3-excerpt.json`;
-the heading tier structures it under the default config, with no LLM.
+crosscodex-ingestion structures it (schema 1.4 or later) and crosscodex imports it by its source IDs, with no LLM.
