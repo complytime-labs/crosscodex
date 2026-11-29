@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,41 +19,28 @@ import (
 
 	crosscodexv1 "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/internal/catalog"
-	"github.com/complytime-labs/crosscodex/pkg/config"
+	"github.com/complytime-labs/crosscodex/pkg/natsbus/natsbustest"
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 	"github.com/complytime-labs/crosscodex/pkg/storage/storagetest"
 	"github.com/complytime-labs/crosscodex/pkg/telemetry/telemetrytest"
 )
 
-// fixedStructurer returns the same items and tier for every document.
-type fixedStructurer struct {
-	items []oscal.ControlItem
-	tier  oscal.StructureTier
-	err   error
-	calls int
-}
-
-func (f *fixedStructurer) Structure(ctx context.Context, doc oscal.StructuredDoc, opts oscal.StructureOptions) ([]oscal.ControlItem, error) {
-	items, _, err := f.StructureWithTier(ctx, doc, opts)
-	return items, err
-}
-
-func (f *fixedStructurer) StructureWithTier(context.Context, oscal.StructuredDoc, oscal.StructureOptions) ([]oscal.ControlItem, oscal.StructureTier, error) {
-	f.calls++
-	if f.err != nil {
-		return nil, "", f.err
+// canaryRoleless builds role-less output at schema version v: one paragraph
+// whose content, and a metadata.title, are canaries a spec asserts never
+// reach the error. With withMapping, metadata.source names the mapping
+// "canary-mapping".
+func canaryRoleless(v string, withMapping bool) []byte {
+	data := withCatalogMeta(ingestionDoc(v, map[string]any{"element_id": "p", "content": "CANARY-CONTENT"}), "CANARY-TITLE", nil)
+	if !withMapping {
+		return data
 	}
-	return f.items, f.tier, nil
-}
-
-// defaultStructuring loads the shipped catalog.structuring defaults, with an
-// empty user config and a project directory holding none.
-func defaultStructuring() config.StructuringConfig {
-	GinkgoHelper()
-	cfg, err := config.NewLoader().Load(context.Background(),
-		config.WithUserConfigContent([]byte{}), config.WithProjectDir(GinkgoT().TempDir()))
+	var doc map[string]any
+	Expect(json.Unmarshal(data, &doc)).To(Succeed())
+	doc["metadata"].(map[string]any)["source"].(map[string]any)["mapping"] = map[string]any{
+		"id": "canary-mapping", "sha256": hashMappingSHA, "mapping_version": 1}
+	out, err := json.Marshal(doc)
 	Expect(err).NotTo(HaveOccurred())
-	return cfg.Catalog.Structuring
+	return out
 }
 
 // outcome is one data point's attributes of crosscodex.catalog.structured.total.
@@ -94,7 +80,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 	newService := func(opts ...catalog.ServiceOption) *catalog.Service {
 		return catalog.NewService(append([]catalog.ServiceOption{
 			catalog.WithParser(oscal.NewParser("")), catalog.WithStore(ms), catalog.WithStorage(stg),
-			catalog.WithStructuring(defaultStructuring()),
+			catalog.WithIngestionImport(true),
 		}, opts...)...)
 	}
 	parse := func(svc *catalog.Service, data []byte, format crosscodexv1.CatalogFormat) (*crosscodexv1.ParseCatalogResponse, error) {
@@ -103,6 +89,20 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			TenantContext: &crosscodexv1.TenantContext{TenantId: tenantID},
 			DocumentId:    docID,
 			Format:        format,
+		}))
+		if err != nil {
+			return nil, err
+		}
+		return resp.Msg, nil
+	}
+	// parseWith imports data as docID, naming mapping ("" for none).
+	parseWith := func(svc *catalog.Service, data []byte, mapping string) (*crosscodexv1.ParseCatalogResponse, error) {
+		GinkgoHelper()
+		Expect(stg.Put(context.Background(), docID, bytes.NewReader(data))).To(Succeed())
+		resp, err := svc.ParseCatalog(context.Background(), connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
+			TenantContext:    &crosscodexv1.TenantContext{TenantId: tenantID},
+			DocumentId:       docID,
+			IngestionMapping: mapping,
 		}))
 		if err != nil {
 			return nil, err
@@ -137,24 +137,18 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 		Expect(gotConts).To(Equal(conts))
 	}
 
-	DescribeTable("structures a real converted document under the default config and records its provenance",
+	DescribeTable("imports a real converted document and records its provenance",
 		func(fixture string) {
-			tp, err := telemetrytest.NewTestProvider()
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
 			data, _ := readIngestionFixture(fixture)
 			var declared struct {
 				SchemaVersion string `json:"schema_version"`
 			}
 			Expect(json.Unmarshal(data, &declared)).To(Succeed())
 
-			resp, err := parse(newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil)),
-				catalog.WithMeter(tp.MeterProvider().Meter("test"))),
+			resp, err := parse(newService(),
 				data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Status).To(Equal(crosscodexv1.JobStatus_JOB_STATUS_COMPLETED))
-			// Both conversions have headings, so the heading tier wins.
-			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"heading", "structured"}: 1}))
 
 			cat := ms.catalogRecords[resp.CatalogId]
 			Expect(cat).NotTo(BeNil())
@@ -172,50 +166,113 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Expect(ms.controlRecords).NotTo(BeEmpty())
 			for _, ctrl := range ms.controlRecords {
 				Expect(ctrl.CatalogID).To(Equal(resp.CatalogId))
-				Expect(ctrl.Title).NotTo(BeEmpty(), "control %s", ctrl.Identifier)
 			}
-			// No tier derives groups from headings yet, so real imports have
-			// no containers.
-			Expect(ms.containerRecords).To(BeEmpty())
 		},
-		Entry("a PDF conversion", "nist-sp800-171r3-excerpt.json"),
-		Entry("an HTML conversion", "eurlex-nis2-32022L2555.json"),
+		Entry("a PDF conversion", "nist-sp800-171r3-excerpt-1.4.json"),
+		Entry("an HTML conversion", "eurlex-nis2-32022L2555-1.4.json"),
 	)
 
-	It("stores Containers when items carry GroupID", func() {
-		data, _ := readIngestionFixture("eurlex-nis2-32022L2555.json")
-		st := &fixedStructurer{tier: oscal.StructureTierHeading, items: []oscal.ControlItem{
-			{ID: "part-1", Title: "Part one", Class: oscal.ClassSection},
-			{ID: "item-1", Title: "Item one", Text: "It shall.", Class: oscal.ClassRequirement, GroupID: "part-1"},
-			{ID: "item-1.a", Text: "And this.", Class: oscal.ClassRequirement, ParentID: "item-1"},
-		}}
+	DescribeTable("refuses role-less output below 1.4 without echoing it, stores nothing and counts it",
+		func(data []byte, mapping string, minor int) {
+			seed()
+			cats, ctrls, conts := snapshot()
+			tp, err := telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+			bus := &natsbustest.Fake{}
 
-		resp, err := parse(newService(catalog.WithStructurer(st)), data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
-		Expect(err).NotTo(HaveOccurred())
+			_, err = parseWith(newService(catalog.WithTracer(tp.TracerProvider().Tracer("catalog")), catalog.WithMeter(tp.MeterProvider().Meter("test")),
+				catalog.WithBus(bus)), data, mapping)
 
-		Expect(ms.containerRecords).To(ConsistOf(catalog.ContainerRecord{
-			TenantID: tenantID, CatalogID: resp.CatalogId, Key: "g1", Identifier: "part-1", Title: "Part one",
-		}))
-		Expect(ms.controlRecords).To(HaveLen(2))
-		Expect(ms.controlRecords[resp.CatalogId+"/item-1"].ContainerKey).To(Equal("g1"))
-		Expect(ms.controlRecords[resp.CatalogId+"/item-1.a"].ContainerKey).To(Equal("g1"))
-		Expect(ms.controlRecords[resp.CatalogId+"/item-1.a"].ParentID).To(Equal("item-1"))
-	})
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+			Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
+			Expect(err).To(MatchError(And(ContainSubstring(fmt.Sprintf("schema 1.%d", minor)),
+				ContainSubstring("1.4 or later"), ContainSubstring("--mapping"), ContainSubstring("Nothing was stored"))))
+			Expect(err).NotTo(MatchError(Or(ContainSubstring("CANARY-CONTENT"), ContainSubstring("CANARY-TITLE"), ContainSubstring("canary-mapping"))))
+			expectUnchanged(cats, ctrls, conts)
+			Expect(bus.Published()).To(BeEmpty())
+			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "roleless"}: 1}))
+			span := telemetrytest.FindSpan(tp.GetSpans(), "catalog.ParseCatalog")
+			Expect(span).NotTo(BeNil())
+			_, ok := telemetrytest.SpanAttribute(span, "structure.tier")
+			Expect(ok).To(BeFalse())
+		},
+		Entry("a real PDF conversion (SP 800-171r3, 1.2)", mustReadFile("testdata/ingestion/nist-sp800-171r3-excerpt.json"), "", 2),
+		Entry("a real HTML conversion (NIS2, 1.2)", mustReadFile("testdata/ingestion/eurlex-nis2-32022L2555.json"), "", 2),
+		Entry("an inline 1.0 output", canaryRoleless("1.0", false), "", 0),
+		Entry("an inline 1.1 output", canaryRoleless("1.1", false), "", 1),
+		Entry("an inline 1.3 output naming the requested mapping", canaryRoleless("1.3", true), "canary-mapping", 3),
+	)
 
-	It("counts and accepts a result from an LLM tier", func() {
+	It("refuses malformed role-less output as an internal error without echoing it, stores nothing and counts it", func() {
+		seed()
+		cats, ctrls, conts := snapshot()
 		tp, err := telemetrytest.NewTestProvider()
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
-		data, _ := readIngestionFixture("eurlex-nis2-32022L2555.json")
-		st := &fixedStructurer{tier: oscal.StructureTierLLMExtract, items: []oscal.ControlItem{
-			{ID: "r1", Title: "One", Text: "It shall.", Class: oscal.ClassRequirement},
-		}}
 
-		_, err = parse(newService(catalog.WithStructurer(st), catalog.WithMeter(tp.MeterProvider().Meter("test"))),
-			data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
+		bus := &natsbustest.Fake{}
+
+		_, err = parseWith(newService(catalog.WithMeter(tp.MeterProvider().Meter("test")), catalog.WithBus(bus)), dupElementIDs("1.2"), "")
+
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
+		Expect(err).To(MatchError(ContainSubstring("the server logged the cause")))
+		Expect(err).NotTo(MatchError(Or(ContainSubstring("CANARY-CONTENT"), ContainSubstring("CANARY-TITLE"))))
+		expectUnchanged(cats, ctrls, conts)
+		Expect(bus.Published()).To(BeEmpty())
+		Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "invalid_output"}: 1}))
+	})
+
+	It("refuses role-less 1.4 output as an internal error, stores nothing and counts it", func() {
+		seed()
+		cats, ctrls, conts := snapshot()
+		tp, err := telemetrytest.NewTestProvider()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(ms.controlRecords).To(HaveLen(1))
-		Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"llm-extract", "structured"}: 1}))
+		DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+
+		bus := &natsbustest.Fake{}
+
+		_, err = parseWith(newService(catalog.WithMeter(tp.MeterProvider().Meter("test")), catalog.WithBus(bus)),
+			withStructureMethod(ingestionDoc("1.4", paragraphEl), "heading"), "")
+
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
+		Expect(err).To(MatchError(ContainSubstring("the server logged the cause")))
+		expectUnchanged(cats, ctrls, conts)
+		Expect(bus.Published()).To(BeEmpty())
+		Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "invalid_output"}: 1}))
+	})
+
+	It("refuses role-less output as role-less even when its mapping differs from the request", func() {
+		seed()
+		cats, ctrls, conts := snapshot()
+		tp, err := telemetrytest.NewTestProvider()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+		data, _ := readIngestionFixture("nist-sp800-171r3-excerpt.json")
+
+		_, err = parseWith(newService(catalog.WithMeter(tp.MeterProvider().Meter("test"))), data, "owasp-asvs-5.0.0-json")
+
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+		Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
+		Expect(err).NotTo(MatchError(ContainSubstring("the import asked for mapping")))
+		expectUnchanged(cats, ctrls, conts)
+		Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "roleless"}: 1}))
+	})
+
+	It("imports ingestion output without an oscal.Structure span", func() {
+		tp, err := telemetrytest.NewTestProvider()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+		data, _ := readIngestionFixture("eurlex-nis2-32022L2555-1.4.json")
+
+		_, err = parseWith(newService(catalog.WithTracer(tp.TracerProvider().Tracer("catalog"))), data, "")
+
+		Expect(err).NotTo(HaveOccurred())
+		spans := tp.GetSpans()
+		Expect(telemetrytest.FindSpan(spans, "catalog.ParseCatalog")).NotTo(BeNil(), "the tracer must be recording, or the absence check proves nothing")
+		for _, sp := range spans {
+			Expect(sp.Name()).NotTo(HavePrefix("oscal."))
+		}
 	})
 
 	Context("when the output names its own controls and groups (schema 1.3 roles)", func() {
@@ -241,13 +298,10 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			return resp.Msg
 		}
 
-		It("stores the source's own IDs and groups without running the structurer", func() {
-			st := &fixedStructurer{tier: oscal.StructureTierHeading, items: []oscal.ControlItem{{ID: "x", Text: "y"}}}
-
-			resp, err := parse(newService(catalog.WithStructurer(st)), asvsDoc(), crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
+		It("stores the source's own IDs and groups", func() {
+			resp, err := parse(newService(), asvsDoc(), crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(st.calls).To(BeZero())
 			Expect(ms.controlRecords).To(HaveLen(2))
 			Expect(ms.controlRecords).To(HaveKey(resp.CatalogId + "/V1.1.1"))
 			Expect(ms.controlRecords).To(HaveKey(resp.CatalogId + "/V1.1.2"))
@@ -262,14 +316,14 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 		})
 
 		It("names the catalog and its version from the output's metadata", func() {
-			resp := parseNamed(newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil))), asvsDoc(), "")
+			resp := parseNamed(newService(), asvsDoc(), "")
 
 			Expect(ms.catalogRecords[resp.CatalogId].Name).To(Equal("Test Verification Standard"))
 			Expect(ms.catalogRecords[resp.CatalogId].Version).To(Equal("5.0.0"))
 		})
 
 		It("lets the request's catalog_name win over the output's title", func() {
-			resp := parseNamed(newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil))), asvsDoc(), "Operator Name")
+			resp := parseNamed(newService(), asvsDoc(), "Operator Name")
 
 			Expect(ms.catalogRecords[resp.CatalogId].Name).To(Equal("Operator Name"))
 			Expect(ms.catalogRecords[resp.CatalogId].Version).To(Equal("5.0.0"))
@@ -280,7 +334,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 				data := withCatalogMeta(asvsDoc(), "Test Verification Standard", catalogVersion)
 				Expect(stg.Put(context.Background(), docID, bytes.NewReader(data))).To(Succeed())
 
-				resp, err := newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil))).ParseCatalog(context.Background(),
+				resp, err := newService().ParseCatalog(context.Background(),
 					connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
 						TenantContext: &crosscodexv1.TenantContext{TenantId: tenantID},
 						DocumentId:    docID,
@@ -301,7 +355,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 				data, _ := readIngestionFixture(fixture)
 				Expect(stg.Put(context.Background(), docID, bytes.NewReader(data))).To(Succeed())
 
-				resp, err := newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil))).ParseCatalog(context.Background(),
+				resp, err := newService().ParseCatalog(context.Background(),
 					connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
 						TenantContext:    &crosscodexv1.TenantContext{TenantId: tenantID},
 						DocumentId:       docID,
@@ -316,26 +370,12 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Entry("SP 800-53 Rev. 5 release: a label with a space is valid", "nist-sp800-53r5-excerpt.json", "nist-sp800-53r5-catalog-xlsx", "Revision 5"),
 		)
 
-		It("stores every control unchanged under filtering and decomposition", func() {
-			cfg := defaultStructuring()
-			cfg.FilterByKeywords, cfg.Decompose = true, true
-
-			resp, err := parse(newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil)), catalog.WithStructuring(cfg)),
-				asvsDoc(), crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
-			Expect(err).NotTo(HaveOccurred())
-
-			Expect(ms.controlRecords).To(HaveLen(2))
-			Expect(ms.controlRecords[resp.CatalogId+"/V1.1.1"].Statement).To(Equal("Verify that one thing holds."))
-			Expect(ms.controlRecords[resp.CatalogId+"/V1.1.2"].Statement).To(Equal("Verify that two things hold. Also, a second sentence follows here."))
-		})
-
 		It("counts the source-ids tier and records it on the span", func() {
 			tp, err := telemetrytest.NewTestProvider()
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
 
-			parseNamed(newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil)),
-				catalog.WithTracer(tp.TracerProvider().Tracer("catalog")),
+			parseNamed(newService(catalog.WithTracer(tp.TracerProvider().Tracer("catalog")),
 				catalog.WithMeter(tp.MeterProvider().Meter("test"))), asvsDoc(), "")
 
 			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"source-ids", "structured"}: 1}))
@@ -355,8 +395,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
 
-			_, err = parse(newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil)),
-				catalog.WithMeter(tp.MeterProvider().Meter("test"))),
+			_, err = parse(newService(catalog.WithMeter(tp.MeterProvider().Meter("test"))),
 				data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
 
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
@@ -366,14 +405,14 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			expectUnchanged(cats, ctrls, conts)
 		})
 
-		It("blames the converter, not section_pattern, when the items clash, and stores nothing", func() {
+		It("blames the converter when the items clash, and stores nothing", func() {
 			seed()
 			cats, ctrls, conts := snapshot()
 			data := ingestionDoc("1.3",
 				withRole(map[string]any{"element_id": "e-1", "content": "One."}, "dup", "control", nil, "One.", nil),
 				withRole(map[string]any{"element_id": "e-2", "content": "Two."}, "dup", "control", nil, "Two.", nil))
 
-			_, err := parse(newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil))),
+			_, err := parse(newService(),
 				data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
 
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
@@ -382,8 +421,6 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 				ContainSubstring("re-run the conversion"),
 				ContainSubstring("Nothing was stored"),
 			)))
-			Expect(err).NotTo(MatchError(ContainSubstring("section_pattern")))
-			Expect(err).NotTo(MatchError(ContainSubstring("decompose")))
 			expectUnchanged(cats, ctrls, conts)
 		})
 	})
@@ -417,15 +454,12 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Expect(err).NotTo(HaveOccurred())
 			return out
 		}
-		newSvc := func() *catalog.Service {
-			return newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil)))
-		}
 
 		It("keeps one catalog across conversions that differ only in timing", func() {
 			data, _ := readIngestionFixture("owasp-asvs-5.0.0-excerpt.json")
-			_, meta, err := catalog.AdaptIngestionOutput(data)
+			meta, err := catalog.AdaptIngestionOutput(data)
 			Expect(err).NotTo(HaveOccurred())
-			svc := newSvc()
+			svc := newService()
 
 			first, err := parseMapped(svc, "documents/d-1/structured.json", data, asvsMapping, "")
 			Expect(err).NotTo(HaveOccurred())
@@ -442,7 +476,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 
 		It("does not supersede or re-version a document re-imported after a timing-only change", func() {
 			data, _ := readIngestionFixture("owasp-asvs-5.0.0-excerpt.json")
-			svc := newSvc()
+			svc := newService()
 
 			first, err := parseMapped(svc, "documents/d-1/structured.json", data, asvsMapping, "asvs")
 			Expect(err).NotTo(HaveOccurred())
@@ -457,16 +491,16 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 		It("returns the mapping sha256", func() {
 			data, _ := readIngestionFixture("owasp-asvs-5.0.0-excerpt.json")
 
-			resp, err := parseMapped(newSvc(), docID, data, asvsMapping, "")
+			resp, err := parseMapped(newService(), docID, data, asvsMapping, "")
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.GetIngestionMappingSha256()).To(Equal(asvsSHA))
 		})
 
 		It("leaves the mapping sha256 empty when no mapping was requested", func() {
-			data, _ := readIngestionFixture("nist-sp800-171r3-excerpt.json")
+			data, _ := readIngestionFixture("nist-sp800-171r3-excerpt-1.4.json")
 
-			resp, err := parseMapped(newSvc(), docID, data, "", "")
+			resp, err := parseMapped(newService(), docID, data, "", "")
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.GetIngestionMappingSha256()).To(BeEmpty())
@@ -478,7 +512,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 				cats, ctrls, conts := snapshot()
 				data, _ := readIngestionFixture(fixture)
 
-				_, err := parseMapped(newSvc(), docID, data, requested, "")
+				_, err := parseMapped(newService(), docID, data, requested, "")
 
 				Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
 				Expect(err).To(MatchError(And(
@@ -491,7 +525,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 				_, getErr := stg.Get(context.Background(), docID)
 				Expect(getErr).NotTo(HaveOccurred())
 			},
-			Entry("a mapping requested but the output names none", "nist-sp800-171r3-excerpt.json", "owasp-asvs-5.0.0-json", ""),
+			Entry("a mapping requested but the output names none", "nist-sp800-171r3-excerpt-1.4.json", "owasp-asvs-5.0.0-json", ""),
 			Entry("no mapping requested but the output names one", "owasp-asvs-5.0.0-excerpt.json", "", "owasp-asvs-5.0.0-json"),
 			Entry("a different mapping requested", "owasp-asvs-5.0.0-excerpt.json", "other-mapping", "owasp-asvs-5.0.0-json"),
 		)
@@ -502,7 +536,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			data, err := os.ReadFile(filepath.Join("..", "..", "pkg", "oscal", "testdata", "minimal_catalog.json"))
 			Expect(err).NotTo(HaveOccurred())
 
-			_, err = parseMapped(newSvc(), docID, data, "x", "")
+			_, err = parseMapped(newService(), docID, data, "x", "")
 
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
 			Expect(err).To(MatchError(And(
@@ -513,77 +547,25 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 		})
 	})
 
-	Context("when structuring reaches the fallback tier", func() {
-		It("refuses the import, names the tier and the config, and stores nothing", func() {
-			tp, err := telemetrytest.NewTestProvider()
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
-			seed()
-			cats, ctrls, conts := snapshot()
-			// No heading, table or numbering, and no Completer for the LLM
-			// tiers: only paragraph splitting can produce items.
-			data := ingestionDoc("1.0",
-				map[string]any{"content": "Operators keep records of what they do."},
-				map[string]any{"content": "Records are kept for a reasonable time."},
-			)
-
-			_, err = parse(newService(catalog.WithStructurer(oscal.NewStructurer(nil, nil)),
-				catalog.WithMeter(tp.MeterProvider().Meter("test"))),
-				data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
-
-			Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
-			Expect(err).To(MatchError(And(
-				ContainSubstring(`the "fallback" tier`),
-				ContainSubstring("catalog.structuring.section_pattern"),
-				ContainSubstring("Nothing was stored"),
-			)))
-			expectUnchanged(cats, ctrls, conts)
-			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"fallback", "refused"}: 1}))
-		})
-	})
-
 	DescribeTable("fails closed without leaking detail, and counts it, when the converted document cannot be read",
 		func(data []byte, hidden string) {
 			seed()
 			cats, ctrls, conts := snapshot()
-			st := &fixedStructurer{tier: oscal.StructureTierHeading, items: []oscal.ControlItem{{ID: "x", Text: "y"}}}
 			tp, err := telemetrytest.NewTestProvider()
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
 
-			_, err = parse(newService(catalog.WithStructurer(st), catalog.WithMeter(tp.MeterProvider().Meter("test"))),
+			_, err = parse(newService(catalog.WithMeter(tp.MeterProvider().Meter("test"))),
 				data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
 
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
 			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "invalid_output"}: 1}))
 			Expect(err).To(MatchError(ContainSubstring("the server logged the cause")))
 			Expect(err).NotTo(MatchError(ContainSubstring(hidden)))
-			Expect(st.calls).To(BeZero())
 			expectUnchanged(cats, ctrls, conts)
 		},
 		Entry("an unsupported schema major", ingestionDoc("2.0", map[string]any{}), "schema_version"),
 		Entry("output breaking the schema", ingestionDoc("1.0", map[string]any{"content": "  "}), "elements[0]"),
-	)
-
-	DescribeTable("rejects structured items that cannot form a tree, naming the fix, and stores nothing",
-		func(items []oscal.ControlItem, want ...string) {
-			seed()
-			cats, ctrls, conts := snapshot()
-			data, _ := readIngestionFixture("nist-sp800-171r3-excerpt.json")
-			st := &fixedStructurer{tier: oscal.StructureTierHeading, items: items}
-
-			_, err := parse(newService(catalog.WithStructurer(st)), data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
-
-			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
-			for _, w := range want {
-				Expect(err).To(MatchError(ContainSubstring(w)))
-			}
-			expectUnchanged(cats, ctrls, conts)
-		},
-		Entry("duplicate IDs (BuildTree)", []oscal.ControlItem{{ID: "a", Text: "x"}, {ID: "a", Text: "y"}},
-			`share the ID "a"`, "catalog.structuring.section_pattern"),
-		Entry("an ID with a slash (the OSCAL tree validation)", []oscal.ControlItem{{ID: "a/b", Text: "x"}},
-			"validation failed", `invalid item ID "a/b"`),
 	)
 
 	Context("when the output is schema 1.4 and says how it was structured", func() {
@@ -591,70 +573,6 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			guessed1_4 = "eurlex-nis2-32022L2555-1.4.json"
 			mapped1_4  = "owasp-asvs-5.0.0-excerpt-1.4.json"
 		)
-		newSvc := func(cfg config.StructuringConfig, opts ...catalog.ServiceOption) *catalog.Service {
-			return newService(append([]catalog.ServiceOption{
-				catalog.WithStructurer(oscal.NewStructurer(nil, nil)), catalog.WithStructuring(cfg)}, opts...)...)
-		}
-		parseWith := func(svc *catalog.Service, data []byte, mapping string) (*crosscodexv1.ParseCatalogResponse, error) {
-			GinkgoHelper()
-			Expect(stg.Put(context.Background(), docID, bytes.NewReader(data))).To(Succeed())
-			resp, err := svc.ParseCatalog(context.Background(), connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
-				TenantContext:    &crosscodexv1.TenantContext{TenantId: tenantID},
-				DocumentId:       docID,
-				IngestionMapping: mapping,
-			}))
-			if err != nil {
-				return nil, err
-			}
-			return resp.Msg, nil
-		}
-		// refusal is the message for the settings named, in the plan's order.
-		refusal := func(method, names string) string {
-			return fmt.Sprintf("cannot import document %q: ingestion already structured it (method %s), so these catalog.structuring settings no longer apply: %s. "+
-				"Keep crosscodex-ingestion below schema 1.4 until document mappings exist (crosscodex-ingestion#38 phase 3), "+
-				"or reset (or ask an operator to reset) those settings to their defaults to accept ingestion's structure. Nothing was stored", docID, method, names)
-		}
-
-		DescribeTable("refuses a guessed structure when a setting it makes moot is not at its default, and stores nothing",
-			func(change func(*config.StructuringConfig), names string) {
-				seed()
-				cats, ctrls, conts := snapshot()
-				data, _ := readIngestionFixture(guessed1_4)
-				cfg := defaultStructuring()
-				change(&cfg)
-				tp, err := telemetrytest.NewTestProvider()
-				Expect(err).NotTo(HaveOccurred())
-				DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
-
-				_, err = parseWith(newSvc(cfg, catalog.WithTracer(tp.TracerProvider().Tracer("catalog")),
-					catalog.WithMeter(tp.MeterProvider().Meter("test"))), data, "")
-
-				Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
-				var cerr *connect.Error
-				Expect(errors.As(err, &cerr)).To(BeTrue())
-				Expect(cerr.Message()).To(Equal(refusal("heading", names)))
-				Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"ingestion_heading", "refused"}: 1}))
-				span := telemetrytest.FindSpan(tp.GetSpans(), "catalog.ParseCatalog")
-				Expect(span).NotTo(BeNil())
-				tier, ok := telemetrytest.SpanAttribute(span, "structure.tier")
-				Expect(ok).To(BeTrue())
-				Expect(tier.AsString()).To(Equal("ingestion_heading"))
-				expectUnchanged(cats, ctrls, conts)
-			},
-			Entry("section_pattern", func(c *config.StructuringConfig) { c.SectionPattern = `^(\S+)\s+(.*)$` }, "section_pattern"),
-			Entry("decompose", func(c *config.StructuringConfig) { c.Decompose = !c.Decompose }, "decompose"),
-			Entry("min_decompose_words", func(c *config.StructuringConfig) { c.MinDecomposeWords++ }, "min_decompose_words"),
-			Entry("filter_by_keywords", func(c *config.StructuringConfig) { c.FilterByKeywords = !c.FilterByKeywords }, "filter_by_keywords"),
-			Entry("keywords", func(c *config.StructuringConfig) { c.Keywords = []string{"shall"} }, "keywords"),
-			Entry("max_heading_repeats alone", func(c *config.StructuringConfig) { c.MaxHeadingRepeats = 5 }, "max_heading_repeats"),
-			Entry("print_artifact_patterns", func(c *config.StructuringConfig) { c.PrintArtifactPatterns = []string{`^Page \d+$`} }, "print_artifact_patterns"),
-			Entry("two settings, listed in the documented order", func(c *config.StructuringConfig) {
-				c.PrintArtifactPatterns = []string{`^Page \d+$`}
-				c.Decompose = !c.Decompose
-				c.SectionPattern = `^(\S+)\s+(.*)$`
-			}, "section_pattern, decompose, print_artifact_patterns"),
-		)
-
 		DescribeTable("rejects source-declared controls that cannot form a tree, with advice that fits who structured them",
 			func(version, method string, wantAdvice, forbidAdvice string) {
 				seed()
@@ -666,7 +584,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 					data = withStructureMethod(data, method)
 				}
 
-				_, err := parseWith(newSvc(defaultStructuring()), data, "")
+				_, err := parseWith(newService(), data, "")
 
 				Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
 				Expect(err).To(MatchError(ContainSubstring(`share the ID "c1"`)))
@@ -685,38 +603,19 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 				"re-run the conversion or fix the mapping", "ingestion service bug"),
 		)
 
-		It("accepts a guessed structure under the default settings", func() {
-			data, _ := readIngestionFixture(guessed1_4)
+		DescribeTable("accepts a guessed structure",
+			func(fixture, mapping, wantMethod string, wantControls int) {
+				data, _ := readIngestionFixture(fixture)
 
-			_, err := parseWith(newSvc(defaultStructuring()), data, "")
+				resp, err := parseWith(newService(), data, mapping)
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(ms.controlRecords).NotTo(BeEmpty())
-		})
-
-		It("does not refuse non-default settings for a mapped source, whose method is mapping", func() {
-			data, _ := readIngestionFixture(mapped1_4)
-			cfg := defaultStructuring()
-			cfg.Decompose, cfg.FilterByKeywords, cfg.MaxHeadingRepeats = !cfg.Decompose, true, 5
-
-			resp, err := parseWith(newSvc(cfg), data, "owasp-asvs-5.0.0-json")
-
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.IngestionStructureMethod).To(Equal("mapping"))
-			Expect(ms.controlRecords).To(HaveLen(43))
-		})
-
-		It("does not refuse non-default settings for a pre-1.4 document, which still runs the cascade", func() {
-			data, _ := readIngestionFixture("eurlex-nis2-32022L2555.json")
-			cfg := defaultStructuring()
-			cfg.Decompose, cfg.MaxHeadingRepeats = !cfg.Decompose, 5
-
-			resp, err := parseWith(newSvc(cfg), data, "")
-
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.IngestionStructureMethod).To(BeEmpty())
-			Expect(ms.controlRecords).NotTo(BeEmpty())
-		})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.IngestionStructureMethod).To(Equal(wantMethod))
+				Expect(ms.controlRecords).To(HaveLen(wantControls))
+			},
+			Entry("guessed1_4 with no mapping gives method heading and 36 controls", guessed1_4, "", "heading", 36),
+			Entry("mapped1_4 with mapping owasp-asvs-5.0.0-json gives method mapping and 43 controls", mapped1_4, "owasp-asvs-5.0.0-json", "mapping", 43),
+		)
 
 		DescribeTable("labels the structuring tier on the metric and the span",
 			func(data func() []byte, wantTier string) {
@@ -724,7 +623,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 				Expect(err).NotTo(HaveOccurred())
 				DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
 
-				_, err = parseWith(newSvc(defaultStructuring(),
+				_, err = parseWith(newService(
 					catalog.WithTracer(tp.TracerProvider().Tracer("catalog")),
 					catalog.WithMeter(tp.MeterProvider().Meter("test"))), data(), "")
 
@@ -750,7 +649,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			func(fixture, mapping, want string) {
 				data, _ := readIngestionFixture(fixture)
 
-				resp, err := parseWith(newSvc(defaultStructuring()), data, mapping)
+				resp, err := parseWith(newService(), data, mapping)
 
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.IngestionStructureMethod).To(Equal(want))
@@ -764,7 +663,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			func(fixture string, wantProfile bool) {
 				data, _ := readIngestionFixture(fixture)
 
-				resp, err := parseWith(newSvc(defaultStructuring()), data, "")
+				resp, err := parseWith(newService(), data, "")
 
 				Expect(err).NotTo(HaveOccurred())
 				if wantProfile {
@@ -787,7 +686,6 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 				}
 			},
 			Entry("a 1.4 HTML conversion", guessed1_4, true),
-			Entry("a 1.2 HTML conversion", "eurlex-nis2-32022L2555.json", true),
 			Entry("a PDF conversion, which applies no profile", "nist-sp800-171r3-excerpt-1.4.json", false),
 		)
 
@@ -800,7 +698,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 				Expect(err).NotTo(HaveOccurred())
 				data = bytes.Replace(data, []byte(`"id": "eur-lex-oj"`), append([]byte(`"id": `), quoted...), 1)
 
-				_, err = parseWith(newSvc(defaultStructuring()), data, "")
+				_, err = parseWith(newService(), data, "")
 
 				// ParseCatalog withholds the cause (CWE-209) and logs it; the
 				// adapter spec asserts the actionable message itself.
@@ -824,7 +722,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			id := strings.Repeat("a", 128)
 			data = bytes.Replace(data, []byte(`"id": "eur-lex-oj"`), []byte(`"id": "`+id+`"`), 1)
 
-			resp, err := parseWith(newSvc(defaultStructuring()), data, "")
+			resp, err := parseWith(newService(), data, "")
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.IngestionHtmlProfile).To(Equal(id))
@@ -834,7 +732,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			data, err := os.ReadFile(filepath.Join("..", "..", "pkg", "oscal", "testdata", "minimal_catalog.json"))
 			Expect(err).NotTo(HaveOccurred())
 
-			resp, err := parseWith(newSvc(defaultStructuring()), data, "")
+			resp, err := parseWith(newService(), data, "")
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.IngestionHtmlProfile).To(BeEmpty())
@@ -845,37 +743,19 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			data, err := os.ReadFile(filepath.Join("..", "..", "pkg", "oscal", "testdata", "minimal_catalog.json"))
 			Expect(err).NotTo(HaveOccurred())
 
-			resp, err := parseWith(newSvc(defaultStructuring()), data, "")
+			resp, err := parseWith(newService(), data, "")
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.IngestionStructureMethod).To(BeEmpty())
 		})
 	})
 
-	It("returns an internal error, counts it and stores nothing when the structurer fails", func() {
+	It("treats ingestion-shaped JSON as any other unsupported document when ingestion import is off, and stores nothing", func() {
 		seed()
 		cats, ctrls, conts := snapshot()
-		data, _ := readIngestionFixture("nist-sp800-171r3-excerpt.json")
-		st := &fixedStructurer{err: errors.New("pattern detail /etc/secret")}
-		tp, err := telemetrytest.NewTestProvider()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+		data, _ := readIngestionFixture("nist-sp800-171r3-excerpt-1.4.json")
 
-		_, err = parse(newService(catalog.WithStructurer(st), catalog.WithMeter(tp.MeterProvider().Meter("test"))),
-			data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
-
-		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
-		Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "failed"}: 1}))
-		Expect(err).NotTo(MatchError(ContainSubstring("/etc/secret")))
-		expectUnchanged(cats, ctrls, conts)
-	})
-
-	It("treats ingestion-shaped JSON as any other unsupported document when no structurer is configured, and stores nothing", func() {
-		seed()
-		cats, ctrls, conts := snapshot()
-		data, _ := readIngestionFixture("nist-sp800-171r3-excerpt.json")
-
-		_, err := parse(newService(), data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
+		_, err := parse(newService(catalog.WithIngestionImport(false)), data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED)
 
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
 		Expect(err).To(MatchError(connect.NewError(connect.CodeInvalidArgument,
@@ -885,14 +765,11 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 
 	DescribeTable("keeps the unsupported-format error for other documents",
 		func(data []byte, format crosscodexv1.CatalogFormat, advice string) {
-			st := &fixedStructurer{tier: oscal.StructureTierHeading, items: []oscal.ControlItem{{ID: "x", Text: "y"}}}
-
-			_, err := parse(newService(catalog.WithStructurer(st)), data, format)
+			_, err := parse(newService(), data, format)
 
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
 			Expect(err).To(MatchError(ContainSubstring(catalog.UnsupportedFormatError(format, data).Error())))
 			Expect(err).To(MatchError(ContainSubstring(advice)))
-			Expect(st.calls).To(BeZero())
 			Expect(ms.catalogRecords).To(BeEmpty())
 		},
 		Entry("plain text", []byte("Some requirement text.\nAnother line."),

@@ -657,20 +657,12 @@ func buildEmbeddedService(ctx context.Context, cfg *config.Config, clientCertPat
 	catalogTracer, catalogMeter := telemetry.Instrumentation("internal/catalog")
 	catalogOpts := []catalog.ServiceOption{
 		catalog.WithParser(parser),
-		catalog.WithStructuring(cfg.Catalog.Structuring),
 		catalog.WithStore(catalogStore),
 		catalog.WithStorage(localStorage),
 		catalog.WithLogger(logger),
 		catalog.WithTracer(catalogTracer),
 		catalog.WithMeter(catalogMeter),
-	}
-	// Only a configured ingestion service produces converted documents;
-	// without one, ingestion-shaped JSON is an upload like any other.
-	if cfg.Ingestion.Address != "" {
-		// No Completer: the LLM tiers never run, so a converted document the
-		// heading, table and pattern tiers cannot structure fails closed.
-		catalogOpts = append(catalogOpts,
-			catalog.WithStructurer(oscal.NewStructurer(nil, nil, oscal.WithStructurerTracer(oscalTracer))))
+		catalog.WithIngestionImport(cfg.Ingestion.Address != ""),
 	}
 	catalogSvc := catalog.NewService(catalogOpts...)
 

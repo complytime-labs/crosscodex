@@ -404,21 +404,13 @@ func buildIngestGateway(ctx context.Context, role string, cfg *config.Config, sh
 	catalogOpts := []catalog.ServiceOption{
 		catalog.WithParser(oscal.NewParser("", oscal.WithParserTracer(oscalTracer),
 			oscal.WithRequirementPartNames(cfg.Catalog.RequirementPartNames))),
-		catalog.WithStructuring(cfg.Catalog.Structuring),
 		catalog.WithStore(catalog.NewPGStore(dbpkg.NewTenantPool(shared.appPool))),
 		catalog.WithStorage(storageProvider),
 		catalog.WithBus(shared.natsClient),
 		catalog.WithLogger(slog.Default()),
 		catalog.WithTracer(catalogTracer),
 		catalog.WithMeter(catalogMeter),
-	}
-	// Only a configured ingestion service produces converted documents;
-	// without one, ingestion-shaped JSON is an upload like any other.
-	if cfg.Ingestion.Address != "" {
-		// No Completer: the LLM tiers never run, so a converted document the
-		// heading, table and pattern tiers cannot structure fails closed.
-		catalogOpts = append(catalogOpts,
-			catalog.WithStructurer(oscal.NewStructurer(nil, nil, oscal.WithStructurerTracer(oscalTracer))))
+		catalog.WithIngestionImport(cfg.Ingestion.Address != ""),
 	}
 	if retire != nil {
 		catalogOpts = append(catalogOpts, catalog.WithRetention(*retire))

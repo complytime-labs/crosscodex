@@ -4,6 +4,7 @@ package catalog_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -12,6 +13,31 @@ import (
 	"github.com/complytime-labs/crosscodex/internal/catalog"
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 )
+
+// validRolelessElements draws schema-valid elements without roles: unique
+// element_ids, a type from the schema's set, non-blank content, a level of 1
+// to 100 on headings only, and parent_ids naming an earlier heading.
+func validRolelessElements(t *rapid.T) []map[string]any {
+	n := rapid.IntRange(1, 30).Draw(t, "n")
+	elements := make([]map[string]any, n)
+	var headingIDs []string
+	for i := range elements {
+		id := fmt.Sprintf("e-%03d", i)
+		var parent any
+		if len(headingIDs) > 0 && rapid.Bool().Draw(t, "hasParent") {
+			parent = rapid.SampledFrom(headingIDs).Draw(t, "parent")
+		}
+		e := map[string]any{"element_id": id, "parent_id": parent, "level": nil, "page": nil, "style": map[string]any{},
+			"content": rapid.StringMatching(`[A-Za-z0-9|][A-Za-z0-9 .()|-]{0,20}`).Draw(t, "content"),
+			"type":    rapid.SampledFrom([]string{"heading", "paragraph", "list_item", "table"}).Draw(t, "type")}
+		if e["type"] == "heading" {
+			e["level"] = rapid.IntRange(1, 100).Draw(t, "level")
+			headingIDs = append(headingIDs, id)
+		}
+		elements[i] = e
+	}
+	return elements
+}
 
 var _ = Describe("Property Specifications", Ordered, func() {
 	Context("AdaptIngestionOutput", func() {
@@ -35,7 +61,7 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				if err != nil {
 					t.Fatalf("marshal: %v", err)
 				}
-				_, _, _ = catalog.AdaptIngestionOutput(data)
+				_, _ = catalog.AdaptIngestionOutput(data)
 				_ = catalog.IsIngestionOutput(data)
 			})
 		})
@@ -48,9 +74,27 @@ var _ = Describe("Property Specifications", Ordered, func() {
 			values := rapid.SampledFrom([]any{nil, "e-1", "paragraph", "heading", "x", 1, 2})
 			rapid.Check(GinkgoT(), func(t *rapid.T) {
 				n := rapid.IntRange(0, 4).Draw(t, "n")
+				// With roles the output can be accepted (schema 1.3: each element
+				// a control, or under a leading group); without, it is at best
+				// refused as role-less.
+				roles := rapid.Bool().Draw(t, "roles")
+				group := roles && n >= 2 && rapid.Bool().Draw(t, "group")
+				version := "1.0"
+				if roles {
+					version = "1.3"
+				}
 				elements := make([]map[string]any, n)
 				for i := range elements {
 					e := map[string]any{"element_id": fmt.Sprintf("e-%d", i), "type": "paragraph", "content": "x"}
+					if roles {
+						e["id"], e["role"], e["title"], e["text"] = fmt.Sprintf("S-%d", i), "control", nil, "x"
+					}
+					switch {
+					case group && i == 0:
+						e["type"], e["level"], e["role"], e["title"] = "heading", 1, "group", "G"
+					case group:
+						e["parent_id"] = "e-0"
+					}
 					for range rapid.IntRange(0, 4).Draw(t, "fields") {
 						e[elementKeys.Draw(t, "key")] = values.Draw(t, "value")
 					}
@@ -58,7 +102,7 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				}
 				top := map[string]any{}
 				for range rapid.IntRange(0, 3).Draw(t, "versionKeys") {
-					top[versionKeys.Draw(t, "versionKey")] = "1.0"
+					top[versionKeys.Draw(t, "versionKey")] = version
 				}
 				for range rapid.IntRange(0, 3).Draw(t, "elementsKeys") {
 					top[elementsKeys.Draw(t, "elementsKey")] = elements
@@ -67,8 +111,9 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				if err != nil {
 					t.Fatalf("marshal: %v", err)
 				}
-				if _, _, err := catalog.AdaptIngestionOutput(data); err == nil && !catalog.IsIngestionOutput(data) {
-					t.Fatalf("accepted output is not detected as ingestion output: %s", data)
+				_, err = catalog.AdaptIngestionOutput(data)
+				if (err == nil || errors.Is(err, catalog.ErrRolelessIngestionOutput)) && !catalog.IsIngestionOutput(data) {
+					t.Fatalf("accepted or role-less output is not detected as ingestion output: %s", data)
 				}
 			})
 		})
@@ -76,58 +121,55 @@ var _ = Describe("Property Specifications", Ordered, func() {
 		It("never panics on arbitrary bytes", func() {
 			rapid.Check(GinkgoT(), func(t *rapid.T) {
 				data := rapid.SliceOf(rapid.Byte()).Draw(t, "data")
-				_, _, _ = catalog.AdaptIngestionOutput(data)
+				_, _ = catalog.AdaptIngestionOutput(data)
 				_ = catalog.IsIngestionOutput(data)
 			})
 		})
 
-		It("preserves heading order and levels for valid output", func() {
+		It("refuses every valid role-less output below 1.4 with a stable content hash", func() {
 			rapid.Check(GinkgoT(), func(t *rapid.T) {
-				n := rapid.IntRange(1, 30).Draw(t, "n")
-				elements := make([]map[string]any, n)
-				var headingIDs []string
-				var wantTitles []string
-				var wantLevels []int
-				for i := range elements {
-					id := fmt.Sprintf("e-%03d", i)
-					var parent any
-					if len(headingIDs) > 0 && rapid.Bool().Draw(t, "hasParent") {
-						parent = rapid.SampledFrom(headingIDs).Draw(t, "parent")
-					}
-					content := rapid.StringMatching(`[A-Za-z0-9][A-Za-z0-9 .()-]{0,20}`).Draw(t, "content")
-					e := map[string]any{"element_id": id, "content": content, "parent_id": parent,
-						"level": nil, "page": nil, "style": map[string]any{}}
-					switch kind := rapid.IntRange(0, 3).Draw(t, "kind"); kind {
-					case 0:
-						level := rapid.IntRange(1, 100).Draw(t, "level")
-						e["type"], e["level"] = "heading", level
-						headingIDs = append(headingIDs, id)
-						wantTitles = append(wantTitles, content)
-						wantLevels = append(wantLevels, level)
-					case 1:
-						e["type"] = "paragraph"
-					case 2:
-						e["type"] = "list_item"
-					default:
-						e["type"], e["content"] = "table", "| H |\n|---|\n| "+content+" |"
-					}
-					elements[i] = e
-				}
-				data, err := json.Marshal(map[string]any{"schema_version": "1.2", "elements": elements})
+				minor := rapid.IntRange(0, 3).Draw(t, "minor")
+				data, err := json.Marshal(map[string]any{
+					"schema_version": fmt.Sprintf("1.%d", minor),
+					"elements":       validRolelessElements(t),
+				})
 				if err != nil {
 					t.Fatalf("marshal: %v", err)
 				}
-				doc, _, err := catalog.AdaptIngestionOutput(data)
+				meta, err := catalog.AdaptIngestionOutput(data)
+				if !errors.Is(err, catalog.ErrRolelessIngestionOutput) {
+					t.Fatalf("valid role-less 1.%d output: got error %v, want ErrRolelessIngestionOutput", minor, err)
+				}
+				if !contentHashPattern.MatchString(meta.ContentHash) {
+					t.Fatalf("content hash %q is not 64 lowercase hex digits", meta.ContentHash)
+				}
+				again, err := catalog.AdaptIngestionOutput(data)
+				if !errors.Is(err, catalog.ErrRolelessIngestionOutput) || again.ContentHash != meta.ContentHash {
+					t.Fatalf("second call: hash %q, error %v; want hash %q and ErrRolelessIngestionOutput", again.ContentHash, err, meta.ContentHash)
+				}
+			})
+		})
+
+		It("never returns the role-less sentinel at 1.4 or later", func() {
+			rapid.Check(GinkgoT(), func(t *rapid.T) {
+				minor := rapid.IntRange(4, 20).Draw(t, "minor")
+				method := rapid.SampledFrom([]string{"mapping", "heading", "table", "pattern"}).Draw(t, "method")
+				metadata := map[string]any{"structure_method": method}
+				if method == "mapping" {
+					metadata["source"] = map[string]any{"kind": "structured", "format": "json",
+						"mapping": map[string]any{"id": "m", "sha256": hashMappingSHA, "mapping_version": 1}}
+				}
+				data, err := json.Marshal(map[string]any{
+					"schema_version": fmt.Sprintf("1.%d", minor),
+					"elements":       validRolelessElements(t),
+					"metadata":       metadata,
+				})
 				if err != nil {
-					t.Fatalf("valid output rejected: %v", err)
+					t.Fatalf("marshal: %v", err)
 				}
-				if len(doc.Sections) != len(wantTitles) {
-					t.Fatalf("got %d sections, want %d", len(doc.Sections), len(wantTitles))
-				}
-				for i, s := range doc.Sections {
-					if s.Title != wantTitles[i] || s.Level != wantLevels[i] {
-						t.Fatalf("section %d = (%q, %d), want (%q, %d)", i, s.Title, s.Level, wantTitles[i], wantLevels[i])
-					}
+				_, err = catalog.AdaptIngestionOutput(data)
+				if !errors.Is(err, catalog.ErrInvalidIngestionOutput) || errors.Is(err, catalog.ErrRolelessIngestionOutput) {
+					t.Fatalf("role-less 1.%d output (method %s): got error %v, want ErrInvalidIngestionOutput only", minor, method, err)
 				}
 			})
 		})
@@ -187,7 +229,7 @@ var _ = Describe("Property Specifications", Ordered, func() {
 					t.Fatalf("marshal: %v", err)
 				}
 
-				_, meta, err := catalog.AdaptIngestionOutput(data)
+				meta, err := catalog.AdaptIngestionOutput(data)
 				if err != nil {
 					t.Fatalf("valid output rejected: %v", err)
 				}

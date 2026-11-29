@@ -96,62 +96,15 @@ func withCatalogMeta(data []byte, title, version any) []byte {
 }
 
 var _ = Describe("AdaptIngestionOutput", func() {
-	DescribeTable("adapts real converter output",
+	DescribeTable("refuses real role-less converter output, returning its identity",
 		func(fixture string) {
-			data, elements := readIngestionFixture(fixture)
+			data, _ := readIngestionFixture(fixture)
 
-			doc, meta, err := catalog.AdaptIngestionOutput(data)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(meta.SchemaVersion).To(MatchRegexp(`^1\.\d+$`))
-
-			var wantTitles []string
-			var wantLevels []int
-			textUnder := map[string][]string{}
-			tableCount := 0
-			for _, e := range elements {
-				switch e.Type {
-				case "heading":
-					wantTitles = append(wantTitles, e.Content)
-					wantLevels = append(wantLevels, *e.Level)
-				case "table":
-					tableCount++
-				}
-				if e.Type != "heading" && e.ParentID != nil {
-					textUnder[*e.ParentID] = append(textUnder[*e.ParentID], e.Content)
-				}
-				Expect(doc.RawText).To(ContainSubstring(e.Content))
-			}
-
-			var gotTitles []string
-			var gotLevels []int
-			for _, s := range doc.Sections {
-				gotTitles = append(gotTitles, s.Title)
-				gotLevels = append(gotLevels, s.Level)
-			}
-			Expect(gotTitles).To(Equal(wantTitles))
-			Expect(gotLevels).To(Equal(wantLevels))
-			Expect(gotLevels).To(ContainElement(BeNumerically(">", 1)))
-
-			headingIndex := 0
-			for _, e := range elements {
-				if e.Type != "heading" {
-					continue
-				}
-				for _, body := range textUnder[e.ElementID] {
-					Expect(doc.Sections[headingIndex].Text).To(ContainSubstring(body))
-				}
-				headingIndex++
-			}
-
-			Expect(doc.Tables).To(HaveLen(tableCount))
-			Expect(tableCount).To(BeNumerically(">", 0))
-			for _, t := range doc.Tables {
-				Expect(t.Headers).NotTo(BeEmpty())
-				Expect(t.Rows).NotTo(BeEmpty())
-				for _, row := range t.Rows {
-					Expect(row).To(HaveLen(len(t.Headers)))
-				}
-			}
+			meta, err := catalog.AdaptIngestionOutput(data)
+			Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
+			Expect(meta.SchemaVersion).To(Equal("1.2"))
+			Expect(meta.ContentHash).To(MatchRegexp(`^[0-9a-f]{64}$`))
+			Expect(meta.SourceItems).To(BeNil())
 		},
 		Entry("NIST SP 800-171r3 PDF excerpt", "nist-sp800-171r3-excerpt.json"),
 		Entry("EUR-Lex NIS2 HTML excerpt", "eurlex-nis2-32022L2555.json"),
@@ -166,15 +119,15 @@ var _ = Describe("AdaptIngestionOutput", func() {
 		extra, err := json.Marshal(withExtra)
 		Expect(err).NotTo(HaveOccurred())
 
-		want, _, err := catalog.AdaptIngestionOutput(plain)
-		Expect(err).NotTo(HaveOccurred())
-		got, _, err := catalog.AdaptIngestionOutput(extra)
-		Expect(err).NotTo(HaveOccurred())
+		want, err := catalog.AdaptIngestionOutput(plain)
+		Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
+		got, err := catalog.AdaptIngestionOutput(extra)
+		Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
 		Expect(got).To(Equal(want))
 	})
 
 	It("accepts a later minor of the supported major and reports the version", func() {
-		_, meta, err := catalog.AdaptIngestionOutput(withStructureMethod(ingestionDoc("1.9", sensitiveControl("e-1", "SID-1")), "heading"))
+		meta, err := catalog.AdaptIngestionOutput(withStructureMethod(ingestionDoc("1.9", sensitiveControl("e-1", "SID-1")), "heading"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.SchemaVersion).To(Equal("1.9"))
 	})
@@ -182,48 +135,15 @@ var _ = Describe("AdaptIngestionOutput", func() {
 	// Schema keys are case-sensitive: a wrong-case key is not the schema key,
 	// so it is an unknown field and is ignored, never folded onto the real one.
 	It("ignores wrong-case element keys as unknown fields instead of folding them", func() {
-		doc, _, err := catalog.AdaptIngestionOutput(ingestionDoc("1.0",
+		_, err := catalog.AdaptIngestionOutput(ingestionDoc("1.0",
 			map[string]any{"element_id": "p", "Type": "figure", "Level": 2, "CONTENT": " ", "Parent_ID": "x"}))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(doc.Sections).To(BeEmpty())
-		Expect(doc.RawText).To(Equal("text"))
-	})
-
-	It("puts a heading's child text in its section and every element in RawText, in order", func() {
-		data := ingestionDoc("1.0",
-			map[string]any{"element_id": "p0", "content": "Preamble."},
-			heading("h1", 1, nil, "Part One"),
-			map[string]any{"element_id": "p1", "content": "First.", "parent_id": "h1"},
-			heading("h2", 2, "h1", "Part One A"),
-			map[string]any{"element_id": "l1", "type": "list_item", "content": "Item.", "parent_id": "h2"},
-			map[string]any{"element_id": "p2", "content": "Second.", "parent_id": "h1"},
-		)
-		doc, _, err := catalog.AdaptIngestionOutput(data)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(doc.Sections).To(HaveLen(2))
-		Expect(doc.Sections[0].Title).To(Equal("Part One"))
-		Expect(doc.Sections[0].Level).To(Equal(1))
-		Expect(doc.Sections[0].Text).To(Equal("First.\n\nSecond."))
-		Expect(doc.Sections[1].Level).To(Equal(2))
-		Expect(doc.Sections[1].Text).To(Equal("Item."))
-		Expect(doc.RawText).To(Equal("Preamble.\n\nPart One\n\nFirst.\n\nPart One A\n\nItem.\n\nSecond."))
-	})
-
-	It("parses a Markdown table after its caption, unescaping pipes and trimming cells", func() {
-		table := "Table 9. Caption\n\n| A | B \\| C |\n|:---|---:|\n| 1 | x \\| y |\n|  | 2 |"
-		doc, _, err := catalog.AdaptIngestionOutput(ingestionDoc("1.0",
-			map[string]any{"type": "table", "content": table}))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(doc.Tables).To(HaveLen(1))
-		Expect(doc.Tables[0].Headers).To(Equal([]string{"A", "B | C"}))
-		Expect(doc.Tables[0].Rows).To(Equal([][]string{{"1", "x | y"}, {"", "2"}}))
-		Expect(doc.RawText).To(Equal(table))
+		Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
 	})
 
 	DescribeTable("rejects output it cannot trust, with an actionable error",
 		func(data []byte, sentinel error, wantMessage string) {
 			var err error
-			Expect(func() { _, _, err = catalog.AdaptIngestionOutput(data) }).NotTo(Panic())
+			Expect(func() { _, err = catalog.AdaptIngestionOutput(data) }).NotTo(Panic())
 			Expect(err).To(MatchError(sentinel))
 			Expect(err).To(MatchError(ContainSubstring(wantMessage)))
 		},
@@ -284,9 +204,6 @@ var _ = Describe("AdaptIngestionOutput", func() {
 		Entry("a parent_id that refers to a non-heading",
 			ingestionDoc("1.2", map[string]any{"element_id": "p"}, map[string]any{"element_id": "q", "parent_id": "p"}),
 			catalog.ErrInvalidIngestionOutput, "elements[1] has a parent_id that is not an earlier heading"),
-		Entry("a table without a header separator row",
-			ingestionDoc("1.2", map[string]any{"type": "table", "content": "| a | b |\n| 1 | 2 |"}),
-			catalog.ErrInvalidIngestionOutput, "elements[0] is a table with no Markdown header row"),
 		Entry("a wrong-case SCHEMA_VERSION, which is unknown, so schema_version is missing",
 			[]byte(`{"SCHEMA_VERSION":"1.0","elements":[{"element_id":"e","type":"paragraph","content":"x"}]}`),
 			catalog.ErrUnsupportedSchema, "schema_version is not MAJOR.MINOR (it is missing)"),
@@ -310,14 +227,53 @@ var _ = Describe("AdaptIngestionOutput", func() {
 		Entry("metadata that is not an object, on output without roles",
 			[]byte(`{"schema_version":"1.2","metadata":"x","elements":[{"element_id":"e","type":"paragraph","content":"x"}]}`),
 			catalog.ErrInvalidIngestionOutput, "metadata is not valid JSON"),
-		Entry("a table whose delimiter row has a different number of cells",
-			ingestionDoc("1.2", map[string]any{"type": "table", "content": "| a | b |\n|---|\n| 1 | 2 |"}),
-			catalog.ErrInvalidIngestionOutput, "elements[0] is a table whose delimiter row has 1 cells, but its header has 2"),
-		Entry("a table row with a different number of cells",
-			ingestionDoc("1.2", map[string]any{"type": "table", "content": "| a | b |\n|---|---|\n| 1 |"}),
-			catalog.ErrInvalidIngestionOutput, "elements[0] is a table whose row 1 has 1 cells, but its header has 2"),
 	)
+
+	DescribeTable("checks role-less output in order, so an earlier rule wins over the role test",
+		func(data []byte, want error, wantText string) {
+			_, err := catalog.AdaptIngestionOutput(data)
+			Expect(err).To(MatchError(want))
+			Expect(err).To(MatchError(ContainSubstring(wantText)))
+			if want != catalog.ErrRolelessIngestionOutput {
+				Expect(err).NotTo(MatchError(catalog.ErrRolelessIngestionOutput))
+			}
+		},
+		Entry("schema 2.0 is an unsupported major", ingestionDoc("2.0", paragraphEl), catalog.ErrUnsupportedSchema, "2.0"),
+		Entry("1.2 with a structure_method is invalid", withStructureMethod(ingestionDoc("1.2", paragraphEl), "heading"), catalog.ErrInvalidIngestionOutput, "structure_method"),
+		Entry("1.2 with zero elements is invalid", ingestionDoc("1.2"), catalog.ErrInvalidIngestionOutput, "no elements"),
+		Entry("1.2 with a duplicate element_id is invalid", dupElementIDs("1.2"), catalog.ErrInvalidIngestionOutput, "elements[1]"),
+		Entry("valid 1.2 is refused as role-less", ingestionDoc("1.2", paragraphEl), catalog.ErrRolelessIngestionOutput, "schema 1.2 output has no element with a role"),
+		Entry("valid 1.4 without roles is invalid", withStructureMethod(ingestionDoc("1.4", paragraphEl), "heading"), catalog.ErrInvalidIngestionOutput, "every 1.4 conversion names its controls"),
+	)
+
+	It("reports a malformed role-less element by index, without echoing content or title", func() {
+		_, err := catalog.AdaptIngestionOutput(dupElementIDs("1.2"))
+		Expect(err).To(MatchError(catalog.ErrInvalidIngestionOutput))
+		Expect(err).NotTo(MatchError(catalog.ErrRolelessIngestionOutput))
+		Expect(err).To(MatchError(ContainSubstring("elements[1]")))
+		Expect(err).NotTo(MatchError(Or(ContainSubstring("CANARY-CONTENT"), ContainSubstring("CANARY-TITLE"))))
+	})
+
+	It("refuses role-less 1.2 output with an error that says how to convert it again", func() {
+		_, err := catalog.AdaptIngestionOutput(ingestionDoc("1.2", paragraphEl))
+		Expect(err).To(MatchError("ingestion output without roles: schema 1.2 output has no element with a role, so it does not name its controls, " +
+			"and this server no longer structures documents itself. Convert the document again with crosscodex-ingestion output schema 1.4 or later " +
+			"(upgrade, or ask an operator to upgrade, the ingestion service), naming a mapping (--mapping, API field ingestion_mapping) " +
+			"if the ingestion server has one for this source"))
+	})
 })
+
+// paragraphEl is one valid role-less paragraph.
+var paragraphEl = map[string]any{"element_id": "p", "content": "text"}
+
+// dupElementIDs builds role-less output at schema version v whose second
+// element repeats the first's element_id. Its content and metadata.title are
+// canaries a spec asserts never reach the error.
+func dupElementIDs(v string) []byte {
+	return withCatalogMeta(ingestionDoc(v,
+		map[string]any{"element_id": "dup", "content": "text"},
+		map[string]any{"element_id": "dup", "content": "CANARY-CONTENT"}), "CANARY-TITLE", nil)
+}
 
 // sensitiveControl is a top-level role control paragraph whose id, title and
 // text carry markers a contract-break spec asserts never reach the error.
@@ -343,9 +299,8 @@ var _ = Describe("AdaptIngestionOutput with element roles", func() {
 				"V1.1.2", "control", nil, "Verify two.", map[string]string{"level": "2"}),
 		), "Test Verification Standard", "5.0.0")
 
-		doc, meta, err := catalog.AdaptIngestionOutput(data)
+		meta, err := catalog.AdaptIngestionOutput(data)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(doc).To(BeZero())
 		Expect(meta.SchemaVersion).To(Equal("1.3"))
 		Expect(meta.CatalogTitle).To(Equal("Test Verification Standard"))
 		Expect(meta.CatalogVersion).To(Equal("5.0.0"))
@@ -365,7 +320,7 @@ var _ = Describe("AdaptIngestionOutput with element roles", func() {
 				"AC-2(1)", "control", "Automated Account Management", "Automate it.", nil),
 		), "Test Control Catalog", nil)
 
-		_, meta, err := catalog.AdaptIngestionOutput(data)
+		meta, err := catalog.AdaptIngestionOutput(data)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.CatalogTitle).To(Equal("Test Control Catalog"))
 		Expect(meta.CatalogVersion).To(BeEmpty())
@@ -380,7 +335,7 @@ var _ = Describe("AdaptIngestionOutput with element roles", func() {
 			withRole(map[string]any{"element_id": "e-1", "content": "Body."}, "C-1", "control", nil, nil, nil),
 		), nil, nil)
 
-		_, meta, err := catalog.AdaptIngestionOutput(data)
+		meta, err := catalog.AdaptIngestionOutput(data)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.CatalogTitle).To(BeEmpty())
 		Expect(meta.SourceItems).To(Equal([]oscal.ControlItem{{ID: "C-1", Class: oscal.ClassRequirement}}))
@@ -390,17 +345,15 @@ var _ = Describe("AdaptIngestionOutput with element roles", func() {
 		func(data []byte, wantIndex string) {
 			before := append([]byte(nil), data...)
 			var (
-				doc  oscal.StructuredDoc
 				meta catalog.IngestionMeta
 				err  error
 			)
-			Expect(func() { doc, meta, err = catalog.AdaptIngestionOutput(data) }).NotTo(Panic())
+			Expect(func() { meta, err = catalog.AdaptIngestionOutput(data) }).NotTo(Panic())
 			Expect(err).To(MatchError(catalog.ErrInvalidIngestionOutput))
 			Expect(err).To(MatchError(ContainSubstring(wantIndex)))
 			Expect(err).To(MatchError(ContainSubstring("Re-run the conversion")))
 			Expect(err.Error()).NotTo(ContainSubstring("Sensitive"))
 			Expect(err.Error()).NotTo(ContainSubstring("SID-"))
-			Expect(doc).To(BeZero())
 			Expect(meta).To(BeZero())
 			Expect(data).To(Equal(before))
 		},
@@ -482,14 +435,13 @@ var _ = Describe("AdaptIngestionOutput with element roles", func() {
 			"elements[1]"),
 	)
 
-	DescribeTable("keeps today's path for output without roles",
+	DescribeTable("refuses output without roles below 1.4, returning no source items",
 		func(data []byte) {
-			doc, meta, err := catalog.AdaptIngestionOutput(data)
-			Expect(err).NotTo(HaveOccurred())
+			meta, err := catalog.AdaptIngestionOutput(data)
+			Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
 			Expect(meta.SourceItems).To(BeNil())
 			Expect(meta.CatalogTitle).To(BeEmpty())
 			Expect(meta.CatalogVersion).To(BeEmpty())
-			Expect(doc.Sections).NotTo(BeEmpty())
 		},
 		Entry("1.2 output with source ids", withCatalogMeta(ingestionDoc("1.2",
 			map[string]any{"element_id": "e-1", "type": "heading", "level": 1, "content": "V1", "id": "V1", "title": "Chapter"},
@@ -500,22 +452,6 @@ var _ = Describe("AdaptIngestionOutput with element roles", func() {
 		Entry("Docling PDF output", mustReadFile("testdata/ingestion/nist-sp800-171r3-excerpt.json")),
 		Entry("Docling HTML output", mustReadFile("testdata/ingestion/eurlex-nis2-32022L2555.json")),
 	)
-
-	It("adapts 1.2 output with source ids exactly as it does without them", func() {
-		withIDs := ingestionDoc("1.2",
-			map[string]any{"element_id": "e-1", "type": "heading", "level": 1, "content": "Chapter", "id": "V1", "title": "Chapter"},
-			map[string]any{"element_id": "e-2", "content": "Verify.", "parent_id": "e-1", "id": "V1.1", "properties": map[string]string{"level": "1"}},
-		)
-		plain := ingestionDoc("1.2",
-			heading("e-1", 1, nil, "Chapter"),
-			map[string]any{"element_id": "e-2", "content": "Verify.", "parent_id": "e-1"},
-		)
-		got, _, err := catalog.AdaptIngestionOutput(withIDs)
-		Expect(err).NotTo(HaveOccurred())
-		want, _, err := catalog.AdaptIngestionOutput(plain)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(Equal(want))
-	})
 })
 
 // roleFixtureElement is the id and role of a schema-1.3 element, decoded
@@ -546,9 +482,8 @@ var _ = Describe("AdaptIngestionOutput with real schema 1.3 output", func() {
 			Expect(groupIDs).To(HaveLen(wantContainers))
 			Expect(controlIDs).To(HaveLen(wantControls))
 
-			doc, meta, err := catalog.AdaptIngestionOutput(data)
+			meta, err := catalog.AdaptIngestionOutput(data)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(doc).To(BeZero())
 			Expect(meta.SchemaVersion).To(Equal("1.3"))
 			Expect(meta.CatalogTitle).To(Equal(wantTitle))
 			Expect(meta.CatalogVersion).To(Equal(wantVersion))
@@ -578,7 +513,7 @@ var _ = Describe("AdaptIngestionOutput with real schema 1.3 output", func() {
 
 	It("keeps ASVS V-prefixed requirements under their section and chapter", func() {
 		data, _ := readIngestionFixture("owasp-asvs-5.0.0-excerpt.json")
-		_, meta, err := catalog.AdaptIngestionOutput(data)
+		meta, err := catalog.AdaptIngestionOutput(data)
 		Expect(err).NotTo(HaveOccurred())
 		tree, err := oscal.BuildTree(meta.SourceItems)
 		Expect(err).NotTo(HaveOccurred())
@@ -597,7 +532,7 @@ var _ = Describe("AdaptIngestionOutput with real schema 1.3 output", func() {
 
 	It("links SP 800-53 enhancements to their base control", func() {
 		data, _ := readIngestionFixture("nist-sp800-53r5-excerpt.json")
-		_, meta, err := catalog.AdaptIngestionOutput(data)
+		meta, err := catalog.AdaptIngestionOutput(data)
 		Expect(err).NotTo(HaveOccurred())
 
 		parents := map[string]string{}
@@ -666,9 +601,8 @@ var _ = Describe("AdaptIngestionOutput with schema 1.4 structure", func() {
 	}
 
 	It("maps a section to a ClassSection item that parents its children", func() {
-		doc, meta, err := catalog.AdaptIngestionOutput(validSection())
+		meta, err := catalog.AdaptIngestionOutput(validSection())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(doc).To(BeZero())
 		Expect(meta.SchemaVersion).To(Equal("1.4"))
 		Expect(meta.StructureMethod).To(Equal("heading"))
 		Expect(meta.SourceItems).To(Equal([]oscal.ControlItem{
@@ -685,7 +619,7 @@ var _ = Describe("AdaptIngestionOutput with schema 1.4 structure", func() {
 			withRole(heading("e-3", 3, "e-2", "Inner"), "G1.s.t", "section", "Inner", nil, nil),
 			childOf("e-4", "G1.s.t.a", "e-3"))), "mapping")
 
-		_, meta, err := catalog.AdaptIngestionOutput(data)
+		meta, err := catalog.AdaptIngestionOutput(data)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.StructureMethod).To(Equal("mapping"))
 		parents := map[string][2]string{}
@@ -701,7 +635,7 @@ var _ = Describe("AdaptIngestionOutput with schema 1.4 structure", func() {
 
 	It("leaves StructureMethod empty for pre-1.4 output", func() {
 		data, _ := readIngestionFixture("owasp-asvs-5.0.0-excerpt.json")
-		_, meta, err := catalog.AdaptIngestionOutput(data)
+		meta, err := catalog.AdaptIngestionOutput(data)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.StructureMethod).To(BeEmpty())
 	})
@@ -710,17 +644,15 @@ var _ = Describe("AdaptIngestionOutput with schema 1.4 structure", func() {
 		func(data []byte, wantProblem string) {
 			before := append([]byte(nil), data...)
 			var (
-				doc  oscal.StructuredDoc
 				meta catalog.IngestionMeta
 				err  error
 			)
-			Expect(func() { doc, meta, err = catalog.AdaptIngestionOutput(data) }).NotTo(Panic())
+			Expect(func() { meta, err = catalog.AdaptIngestionOutput(data) }).NotTo(Panic())
 			Expect(err).To(MatchError(catalog.ErrInvalidIngestionOutput))
 			Expect(err).To(MatchError(ContainSubstring(wantProblem)))
 			Expect(err).To(MatchError(ContainSubstring("Re-run the conversion")))
 			Expect(err.Error()).NotTo(ContainSubstring("Sensitive"))
 			Expect(err.Error()).NotTo(ContainSubstring("SID-"))
-			Expect(doc).To(BeZero())
 			Expect(meta).To(BeZero())
 			Expect(data).To(Equal(before))
 		},
@@ -811,9 +743,8 @@ var _ = Describe("AdaptIngestionOutput with schema 1.4 structure", func() {
 			}
 			Expect(sections).To(Equal(wantSections))
 
-			doc, meta, err := catalog.AdaptIngestionOutput(data)
+			meta, err := catalog.AdaptIngestionOutput(data)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(doc).To(BeZero())
 			Expect(meta.SchemaVersion).To(Equal("1.4"))
 			Expect(meta.StructureMethod).To(Equal("heading"))
 			Expect(meta.MappingID).To(BeEmpty())
@@ -847,7 +778,7 @@ var _ = Describe("AdaptIngestionOutput with schema 1.4 structure", func() {
 	It("hashes structure_method, so only the method changing changes the hash", func() {
 		hashFor := func(method string) string {
 			doc := ingestionDoc("1.4", sensitiveControl("e-1", "SID-1"))
-			_, meta, err := catalog.AdaptIngestionOutput(withStructureMethod(doc, method))
+			meta, err := catalog.AdaptIngestionOutput(withStructureMethod(doc, method))
 			Expect(err).NotTo(HaveOccurred())
 			return meta.ContentHash
 		}
@@ -896,10 +827,13 @@ func hashSwap(old, replacement string) func(string) string {
 	}
 }
 
+// contentHashOf is the content hash an import records for doc, which holds
+// for role-less output that an import refuses too.
 func contentHashOf(doc string) string {
-	_, meta, err := catalog.AdaptIngestionOutput([]byte(doc))
+	kind, hash, err := catalog.ContentIdentity([]byte(doc))
 	Expect(err).NotTo(HaveOccurred())
-	return meta.ContentHash
+	Expect(kind).To(Equal(catalog.ContentKindIngestion))
+	return hash
 }
 
 var _ = Describe("content hash", func() {
@@ -949,12 +883,12 @@ var _ = Describe("content hash", func() {
 	})
 
 	It("reports the html_profile in the metadata, and none when absent", func() {
-		_, with, err := catalog.AdaptIngestionOutput([]byte(withProfile(hashMappingSHA)(hashBase)))
+		with, err := catalog.AdaptIngestionOutput([]byte(withProfile(hashMappingSHA)(hashBase)))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(with.HTMLProfileID).To(Equal("p"))
 		Expect(with.HTMLProfileSHA256).To(Equal(hashMappingSHA))
 
-		_, without, err := catalog.AdaptIngestionOutput([]byte(hashBase))
+		without, err := catalog.AdaptIngestionOutput([]byte(hashBase))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(without.HTMLProfileID).To(BeEmpty())
 		Expect(without.HTMLProfileSHA256).To(BeEmpty())
@@ -969,14 +903,14 @@ var _ = Describe("content hash", func() {
 	DescribeTable("hashes role-less output",
 		func(fixture string) {
 			data, _ := readIngestionFixture(fixture)
-			_, meta, err := catalog.AdaptIngestionOutput(data)
-			Expect(err).NotTo(HaveOccurred())
+			meta, err := catalog.AdaptIngestionOutput(data)
+			Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
 			Expect(meta.ContentHash).To(MatchRegexp(`^[0-9a-f]{64}$`))
 
 			retimed := regexp.MustCompile(`"processing_time_ms":\s*[0-9.eE+-]+`).ReplaceAll(data, []byte(`"processing_time_ms": 123456.789`))
 			Expect(retimed).NotTo(Equal(data), "the fixture must carry processing_time_ms for this spec to mean anything")
-			_, again, err := catalog.AdaptIngestionOutput(retimed)
-			Expect(err).NotTo(HaveOccurred())
+			again, err := catalog.AdaptIngestionOutput(retimed)
+			Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
 			Expect(again.ContentHash).To(Equal(meta.ContentHash))
 		},
 		Entry("the NIS2 HTML fixture", "eurlex-nis2-32022L2555.json"),
@@ -997,10 +931,11 @@ var _ = Describe("content hash", func() {
 			`{"catalog":{"uuid":"u","metadata":{"title":"t"}},"schema_version":"1","elements":[]}`),
 	)
 
-	It("ContentIdentity returns the adapter's hash and error for ingestion output", func() {
+	It("ContentIdentity returns the adapter's hash for role-less output and the adapter's error for malformed output", func() {
 		data, _ := readIngestionFixture("nist-sp800-171r3-excerpt.json")
-		_, meta, err := catalog.AdaptIngestionOutput(data)
-		Expect(err).NotTo(HaveOccurred())
+		meta, err := catalog.AdaptIngestionOutput(data)
+		Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
+		Expect(meta.ContentHash).To(MatchRegexp(`^[0-9a-f]{64}$`))
 		kind, hash, err := catalog.ContentIdentity(data)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(kind).To(Equal(catalog.ContentKindIngestion))
@@ -1013,20 +948,39 @@ var _ = Describe("content hash", func() {
 	})
 
 	DescribeTable("exposes the mapping",
-		func(fixture, wantID, wantSHA string) {
+		func(fixture string, wantErr error, wantID, wantSHA string) {
 			data, _ := readIngestionFixture(fixture)
-			_, meta, err := catalog.AdaptIngestionOutput(data)
-			Expect(err).NotTo(HaveOccurred())
+			meta, err := catalog.AdaptIngestionOutput(data)
+			if wantErr == nil {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(wantErr))
+			}
 			Expect(meta.MappingID).To(Equal(wantID))
 			Expect(meta.MappingSHA256).To(Equal(wantSHA))
 		},
-		Entry("an ASVS fixture with a mapping", "owasp-asvs-5.0.0-excerpt.json", "owasp-asvs-5.0.0-json", "de791a43657db03a3a728c4ec1bc14b31d400c0cfe70958fbe7d958847a0ec36"),
-		Entry("an SP 800-171r3 fixture without one", "nist-sp800-171r3-excerpt.json", "", ""),
+		Entry("an ASVS fixture with a mapping", "owasp-asvs-5.0.0-excerpt.json", nil, "owasp-asvs-5.0.0-json", "de791a43657db03a3a728c4ec1bc14b31d400c0cfe70958fbe7d958847a0ec36"),
+		Entry("a role-less SP 800-171r3 fixture without one, returned with the role-less error", "nist-sp800-171r3-excerpt.json", catalog.ErrRolelessIngestionOutput, "", ""),
+	)
+
+	DescribeTable("returns the mapping and HTML profile with the role-less error",
+		func(data []byte, wantMappingID, wantMappingSHA, wantProfileID, wantProfileSHA string) {
+			meta, err := catalog.AdaptIngestionOutput(data)
+			Expect(err).To(MatchError(catalog.ErrRolelessIngestionOutput))
+			Expect(meta.MappingID).To(Equal(wantMappingID))
+			Expect(meta.MappingSHA256).To(Equal(wantMappingSHA))
+			Expect(meta.HTMLProfileID).To(Equal(wantProfileID))
+			Expect(meta.HTMLProfileSHA256).To(Equal(wantProfileSHA))
+		},
+		Entry("the NIS2 1.2 HTML fixture names its HTML profile", mustReadFile("testdata/ingestion/eurlex-nis2-32022L2555.json"),
+			"", "", "eur-lex-oj", "3d4cd14dd34981b997869bba2f784a8970d3b6803f2240f574c1cfa9f95d96d3"),
+		Entry("an inline 1.2 output names its mapping", withMappingRecord(ingestionDoc("1.2", paragraphEl)),
+			"m", hashMappingSHA, "", ""),
 	)
 
 	DescribeTable("rejects a malformed mapping or profile",
 		func(transform func(string) string, path string) {
-			_, _, err := catalog.AdaptIngestionOutput([]byte(transform(hashBase)))
+			_, err := catalog.AdaptIngestionOutput([]byte(transform(hashBase)))
 			Expect(err).To(MatchError(catalog.ErrInvalidIngestionOutput))
 			Expect(err.Error()).To(ContainSubstring(path))
 			Expect(err.Error()).To(ContainSubstring("Re-run the conversion"))
@@ -1054,7 +1008,7 @@ var _ = Describe("content hash", func() {
 			doc = hashSwap(`"processing_time_ms":9.4}`,
 				`"processing_time_ms":9.4,"html_profile":{"id":`+string(quoted)+`,"sha256":"`+hashMappingSHA+`"}}`)(doc)
 
-			_, _, err = catalog.AdaptIngestionOutput([]byte(doc))
+			_, err = catalog.AdaptIngestionOutput([]byte(doc))
 
 			Expect(err).To(MatchError(catalog.ErrInvalidIngestionOutput))
 			Expect(err).To(MatchError(ContainSubstring("metadata.html_profile.id")))
@@ -1074,7 +1028,7 @@ var _ = Describe("content hash", func() {
 		doc := hashSwap(`"processing_time_ms":9.4}`,
 			`"processing_time_ms":9.4,"html_profile":{"id":"`+id+`","sha256":"`+hashMappingSHA+`"}}`)(hashBase)
 
-		_, meta, err := catalog.AdaptIngestionOutput([]byte(doc))
+		meta, err := catalog.AdaptIngestionOutput([]byte(doc))
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.HTMLProfileID).To(Equal(id))
@@ -1083,9 +1037,7 @@ var _ = Describe("content hash", func() {
 	DescribeTable("pins the v1 hash of each fixture",
 		func(fixture, want string) {
 			data, _ := readIngestionFixture(fixture)
-			_, meta, err := catalog.AdaptIngestionOutput(data)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(meta.ContentHash).To(Equal(want))
+			Expect(contentHashOf(string(data))).To(Equal(want))
 		},
 		Entry("the NIS2 HTML fixture", "eurlex-nis2-32022L2555.json",
 			"08129ed7d8dde5fbe766064bc8816aaf690dc585917fcd4ce1d397504892099a"),

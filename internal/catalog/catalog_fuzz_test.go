@@ -78,7 +78,7 @@ func FuzzAdaptIngestionOutput(f *testing.F) {
 	f.Add(deepControlChain(50))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		doc, meta, err := catalog.AdaptIngestionOutput(data)
+		meta, err := catalog.AdaptIngestionOutput(data)
 		if err != nil {
 			return
 		}
@@ -91,23 +91,11 @@ func FuzzAdaptIngestionOutput(f *testing.F) {
 		if !contentHashPattern.MatchString(meta.ContentHash) {
 			t.Fatalf("accepted output has content hash %q, want 64 lowercase hex", meta.ContentHash)
 		}
-		if _, again, err := catalog.AdaptIngestionOutput(data); err != nil || again.ContentHash != meta.ContentHash {
+		if again, err := catalog.AdaptIngestionOutput(data); err != nil || again.ContentHash != meta.ContentHash {
 			t.Fatalf("content hash is not stable across decodes: %q then %q (err %v)", meta.ContentHash, again.ContentHash, err)
 		}
-		for i, s := range doc.Sections {
-			if s.Level < 1 || s.Level > 100 {
-				t.Fatalf("section %d has level %d", i, s.Level)
-			}
-		}
-		for i, table := range doc.Tables {
-			for j, row := range table.Rows {
-				if len(row) != len(table.Headers) {
-					t.Fatalf("table %d row %d has %d cells, header has %d", i, j, len(row), len(table.Headers))
-				}
-			}
-		}
 		if len(meta.SourceItems) == 0 {
-			return
+			t.Fatalf("accepted output has no source items")
 		}
 		seenIDs := make(map[string]bool, len(meta.SourceItems))
 		repeatedID := false
