@@ -1,0 +1,32 @@
+deploy/compose.ingestion.yaml
+  s_2115f25b8b8cc3::t_94204be3e14003 33,35
+internal/catalog/testdata/ingestion/contract-1.6-heading.json
+  s_2115f25b8b8cc3::t_641ee6cf74f9c7 1-14
+docs/dev/test-sources.md
+  s_2115f25b8b8cc3::t_b76c9232b025bc 69-72
+test/ingestion/testdata/README.md
+  s_2115f25b8b8cc3::t_23170681a17643 14
+internal/catalog/ingestion_parse_bdd_test.go
+  s_2115f25b8b8cc3::t_aa1f3051151793 389-444
+internal/catalog/testdata/ingestion/README.md
+  s_2115f25b8b8cc3::t_b76c9232b025bc 86-102
+test/ingestion/ingestion_integration_bdd_test.go
+  s_2115f25b8b8cc3::t_23170681a17643 8-9
+  s_2115f25b8b8cc3::t_2d03bb5cfd785e 24,366-373,377-385,399-403,405-412,415-420,422,425,429,434,437,440
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1ea1da53300cf3c35d455041e552749ca3bca253",
+  "prompts": {},
+  "sessions": {
+    "s_2115f25b8b8cc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e35e720-04fe-4c22-9422-6470efa48c1b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
