@@ -1,0 +1,31 @@
+api/proto/crosscodex/v1/catalog.proto
+  s_29dab0b6af8b58::t_f2535d4e6adb8f 121-124,154-157,167-201
+  s_29dab0b6af8b58::t_6e6289f081c11d 158-166
+  s_29dab0b6af8b58::t_6f4a468eeb1e24 202
+api/proto/crosscodex/v1/gateway.proto
+  s_29dab0b6af8b58::t_f2535d4e6adb8f 533-537
+internal/catalog/ingestion_parse_bdd_test.go
+  s_29dab0b6af8b58::t_c8ee9cf70da924 10,263-350
+  s_29dab0b6af8b58::t_fa0b1a1e4caea2 351-352
+internal/catalog/structuring.go
+  s_29dab0b6af8b58::t_28b10461c210bd 103-108,110-111
+internal/catalog/service.go
+  s_29dab0b6af8b58::t_28b10461c210bd 13-14,341-342,368,568,572-586
+  s_29dab0b6af8b58::t_deb47e0dd4fbd6 587-588
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1b9ea981a2be1e0ab4f9686f411aa73a50e1d2f8",
+  "prompts": {},
+  "sessions": {
+    "s_29dab0b6af8b58": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "db3479da-353c-43d1-8ad7-c469bf70b645",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
