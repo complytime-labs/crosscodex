@@ -1,0 +1,25 @@
+docs/dev/attestation.md
+  s_29dab0b6af8b58::t_ec19b27ce5b298 326
+internal/gateway/document_attestation_bdd_test.go
+  s_29dab0b6af8b58::t_92211633209a7c 21,236-307
+  s_29dab0b6af8b58::t_843fab9bb0aad3 308-309
+internal/gateway/document.go
+  s_29dab0b6af8b58::t_f3630ebf7e683c 194-215,240-244
+  s_29dab0b6af8b58::t_65cae0c9119867 8-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9163ccebfdd61d32071f35a8d3168715e1f76df9",
+  "prompts": {},
+  "sessions": {
+    "s_29dab0b6af8b58": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "db3479da-353c-43d1-8ad7-c469bf70b645",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
