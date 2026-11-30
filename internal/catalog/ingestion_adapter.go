@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -68,6 +70,12 @@ var (
 	// the output's identity (schema version, content hash, mapping and HTML
 	// profile); SourceItems is nil.
 	ErrRolelessIngestionOutput = errors.New("ingestion output without roles")
+	// ErrInvalidConversionReport reports ingestion output whose metadata.dropped
+	// or metadata.structure.warnings breaks a rule of this adapter. It does not
+	// wrap ErrInvalidIngestionOutput. It is returned with the output's identity
+	// (ContentHash and the rest of IngestionMeta apart from SourceItems,
+	// CatalogTitle and CatalogVersion) already set.
+	ErrInvalidConversionReport = errors.New("invalid conversion report")
 )
 
 var (
@@ -82,6 +90,11 @@ var (
 	htmlProfileIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	// ingestionSHA256 is the form of a mapping or profile digest.
 	ingestionSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// droppedTypePattern is the rule for a dropped entry's type.
+	droppedTypePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	// warningCodePattern is the schema's rule for a structure warning code; the
+	// length bound is maxWarningCodeLen.
+	warningCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
 // ingestionContentPrefix versions the content hash. The hash covers the
@@ -89,6 +102,21 @@ var (
 // bump the prefix to v2 and add a README Upgrading note.
 // maxHTMLProfileIDLen is the length half of htmlProfileIDPattern's rule.
 const maxHTMLProfileIDLen = 128
+
+// Bounds on the conversion report (metadata.dropped and
+// metadata.structure.warnings). They bound a producer contract so the API
+// response and the signed attestation stay small; they are not deployment
+// tuning. A dropped entry's reason is shaped by an untrusted document, so it
+// must never reach a prompt, a log or the attestation.
+const (
+	maxDroppedTypes        = 16        // distinct dropped-entry types
+	maxDroppedPerType      = 20        // entries carried per type; the count stays exact
+	maxDroppedReasonLen    = 1024      // bytes, printable ASCII only
+	maxDroppedPage         = 1<<31 - 1 // the largest page that fits an int32
+	maxDroppedPageDigits   = 10        // len("2147483647"): longer literals are refused unparsed
+	maxWarningCodeLen      = 64        // bytes
+	maxDistinctWarningCode = 32
+)
 
 const ingestionContentPrefix = "crosscodex.ingestion-content.v1\n"
 
@@ -130,6 +158,42 @@ type IngestionMeta struct {
 	// sha256; "" when the conversion applied no HTML profile.
 	HTMLProfileID     string
 	HTMLProfileSHA256 string
+	// Conversion is what the conversion left out. It is set only with
+	// SourceItems and is outside the content hash.
+	Conversion ConversionReport
+}
+
+// DroppedEntry is one metadata.dropped entry: content the conversion left out.
+type DroppedEntry struct {
+	// Type is the kind of content left out. The producer's known values are
+	// heading, table, row, furniture, paragraph and section; any other value
+	// that passes the type rule is carried as it is.
+	Type string
+	// Page is the 1-based page, 0 when the entry has none (JSON null).
+	Page int32
+	// Reason is the producer's explanation: 1 to 1024 bytes of printable ASCII.
+	// It is shaped by an untrusted document; never log it, put it in a prompt
+	// or sign it.
+	Reason string
+}
+
+// ConversionReport is what metadata.dropped and metadata.structure.warnings
+// say the conversion left out.
+type ConversionReport struct {
+	// Counts is the exact number of entries per type, for every entry. Non-nil,
+	// possibly empty.
+	Counts map[string]int64
+	// Entries holds at most 20 entries per type, sorted by type and in producer
+	// order within a type.
+	Entries []DroppedEntry
+	// EntriesTruncated is true when some entry is in Counts but not in Entries.
+	EntriesTruncated bool
+	// Warnings are the distinct metadata.structure.warnings codes, sorted.
+	Warnings []string
+	// MappingContentDropped means the converter reported content that a mapping
+	// could not read. False is not proof that nothing was lost: see
+	// mappingContentDropped.
+	MappingContentDropped bool
 }
 
 // ingestionOutput and ingestionElement hold the schema v1 fields the adapter
@@ -411,8 +475,12 @@ func IsIngestionOutput(data []byte) bool {
 // output's identity (SchemaVersion, ContentHash, MappingID, MappingSHA256,
 // HTMLProfileID and HTMLProfileSHA256; SourceItems, CatalogTitle and
 // CatalogVersion unset). Checks run in order: decode, schema_version,
-// structure_method, at least one element, content hash, role test, so a
-// malformed role-less output reports its defect, not the sentinel.
+// structure_method, at least one element, content hash, role test, conversion
+// report, so a malformed role-less output reports its defect, not the
+// sentinel. The conversion report (metadata.dropped and
+// metadata.structure.warnings) is checked last, for output with roles: a
+// report that breaks a rule returns ErrInvalidConversionReport together with
+// the output's identity (as for ErrRolelessIngestionOutput) and no SourceItems.
 //
 // Fields the adapter does not know are ignored, as the schema requires of
 // readers; keys match exactly, so a wrong-case key is an unknown field. A
@@ -482,6 +550,9 @@ func AdaptIngestionOutput(data []byte) (IngestionMeta, error) {
 			}
 			*f.dst = *f.value
 		}
+		if meta.Conversion, err = decodeConversionReport(data, identity.StructureMethod); err != nil {
+			return identity, err
+		}
 		return meta, nil
 	}
 
@@ -515,12 +586,14 @@ const (
 // it reports what an import would record, not whether the import would be
 // accepted. It reports the hash even for output an import would refuse:
 // role-less output below schema 1.4 (ErrRolelessIngestionOutput) gets its
-// adapter hash, which is the hash an earlier server imported it under.
-// Malformed ingestion output returns the adapter's error.
+// adapter hash, which is the hash an earlier server imported it under, and
+// so does output whose conversion report is refused
+// (ErrInvalidConversionReport). Malformed ingestion output returns the
+// adapter's error.
 func ContentIdentity(data []byte) (kind, hash string, err error) {
 	if !oscal.DetectCatalogJSON(data).IsCatalog && IsIngestionOutput(data) {
 		meta, err := AdaptIngestionOutput(data)
-		if errors.Is(err, ErrRolelessIngestionOutput) {
+		if errors.Is(err, ErrRolelessIngestionOutput) || errors.Is(err, ErrInvalidConversionReport) {
 			return ContentKindIngestion, meta.ContentHash, nil
 		}
 		if err != nil {
@@ -754,4 +827,251 @@ func sourceItems(elements []ingestionElement, minor int) ([]oscal.ControlItem, e
 		}
 	}
 	return items, nil
+}
+
+// knownDroppedTypes are the dropped-entry types the producer documents. Any
+// other type that passes droppedTypePattern is carried and treated as a loss
+// by mappingContentDropped (when unsure, warn).
+var knownDroppedTypes = []string{"heading", "table", "row", "furniture", "paragraph", "section"}
+
+// warningMappingRowsDropped is the structure warning code ingestion sets when
+// a mapping could not read a row, line or group.
+const warningMappingRowsDropped = "mapping_rows_dropped"
+
+// conversionReportRule builds an ErrInvalidConversionReport that names the
+// JSON path and the rule, never the offending value.
+func conversionReportRule(where, problem string) error {
+	return fmt.Errorf("%w: %s %s. Re-run the conversion; if it fails again, report it as an ingestion service bug",
+		ErrInvalidConversionReport, where, problem)
+}
+
+// decodeConversionReport reads metadata.dropped and
+// metadata.structure.warnings from data, which AdaptIngestionOutput has
+// already decoded as a JSON object. Values are checked by rule; no
+// encoding/json error is wrapped because it would quote the offending value.
+func decodeConversionReport(data []byte, method string) (ConversionReport, error) {
+	var top, metadata map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return ConversionReport{}, conversionReportRule("the document", "is not a JSON object")
+	}
+	if raw, ok := top["metadata"]; ok {
+		if err := json.Unmarshal(raw, &metadata); err != nil {
+			return ConversionReport{}, conversionReportRule("metadata", "is not a JSON object")
+		}
+	}
+	report, err := decodeDropped(metadata["dropped"])
+	if err != nil {
+		return ConversionReport{}, err
+	}
+	if report.Warnings, err = decodeStructureWarnings(metadata["structure"]); err != nil {
+		return ConversionReport{}, err
+	}
+	report.MappingContentDropped = mappingContentDropped(method, report)
+	return report, nil
+}
+
+// decodeDropped reads metadata.dropped in one pass: it counts every entry and
+// keeps at most maxDroppedPerType entries per type and maxDroppedTypes types,
+// so the memory held for entries is bounded. raw, the array itself, is held
+// once and is bounded by the upload size limit. raw is nil when the key is
+// absent.
+func decodeDropped(raw json.RawMessage) (ConversionReport, error) {
+	const path = "metadata.dropped"
+	report := ConversionReport{Counts: map[string]int64{}}
+	if len(raw) == 0 {
+		return report, conversionReportRule(path, "is missing; the producer always writes it, as [] when nothing was left out")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return report, conversionReportRule(path, "is not an array")
+	}
+	kept := map[string][]DroppedEntry{}
+	for i := 0; dec.More(); i++ {
+		var elem json.RawMessage
+		if err := dec.Decode(&elem); err != nil {
+			return report, conversionReportRule(path, "is not valid JSON")
+		}
+		entry, err := decodeDroppedEntry(fmt.Sprintf("%s[%d]", path, i), elem)
+		if err != nil {
+			return report, err
+		}
+		if _, seen := report.Counts[entry.Type]; !seen && len(report.Counts) == maxDroppedTypes {
+			return report, conversionReportRule(fmt.Sprintf("%s[%d].type", path, i),
+				fmt.Sprintf("would be a distinct type beyond the limit; at most %d distinct types are allowed", maxDroppedTypes))
+		}
+		report.Counts[entry.Type]++
+		if len(kept[entry.Type]) < maxDroppedPerType {
+			kept[entry.Type] = append(kept[entry.Type], entry)
+		} else {
+			report.EntriesTruncated = true
+		}
+	}
+	types := make([]string, 0, len(kept))
+	for t := range kept {
+		types = append(types, t)
+	}
+	sort.Strings(types)
+	for _, t := range types {
+		report.Entries = append(report.Entries, kept[t]...)
+	}
+	return report, nil
+}
+
+// decodeDroppedEntry checks one metadata.dropped element against the producer
+// contract; keys other than type, page and reason are ignored.
+func decodeDroppedEntry(path string, raw json.RawMessage) (DroppedEntry, error) {
+	var entry DroppedEntry
+	var obj map[string]json.RawMessage
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &obj) != nil {
+		return entry, conversionReportRule(path, "is not an object")
+	}
+	for _, key := range []string{"type", "page", "reason"} {
+		if _, ok := obj[key]; !ok {
+			return entry, conversionReportRule(path+"."+key, "is missing")
+		}
+	}
+	typ, ok := jsonString(obj["type"])
+	if !ok {
+		return entry, conversionReportRule(path+".type", "is not a string")
+	}
+	if !droppedTypePattern.MatchString(typ) {
+		return entry, conversionReportRule(path+".type", "does not match ^[a-z][a-z0-9_]{0,31}$")
+	}
+	entry.Type = typ
+	page, err := decodeDroppedPage(path+".page", obj["page"])
+	if err != nil {
+		return entry, err
+	}
+	entry.Page = page
+	reason, ok := jsonString(obj["reason"])
+	if !ok {
+		return entry, conversionReportRule(path+".reason", "is not a string")
+	}
+	if err := checkDroppedReason(path+".reason", reason); err != nil {
+		return entry, err
+	}
+	entry.Reason = reason
+	return entry, nil
+}
+
+// jsonString returns the string a JSON string literal holds; ok is false for
+// any other kind of value.
+func jsonString(raw json.RawMessage) (s string, ok bool) {
+	if len(raw) == 0 || raw[0] != '"' {
+		return "", false
+	}
+	return s, json.Unmarshal(raw, &s) == nil
+}
+
+// decodeDroppedPage accepts null (page 0) or a JSON integer literal of digits
+// only, from 1 to maxDroppedPage. The literal is checked before it is parsed,
+// so a multi-kilobyte number costs nothing.
+func decodeDroppedPage(path string, raw json.RawMessage) (int32, error) {
+	if string(raw) == "null" {
+		return 0, nil
+	}
+	const problem = "is not null or an integer from 1 to 2147483647 written as digits only"
+	if len(raw) == 0 || len(raw) > maxDroppedPageDigits {
+		return 0, conversionReportRule(path, problem)
+	}
+	for _, b := range raw {
+		if b < '0' || b > '9' {
+			return 0, conversionReportRule(path, problem)
+		}
+	}
+	n, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil || n < 1 || n > maxDroppedPage {
+		return 0, conversionReportRule(path, problem)
+	}
+	return int32(n), nil
+}
+
+// checkDroppedReason requires 1 to maxDroppedReasonLen bytes, each U+0020 to
+// U+007E, with at least one that is not a space. Printable ASCII only, because
+// unicode.IsPrint passes invisible and stacking runes. A reason is never
+// truncated: that would rewrite the producer's evidence.
+func checkDroppedReason(path, reason string) error {
+	if reason == "" || len(reason) > maxDroppedReasonLen {
+		return conversionReportRule(path, fmt.Sprintf("is not 1 to %d bytes", maxDroppedReasonLen))
+	}
+	for i := 0; i < len(reason); i++ {
+		if reason[i] < 0x20 || reason[i] > 0x7e {
+			return conversionReportRule(path, "has a byte outside printable ASCII (U+0020 to U+007E)")
+		}
+	}
+	if strings.TrimSpace(reason) == "" {
+		return conversionReportRule(path, "is only spaces")
+	}
+	return nil
+}
+
+// decodeStructureWarnings reads metadata.structure.warnings. raw is
+// metadata.structure; nil, or an object without warnings, means no warnings.
+// It returns the distinct codes, sorted.
+func decodeStructureWarnings(raw json.RawMessage) ([]string, error) {
+	const path = "metadata.structure"
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var structure map[string]json.RawMessage
+	if raw[0] != '{' || json.Unmarshal(raw, &structure) != nil {
+		return nil, conversionReportRule(path, "is not an object")
+	}
+	rawWarnings, ok := structure["warnings"]
+	if !ok {
+		return nil, nil
+	}
+	var elems []json.RawMessage
+	if len(rawWarnings) == 0 || rawWarnings[0] != '[' || json.Unmarshal(rawWarnings, &elems) != nil {
+		return nil, conversionReportRule(path+".warnings", "is not an array of strings")
+	}
+	distinct := map[string]struct{}{}
+	for i, elem := range elems {
+		where := fmt.Sprintf("%s.warnings[%d]", path, i)
+		code, ok := jsonString(elem)
+		if !ok {
+			return nil, conversionReportRule(where, "is not a string")
+		}
+		if len(code) > maxWarningCodeLen || !warningCodePattern.MatchString(code) {
+			return nil, conversionReportRule(where, fmt.Sprintf("is not a code matching ^[a-z][a-z0-9_]*$ of at most %d bytes", maxWarningCodeLen))
+		}
+		distinct[code] = struct{}{}
+		if len(distinct) > maxDistinctWarningCode {
+			return nil, conversionReportRule(where, fmt.Sprintf("would be a distinct code beyond the limit; at most %d distinct codes are allowed", maxDistinctWarningCode))
+		}
+	}
+	codes := make([]string, 0, len(distinct))
+	for c := range distinct {
+		codes = append(codes, c)
+	}
+	sort.Strings(codes)
+	return codes, nil
+}
+
+// mappingContentDropped derives ConversionReport.MappingContentDropped: the
+// converter reported content that a mapping could not read. It is true when
+// the structure method is mapping and the warnings contain
+// mapping_rows_dropped, or there is a table entry, or there is an entry whose
+// type is not one of the six known ones. It is false for every other method.
+// It uses only machine-readable signals and never matches reason text; a
+// mapping's intended drops (section, furniture) do not set it. False is not
+// proof that nothing was lost: output from a converter older than the
+// mapping_rows_dropped code reports an unreadable row only as a row entry,
+// which is also what a harmless rejoin of a split table looks like.
+//
+// Replace this rule when crosscodex-ingestion emits a cause per entry; the
+// field's contract stays the same.
+func mappingContentDropped(method string, r ConversionReport) bool {
+	if method != ingestionMethodMapping {
+		return false
+	}
+	if slices.Contains(r.Warnings, warningMappingRowsDropped) {
+		return true
+	}
+	for t := range r.Counts {
+		if t == "table" || !slices.Contains(knownDroppedTypes, t) {
+			return true
+		}
+	}
+	return false
 }

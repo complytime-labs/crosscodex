@@ -100,8 +100,15 @@ func (s *Service) structureIngestion(ctx context.Context, prov *oscal.Provenance
 			sections++
 		}
 	}
+	// Only counts and the verdict are logged: a reason is shaped by the
+	// untrusted document.
+	var droppedTotal int64
+	for _, n := range meta.Conversion.Counts {
+		droppedTotal += n
+	}
 	s.logger.InfoContext(ctx, "converted document imported by source IDs",
-		"document_id", documentID, "controls", len(items)-sections, "sections", sections, "groups", len(groups))
+		"document_id", documentID, "controls", len(items)-sections, "sections", sections, "groups", len(groups),
+		"dropped_total", droppedTotal, "mapping_content_dropped", meta.Conversion.MappingContentDropped)
 
 	tree, err := oscal.BuildTree(items)
 	if err != nil {

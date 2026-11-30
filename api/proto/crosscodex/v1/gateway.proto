@@ -530,6 +530,11 @@ message SubmitDocumentResponse {
   // (ingestion_mapping). Recorded in the import's ingest attestation as
   // byproduct ingestion_structure_method.
   string ingestion_structure_method = 9;
+  // What crosscodex-ingestion left out of the converted document; see
+  // IngestionConversionReport. Set for every import of converted ingestion
+  // output, including one that left nothing out; unset for OSCAL and Gemara
+  // imports.
+  IngestionConversionReport ingestion_conversion_report = 10;
 
   reserved 1, 3;
   reserved "job_id", "status";

@@ -118,6 +118,10 @@ message ParseCatalogResponse {
   // The SHA-256 (64 lowercase hex characters) of that HTML profile's file. Set
   // exactly when ingestion_html_profile is.
   string ingestion_html_profile_sha256 = 11;
+  // What crosscodex-ingestion reported leaving out of the converted document.
+  // Set for every import of converted ingestion output, including one that left
+  // nothing out (an empty report); unset for OSCAL and Gemara imports.
+  IngestionConversionReport ingestion_conversion_report = 12;
 }
 
 // ChangeReport lists control identifiers that differ between a version and the
@@ -145,6 +149,63 @@ message TextlessControl {
   // their subtree, sorted and deduplicated. If one of them holds the
   // requirement, add it to catalog.requirement_part_names and re-import.
   repeated string part_names = 2;
+}
+
+// What crosscodex-ingestion left out of a converted document, as it reported
+// it. The entries are items of the converted document (lines, rows, tables),
+// not controls: their number says nothing about how many controls are missing.
+// Dropped types, in plain words:
+//   "heading"   a heading with no text, or a mapping group that had no
+//               readable rows and was not emitted
+//   "table"     a table that could not be exported, or one whose shape a
+//               mapping could not read; its rows were not read
+//   "row"       a repeated header row removed when a table split across pages
+//               was rejoined (routine), or a table row a mapping could not read
+//   "furniture" a running header or footer repeated in the page margin, or a
+//               line a mapping declares as a print artifact (both intended)
+//   "paragraph" a paragraph too short to keep, or a line a mapping matched
+//               that had no title or text
+//   "section"   a section a mapping declares as dropped, its heading included,
+//               for example front matter (intended)
+// "section" and "furniture" are intended removals. Every other type can mean
+// that content was not read. See mapping_content_dropped for the signals
+// treated as a loss.
+// Any other type is carried as the converter named it; treat it as content that
+// was left out.
+message IngestionConversionReport {
+  // Entries per type, counting every entry the converter reported, sorted by
+  // type.
+  repeated IngestionDroppedCount dropped_counts = 1;
+  // At most 20 entries per type, sorted by type and in converter order within a
+  // type. A noisy type cannot hide a rare one.
+  repeated IngestionDroppedEntry dropped_entries = 2;
+  // True when dropped_entries holds fewer entries than dropped_counts counts.
+  bool dropped_entries_truncated = 3;
+  // Distinct warning codes from the converter's structuring step, sorted.
+  repeated string structure_warnings = 4;
+  // The converter reported content that a mapping could not read. Derived from
+  // machine-readable signals only: structure method "mapping" together with the
+  // warning "mapping_rows_dropped", a dropped "table", or a dropped type this
+  // server does not know. False for every other structure method. False is not
+  // proof that nothing was lost: output from a converter that predates the
+  // "mapping_rows_dropped" warning reports an unreadable row only as a "row"
+  // entry, which is also what a harmless rejoin looks like.
+  bool mapping_content_dropped = 5;
+}
+
+message IngestionDroppedCount {
+  string type = 1;
+  int64 count = 2;
+}
+
+message IngestionDroppedEntry {
+  string type = 1;
+  // The page the entry came from; 0 when the converter gave no page.
+  int32 page = 2;
+  // The converter's own text, shaped by the untrusted source document: printable
+  // ASCII, 1 to 1024 bytes. A client must escape it before showing it. It is
+  // never logged by the server or signed into an attestation.
+  string reason = 3;
 }
 
 message Catalog {

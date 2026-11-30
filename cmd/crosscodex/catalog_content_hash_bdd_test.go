@@ -113,6 +113,24 @@ var _ = Describe("catalog content-hash", func() {
 		Expect(stdout).To(BeEmpty())
 	})
 
+	It("prints the hash of ingestion output whose conversion report an import refuses", func() {
+		raw, err := os.ReadFile(asvsFixture)
+		Expect(err).NotTo(HaveOccurred())
+		var doc map[string]any
+		Expect(json.Unmarshal(raw, &doc)).To(Succeed())
+		doc["metadata"].(map[string]any)["dropped"] = "none"
+		bad, err := json.Marshal(doc)
+		Expect(err).NotTo(HaveOccurred())
+
+		stdout, _, err := execute(newRootCmd(), "catalog", "content-hash", "--json", writeTemp(bad))
+
+		Expect(err).NotTo(HaveOccurred())
+		var got map[string]string
+		Expect(json.Unmarshal([]byte(stdout), &got)).To(Succeed())
+		Expect(got["kind"]).To(Equal("ingestion"))
+		Expect(got["content_hash"]).To(Equal(asvsHash()))
+	})
+
 	It("names the path of a missing file", func() {
 		missing := filepath.Join(GinkgoT().TempDir(), "absent.json")
 		_, _, err := execute(newRootCmd(), "catalog", "content-hash", missing)

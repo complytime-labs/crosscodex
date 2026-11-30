@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -189,6 +191,28 @@ func (s *Service) processDocument(ctx context.Context, start time.Time, input pr
 		byProducts["ingestion_html_profile"] = profile
 		byProducts["ingestion_html_profile_sha256"] = parseResp.Msg.GetIngestionHtmlProfileSha256()
 	}
+	// Nil for OSCAL and Gemara. The catalog service already bounded and sorted
+	// the report; only counts, codes and the verdict are signed, never a reason
+	// or a page.
+	report := parseResp.Msg.GetIngestionConversionReport()
+	if report != nil {
+		var total int64
+		counts := make([]string, 0, len(report.GetDroppedCounts()))
+		for _, dropped := range report.GetDroppedCounts() {
+			total += dropped.GetCount()
+			counts = append(counts, fmt.Sprintf("%s=%d", dropped.GetType(), dropped.GetCount()))
+		}
+		byProducts["ingestion_dropped_total"] = strconv.FormatInt(total, 10)
+		if len(counts) > 0 {
+			byProducts["ingestion_dropped_counts"] = strings.Join(counts, ",")
+		}
+		if warnings := report.GetStructureWarnings(); len(warnings) > 0 {
+			byProducts["ingestion_structure_warnings"] = strings.Join(warnings, ",")
+		}
+		if structureMethod == "mapping" {
+			byProducts["ingestion_mapping_content_dropped"] = strconv.FormatBool(report.GetMappingContentDropped())
+		}
+	}
 	if err := s.attestIngest(ctx, "gateway."+input.rpcName, docID, catalogID, input.convertReq.GetContent(), byProducts); err != nil {
 		// The cause can name storage buckets, hosts or key files (CWE-209):
 		// it is logged here, once, and the caller gets a reference to it.
@@ -213,10 +237,11 @@ func (s *Service) processDocument(ctx context.Context, start time.Time, input pr
 		CatalogId:        catalogID,
 		TextlessControls: parseResp.Msg.GetTextlessControls(),
 
-		Version:                  parseResp.Msg.GetVersion(),
-		SupersededCatalogId:      parseResp.Msg.GetSupersededCatalogId(),
-		ChangeReport:             parseResp.Msg.GetChangeReport(),
-		IngestionStructureMethod: structureMethod,
+		Version:                   parseResp.Msg.GetVersion(),
+		SupersededCatalogId:       parseResp.Msg.GetSupersededCatalogId(),
+		ChangeReport:              parseResp.Msg.GetChangeReport(),
+		IngestionStructureMethod:  structureMethod,
+		IngestionConversionReport: report,
 	}), nil
 }
 
