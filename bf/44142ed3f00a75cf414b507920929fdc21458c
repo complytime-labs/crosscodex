@@ -1,0 +1,29 @@
+internal/catalog/ingestion_adapter.go
+  s_29dab0b6af8b58::t_78f3e6097bb76b 874-877,900,1040
+README.md
+  s_29dab0b6af8b58::t_6b46f9f36668df 24
+internal/catalog/ingestion_parse_bdd_test.go
+  s_29dab0b6af8b58::t_7a83aa04ec3e9d 278-289,303-306,310
+internal/catalog/ingestion_adapter_bdd_test.go
+  s_29dab0b6af8b58::t_7a83aa04ec3e9d 1219-1220,1231-1236,1245,1247,1251-1257
+api/proto/crosscodex/v1/catalog.proto
+  s_29dab0b6af8b58::t_3a0e97a21e4b34 171-172
+docs/dev/service-runtime.md
+  s_29dab0b6af8b58::t_ef91d09ee3674d 230,235-236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bf44142ed3f00a75cf414b507920929fdc21458c",
+  "prompts": {},
+  "sessions": {
+    "s_29dab0b6af8b58": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "db3479da-353c-43d1-8ad7-c469bf70b645",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
