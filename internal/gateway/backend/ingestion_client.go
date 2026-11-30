@@ -236,11 +236,11 @@ func (c *IngestionClient) convert(ctx context.Context, span trace.Span, msg *pb.
 					"structured source, which must be imported with --mapping <id> (API field ingestion_mapping), the ID of a " +
 					"mapping registered on the ingestion server; ask an operator for the registered IDs " +
 					"(crosscodex-ingestion README \"Structured sources\"), or no controls were found in a document, which " +
-					"needs a document mapping (planned: crosscodex-ingestion#38 phase 3; none exist yet)"
+					"needs a document mapping, named with --mapping the same way (crosscodex-ingestion README \"Document mappings\")"
 				if mapping := msg.GetMapping(); mapping != "" {
 					advice = fmt.Sprintf("the file may not fit mapping %q (its format or layout), be malformed, or exceed the "+
 						"service's limits for structured sources; check the file, or import it with the mapping that fits it "+
-						"(ask an operator for the registered IDs, crosscodex-ingestion README \"Structured sources\")", mapping)
+						"(ask an operator for the registered IDs, crosscodex-ingestion README \"Structured sources\" and \"Document mappings\")", mapping)
 				}
 			case pb.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED:
 				code, problem = connect.CodeResourceExhausted, "for exceeding a conversion limit"

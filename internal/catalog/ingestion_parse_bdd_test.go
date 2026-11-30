@@ -652,7 +652,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Entry("a guessed heading structure", "1.4", "heading",
 				"report it as an ingestion service bug", "fix the mapping"),
 			Entry("a guessed table structure", "1.4", "table",
-				"crosscodex-ingestion#38 phase 3", "re-run the conversion"),
+				"import it with a document mapping (--mapping <id>, API field ingestion_mapping) if the ingestion server has one for it", "re-run the conversion"),
 			Entry("a guessed pattern structure", "1.4", "pattern",
 				"does not form a catalog tree", "fix the mapping"),
 			Entry("a 1.3 source-ID output keeps the mapping advice", "1.3", "",

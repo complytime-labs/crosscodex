@@ -176,7 +176,7 @@ var _ = Describe("catalog import reporting", func() {
 			}
 		},
 		Entry("a guessed heading structure names the method and the document-mapping route", "heading", nil,
-			"Structure: guessed by ingestion (heading); the document's own IDs need a document mapping (planned: crosscodex-ingestion#38 phase 3)\n"),
+			"Structure: guessed by ingestion (heading); for the document's own IDs, import it with --mapping <id>, a document mapping registered on the ingestion server\n"),
 		Entry("a guessed table structure names its method", "table", nil, "Structure: guessed by ingestion (table);"),
 		Entry("a mapped import names the mapping the user passed", "mapping", []string{"--mapping", "owasp-asvs-5.0.0-json"},
 			"Structure: from mapping owasp-asvs-5.0.0-json\n"),

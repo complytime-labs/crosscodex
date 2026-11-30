@@ -207,7 +207,7 @@ document cannot be moved to this one.`,
 
 	cmd.Flags().Bool("raw", false, "Let the server detect the format even of OSCAL JSON, instead of sending it as OSCAL")
 	cmd.Flags().String("document", "", "Store the catalog as a version of this document (slug: a-z, 0-9 and '-', e.g. nist-800-53); re-import under the same slug to supersede the current version")
-	cmd.Flags().String("mapping", "", "Read a structured JSON, CSV or XLSX source through this mapping, the ID of a mapping registered on the ingestion server (e.g. owasp-asvs-5.0.0-json)")
+	cmd.Flags().String("mapping", "", "Read a structured JSON, CSV or XLSX source, or a document, through this mapping, the ID of a mapping registered on the ingestion server (e.g. owasp-asvs-5.0.0-json)")
 	cmd.Flags().String("version-label", "", "Name this version, e.g. \"Rev 5\" (needs --document; default: the OSCAL metadata version, else import date and content hash)")
 
 	return cmd
@@ -270,7 +270,7 @@ func printStructureMethod(w io.Writer, method, mapping string) {
 	case "mapping":
 		fmt.Fprintf(w, "Structure: from mapping %s\n", terminalSafe(mapping))
 	default:
-		fmt.Fprintf(w, "Structure: guessed by ingestion (%s); the document's own IDs need a document mapping (planned: crosscodex-ingestion#38 phase 3)\n", method)
+		fmt.Fprintf(w, "Structure: guessed by ingestion (%s); for the document's own IDs, import it with --mapping <id>, a document mapping registered on the ingestion server\n", method)
 	}
 }
 
