@@ -1,0 +1,21 @@
+api/proto/crosscodex/v1/catalog.proto
+  s_29dab0b6af8b58::t_81d3ca326bd34d 158-171
+internal/catalog/ingestion_parse_bdd_test.go
+  s_29dab0b6af8b58::t_81d3ca326bd34d 272-274,283-299,354
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "311fe7b03091ebb34914730a064911219e3d91c6",
+  "prompts": {},
+  "sessions": {
+    "s_29dab0b6af8b58": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "db3479da-353c-43d1-8ad7-c469bf70b645",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
