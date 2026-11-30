@@ -1,0 +1,380 @@
+{
+  "PL-1": {
+    "title": "Policy and Procedures",
+    "privacy_baseline": "x ",
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "PL-2": {
+    "title": "System Security and Privacy Plans",
+    "privacy_baseline": "x ",
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "PL-2(1)": {
+    "title": "Concept of Operations",
+    "privacy_baseline": "W: Incorporated into PL-7.",
+    "low": "W: Incorporated into PL-7.",
+    "moderate": "W: Incorporated into PL-7.",
+    "high": "W: Incorporated into PL-7."
+  },
+  "PL-2(2)": {
+    "title": "Functional Architecture",
+    "privacy_baseline": "W: Incorporated into PL-8.",
+    "low": "W: Incorporated into PL-8.",
+    "moderate": "W: Incorporated into PL-8.",
+    "high": "W: Incorporated into PL-8."
+  },
+  "PL-2(3)": {
+    "title": "Plan and Coordinate with Other Organizational Entities",
+    "privacy_baseline": "W: Incorporated into PL-2.",
+    "low": "W: Incorporated into PL-2.",
+    "moderate": "W: Incorporated into PL-2.",
+    "high": "W: Incorporated into PL-2."
+  },
+  "PL-3": {
+    "title": "System Security Plan Update",
+    "privacy_baseline": "W: Incorporated into PL-2.",
+    "low": "W: Incorporated into PL-2.",
+    "moderate": "W: Incorporated into PL-2.",
+    "high": "W: Incorporated into PL-2."
+  },
+  "PL-4": {
+    "title": "Rules of Behavior",
+    "privacy_baseline": "x ",
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "PL-4(1)": {
+    "title": "Social Media and External Site/application Usage Restrictions",
+    "privacy_baseline": "x ",
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "PL-5": {
+    "title": "Privacy Impact Assessment",
+    "privacy_baseline": "W: Incorporated into RA-8.",
+    "low": "W: Incorporated into RA-8.",
+    "moderate": "W: Incorporated into RA-8.",
+    "high": "W: Incorporated into RA-8."
+  },
+  "PL-6": {
+    "title": "Security-related Activity Planning",
+    "privacy_baseline": "W: Incorporated into PL-2.",
+    "low": "W: Incorporated into PL-2.",
+    "moderate": "W: Incorporated into PL-2.",
+    "high": "W: Incorporated into PL-2."
+  },
+  "PL-7": {
+    "title": "Concept of Operations",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "PL-8": {
+    "title": "Security and Privacy Architectures",
+    "privacy_baseline": "x ",
+    "low": null,
+    "moderate": "x",
+    "high": "x"
+  },
+  "PL-8(1)": {
+    "title": "Defense in Depth",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "PL-8(2)": {
+    "title": "Supplier Diversity",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "PL-9": {
+    "title": "Central Management",
+    "privacy_baseline": "x ",
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "PL-10": {
+    "title": "Baseline Selection",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "PL-11": {
+    "title": "Baseline Tailoring",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "PM-1": {
+    "title": "Information Security Program Plan",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-2": {
+    "title": "Information Security Program Leadership Role",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-3": {
+    "title": "Information Security and Privacy Resources",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-4": {
+    "title": "Plan of Action and Milestones Process",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-5": {
+    "title": "System Inventory",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-5(1)": {
+    "title": "Inventory of Personally Identifiable Information",
+    "privacy_baseline": "x  ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-6": {
+    "title": "Measures of Performance",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-7": {
+    "title": "Enterprise Architecture",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-7(1)": {
+    "title": "Offloading",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-8": {
+    "title": "Critical Infrastructure Plan",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-9": {
+    "title": "Risk Management Strategy",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-10": {
+    "title": "Authorization Process",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-11": {
+    "title": "Mission and Business Process Definition",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-12": {
+    "title": "Insider Threat Program",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-13": {
+    "title": "Security and Privacy Workforce",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-14": {
+    "title": "Testing, Training, and Monitoring",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-15": {
+    "title": "Security and Privacy Groups and Associations",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-16": {
+    "title": "Threat Awareness Program",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-16(1)": {
+    "title": "Automated Means for Sharing Threat Intelligence",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-17": {
+    "title": "Protecting Controlled Unclassified Information on External Systems",
+    "privacy_baseline": "x",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-18": {
+    "title": "Privacy Program Plan",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-19": {
+    "title": "Privacy Program Leadership Role",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-20": {
+    "title": "Dissemination of Privacy Program Information",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-20(1)": {
+    "title": "Privacy Policies on Websites, Applications, and Digital Services",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-21": {
+    "title": "Accounting of Disclosures",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-22": {
+    "title": "Personally Identifiable Information Quality Management",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-23": {
+    "title": "Data Governance Body",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-24": {
+    "title": "Data Integrity Board",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-25": {
+    "title": "Minimization of Personally Identifiable Information Used in Testing, Training, and Research",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-26": {
+    "title": "Complaint Management",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-27": {
+    "title": "Privacy Reporting",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-28": {
+    "title": "Risk Framing",
+    "privacy_baseline": "x",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-29": {
+    "title": "Risk Management Program Leadership Roles",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-30": {
+    "title": "Supply Chain Risk Management Strategy",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-30(1)": {
+    "title": "Suppliers of Critical or Mission-essential Items",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-31": {
+    "title": "Continuous Monitoring Strategy",
+    "privacy_baseline": "x",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-32": {
+    "title": "Purposing",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  }
+}

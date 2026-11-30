@@ -100,8 +100,15 @@ func (s *Service) structureIngestion(ctx context.Context, prov *oscal.Provenance
 			sections++
 		}
 	}
+	// Only counts and the verdict are logged: a reason is shaped by the
+	// untrusted document.
+	var droppedTotal int64
+	for _, n := range meta.Conversion.Counts {
+		droppedTotal += n
+	}
 	s.logger.InfoContext(ctx, "converted document imported by source IDs",
-		"document_id", documentID, "controls", len(items)-sections, "sections", sections, "groups", len(groups))
+		"document_id", documentID, "controls", len(items)-sections, "sections", sections, "groups", len(groups),
+		"dropped_total", droppedTotal, "mapping_content_dropped", meta.Conversion.MappingContentDropped)
 
 	tree, err := oscal.BuildTree(items)
 	if err != nil {
@@ -111,8 +118,8 @@ func (s *Service) structureIngestion(ctx context.Context, prov *oscal.Provenance
 			// same output.
 			return nil, meta, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
 				"cannot import document %q: the structure ingestion guessed (method %s) does not form a catalog tree: %v. "+
-					"Nothing was stored; report it as an ingestion service bug. A document mapping (planned, crosscodex-ingestion#38 phase 3) "+
-					"will let the document declare its own structure",
+					"Nothing was stored; report it as an ingestion service bug. To import the document under its own structure, "+
+					"import it with a document mapping (--mapping <id>, API field ingestion_mapping) if the ingestion server has one for it",
 				documentID, meta.StructureMethod, err))
 		}
 		// The IDs and groups are the converter's, so only a re-conversion or a

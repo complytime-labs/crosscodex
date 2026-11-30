@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -257,6 +258,114 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 		Expect(err).NotTo(MatchError(ContainSubstring("the import asked for mapping")))
 		expectUnchanged(cats, ctrls, conts)
 		Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "roleless"}: 1}))
+	})
+
+	Describe("the conversion report", func() {
+		const canary = "zzcanaryzz not read"
+		var logs *bytes.Buffer
+		BeforeEach(func() { logs = &bytes.Buffer{} })
+		reportService := func(opts ...catalog.ServiceOption) *catalog.Service {
+			return newService(append([]catalog.ServiceOption{
+				catalog.WithLogger(slog.New(slog.NewTextHandler(logs, nil)))}, opts...)...)
+		}
+		mappingReport := `{"dropped":[` + strings.Join([]string{
+			`{"type":"table","page":null,"reason":"a table"}`,
+			droppedEntry("row", "3", canary), droppedEntry("furniture", "1", "margin"),
+			droppedEntry("row", "4", "second row")}, ",") +
+			`],"structure":{"warnings":["mapping_rows_dropped"]}}`
+
+		It("returns the counts, entries, warning and verdict of a converted import", func() {
+			// Six types in reverse sorted order, so a lost sort can never
+			// match by chance.
+			unsorted := `{"dropped":[` + strings.Join([]string{
+				droppedEntry("table", "null", "a table"),
+				droppedEntry("section", "1", "front matter"),
+				droppedEntry("row", "3", canary), droppedEntry("row", "4", "second row"),
+				droppedEntry("paragraph", "2", "too short"),
+				droppedEntry("heading", "2", "unread heading"),
+				droppedEntry("furniture", "1", "margin")}, ",") +
+				`],"structure":{"warnings":["mapping_rows_dropped"]}}`
+
+			resp, err := parseWith(reportService(), reportDoc("mapping", unsorted), "m")
+
+			Expect(err).NotTo(HaveOccurred())
+			rep := resp.GetIngestionConversionReport()
+			Expect(rep).NotTo(BeNil())
+			counts := map[string]int64{}
+			var countTypes, entryTypes []string
+			for _, c := range rep.GetDroppedCounts() {
+				counts[c.GetType()] = c.GetCount()
+				countTypes = append(countTypes, c.GetType())
+			}
+			for _, e := range rep.GetDroppedEntries() {
+				entryTypes = append(entryTypes, e.GetType())
+			}
+			Expect(countTypes).To(Equal([]string{"furniture", "heading", "paragraph", "row", "section", "table"}))
+			Expect(counts).To(Equal(map[string]int64{"furniture": 1, "heading": 1, "paragraph": 1, "row": 2, "section": 1, "table": 1}))
+			Expect(entryTypes).To(Equal([]string{"furniture", "heading", "paragraph", "row", "row", "section", "table"}))
+			rows := rep.GetDroppedEntries()[3:5]
+			Expect(rows[0].GetPage()).To(Equal(int32(3)))
+			Expect(rows[0].GetReason()).To(Equal(canary))
+			Expect(rows[1].GetPage()).To(Equal(int32(4)))
+			Expect(rep.GetDroppedEntries()[6].GetPage()).To(BeZero())
+			Expect(rep.GetDroppedEntriesTruncated()).To(BeFalse())
+			Expect(rep.GetStructureWarnings()).To(Equal([]string{"mapping_rows_dropped"}))
+			Expect(rep.GetMappingContentDropped()).To(BeTrue())
+		})
+
+		It("returns an empty report, not nil, when nothing was left out", func() {
+			resp, err := parseWith(reportService(), reportDoc("heading", `{"dropped":[]}`), "")
+
+			Expect(err).NotTo(HaveOccurred())
+			rep := resp.GetIngestionConversionReport()
+			Expect(rep).NotTo(BeNil())
+			Expect(rep.GetDroppedCounts()).To(BeEmpty())
+			Expect(rep.GetDroppedEntries()).To(BeEmpty())
+			Expect(rep.GetStructureWarnings()).To(BeEmpty())
+			Expect(rep.GetMappingContentDropped()).To(BeFalse())
+		})
+
+		It("returns no report for an OSCAL import", func() {
+			data := []byte(`{"catalog":{"uuid":"11111111-1111-4111-8111-111111111111","metadata":{"title":"T",` +
+				`"last-modified":"2024-01-01T00:00:00Z","version":"1","oscal-version":"1.1.2"},` +
+				`"controls":[{"id":"c1","title":"C1"}]}}`)
+
+			resp, err := parse(reportService(), data, crosscodexv1.CatalogFormat_CATALOG_FORMAT_OSCAL)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.GetIngestionConversionReport()).To(BeNil())
+		})
+
+		It("refuses a malformed report as an internal error without its reason, stores nothing and counts it", func() {
+			seed()
+			cats, ctrls, conts := snapshot()
+			tp, err := telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+			bus := &natsbustest.Fake{}
+			bad := `{"dropped":[{"type":"row","page":1,"reason":"` + canary + `\u00e9"}]}`
+
+			_, err = parseWith(reportService(catalog.WithMeter(tp.MeterProvider().Meter("test")), catalog.WithBus(bus)),
+				reportDoc("heading", bad), "")
+
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
+			Expect(err).To(MatchError(ContainSubstring("the server logged the cause")))
+			Expect(err).NotTo(MatchError(ContainSubstring("zzcanaryzz")))
+			Expect(logs.String()).NotTo(ContainSubstring("zzcanaryzz"))
+			expectUnchanged(cats, ctrls, conts)
+			Expect(bus.Published()).To(BeEmpty())
+			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "invalid_output"}: 1}))
+		})
+
+		It("logs the dropped total and the verdict, and never a reason", func() {
+			_, err := parseWith(reportService(), reportDoc("mapping", mappingReport), "m")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(logs.String()).To(ContainSubstring("converted document imported by source IDs"))
+			Expect(logs.String()).To(ContainSubstring("dropped_total=4"))
+			Expect(logs.String()).To(ContainSubstring("mapping_content_dropped=true"))
+			Expect(logs.String()).NotTo(ContainSubstring("zzcanaryzz"))
+		})
 	})
 
 	It("imports ingestion output without an oscal.Structure span", func() {
@@ -652,7 +761,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Entry("a guessed heading structure", "1.4", "heading",
 				"report it as an ingestion service bug", "fix the mapping"),
 			Entry("a guessed table structure", "1.4", "table",
-				"crosscodex-ingestion#38 phase 3", "re-run the conversion"),
+				"import it with a document mapping (--mapping <id>, API field ingestion_mapping) if the ingestion server has one for it", "re-run the conversion"),
 			Entry("a guessed pattern structure", "1.4", "pattern",
 				"does not form a catalog tree", "fix the mapping"),
 			Entry("a 1.3 source-ID output keeps the mapping advice", "1.3", "",

@@ -67,14 +67,18 @@ func FuzzAdaptIngestionOutput(f *testing.F) {
 	f.Add([]byte(`{"schema_version":"1.0","elements":[{"element_id":"e-1","type":"table","content":"| a \\| |\n|---|\n|\\|"}]}`))
 	f.Add([]byte(`{"schema_version":"1.0","elements":[{"element_id":"e-1","type":"paragraph","content":"x","parent_id":"e-1"}]}`))
 	f.Add([]byte(`{"schema_version":"99999999999999999999.0","elements":[[[[[[]]]]]]}`))
-	f.Add([]byte(`{"schema_version":"1.3","metadata":{"title":"T","source":{"catalog_version":"1.0"}},"elements":[{"element_id":"e-1","type":"heading","content":"G","level":1,"parent_id":null,"id":"G1","role":"group","title":"G","text":null},{"element_id":"e-2","type":"paragraph","content":"C","level":null,"parent_id":"e-1","id":"G1.1","role":"control","title":null,"text":"C","properties":{"level":"1"}}]}`))
-	f.Add([]byte(`{"schema_version":"1.3","elements":[{"element_id":"e-1","type":"paragraph","content":"C","role":"control","title":null,"text":"C"}]}`))
-	f.Add([]byte(`{"schema_version":"1.3","elements":[{"element_id":"e-1","type":"heading","content":"C","level":1,"id":"C1","role":"control","title":null,"text":"C"},{"element_id":"e-2","type":"heading","content":"G","level":2,"parent_id":"e-1","id":"G1","role":"group","title":"G","text":null},{"element_id":"e-3","type":"paragraph","content":"C","parent_id":"e-2","id":"C2","role":"control","title":null,"text":"C"}]}`))
-	f.Add([]byte(`{"schema_version":"1.3","metadata":{"title":"T","source":{"catalog_version":"1.0","mapping":{"id":"m","sha256":"de791a43657db03a3a728c4ec1bc14b31d400c0cfe70958fbe7d958847a0ec36","mapping_version":1}},"html_profile":{"id":"p","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}},"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`))
-	f.Add([]byte(`{"schema_version":"1.4","metadata":{"structure_method":"heading"},"elements":[{"element_id":"e-1","type":"heading","content":"S","level":1,"id":"sec-1","role":"section","title":"S","text":"Lead-in:"},{"element_id":"e-2","type":"paragraph","content":"Lead-in:","parent_id":"e-1"},{"element_id":"e-3","type":"paragraph","content":"A","parent_id":"e-1","id":"sec-1.a","role":"control","title":null,"text":"A"}]}`))
-	f.Add([]byte(`{"schema_version":"1.4","metadata":{},"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`))
-	f.Add([]byte(`{"schema_version":"1.4","metadata":{"structure_method":"table"},"elements":[{"element_id":"e-1","type":"heading","content":"C","level":1,"id":"C1","role":"control","title":null,"text":"C"},{"element_id":"e-2","type":"heading","content":"S","level":2,"parent_id":"e-1","id":"S1","role":"section","title":"S","text":null},{"element_id":"e-3","type":"paragraph","content":"A","parent_id":"e-2","id":"S1.a","role":"control","title":null,"text":"A"}]}`))
-	f.Add([]byte(`{"schema_version":"1.3","metadata":{"structure_method":"heading"},"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`))
+	f.Add([]byte(`{"schema_version":"1.3","metadata":{"dropped":[],"title":"T","source":{"catalog_version":"1.0"}},"elements":[{"element_id":"e-1","type":"heading","content":"G","level":1,"parent_id":null,"id":"G1","role":"group","title":"G","text":null},{"element_id":"e-2","type":"paragraph","content":"C","level":null,"parent_id":"e-1","id":"G1.1","role":"control","title":null,"text":"C","properties":{"level":"1"}}]}`))
+	f.Add([]byte(`{"schema_version":"1.3","metadata":{"dropped":[]},"elements":[{"element_id":"e-1","type":"paragraph","content":"C","role":"control","title":null,"text":"C"}]}`))
+	f.Add([]byte(`{"schema_version":"1.3","metadata":{"dropped":[]},"elements":[{"element_id":"e-1","type":"heading","content":"C","level":1,"id":"C1","role":"control","title":null,"text":"C"},{"element_id":"e-2","type":"heading","content":"G","level":2,"parent_id":"e-1","id":"G1","role":"group","title":"G","text":null},{"element_id":"e-3","type":"paragraph","content":"C","parent_id":"e-2","id":"C2","role":"control","title":null,"text":"C"}]}`))
+	f.Add([]byte(`{"schema_version":"1.3","metadata":{"dropped":[],"title":"T","source":{"catalog_version":"1.0","mapping":{"id":"m","sha256":"de791a43657db03a3a728c4ec1bc14b31d400c0cfe70958fbe7d958847a0ec36","mapping_version":1}},"html_profile":{"id":"p","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}},"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`))
+	f.Add([]byte(`{"schema_version":"1.4","metadata":{"dropped":[],"structure_method":"heading"},"elements":[{"element_id":"e-1","type":"heading","content":"S","level":1,"id":"sec-1","role":"section","title":"S","text":"Lead-in:"},{"element_id":"e-2","type":"paragraph","content":"Lead-in:","parent_id":"e-1"},{"element_id":"e-3","type":"paragraph","content":"A","parent_id":"e-1","id":"sec-1.a","role":"control","title":null,"text":"A"}]}`))
+	f.Add([]byte(`{"schema_version":"1.4","metadata":{"dropped":[]},"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`))
+	f.Add([]byte(`{"schema_version":"1.4","metadata":{"dropped":[],"structure_method":"table"},"elements":[{"element_id":"e-1","type":"heading","content":"C","level":1,"id":"C1","role":"control","title":null,"text":"C"},{"element_id":"e-2","type":"heading","content":"S","level":2,"parent_id":"e-1","id":"S1","role":"section","title":"S","text":null},{"element_id":"e-3","type":"paragraph","content":"A","parent_id":"e-2","id":"S1.a","role":"control","title":null,"text":"A"}]}`))
+	f.Add([]byte(`{"schema_version":"1.3","metadata":{"dropped":[],"structure_method":"heading"},"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`))
+	f.Add(conversionReportSeed(`{"dropped":[{"type":"row","page":3,"reason":"repeated header removed"},{"type":"table","page":null,"reason":"table 2 dropped"}],"structure":{"warnings":["mapping_rows_dropped"]}}`))
+	f.Add(conversionReportSeed(`{"dropped":[{"type":"row","page":1,"reason":"` + strings.Repeat("a", 2000) + `"}]}`))
+	f.Add(conversionReportSeed(`{"dropped":[{"type":"row","page":1,"reason":"caf\u00e9"}]}`))
+	f.Add(conversionReportSeed(`{"dropped":{"type":"row"}}`))
 	f.Add(deepControlChain(50))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -97,6 +101,7 @@ func FuzzAdaptIngestionOutput(f *testing.F) {
 		if len(meta.SourceItems) == 0 {
 			t.Fatalf("accepted output has no source items")
 		}
+		checkConversionReport(t, meta.Conversion)
 		seenIDs := make(map[string]bool, len(meta.SourceItems))
 		repeatedID := false
 		for _, item := range meta.SourceItems {
@@ -149,9 +154,55 @@ func deepControlChain(n int) []byte {
 		}
 		elements[i] = e
 	}
-	data, err := json.Marshal(map[string]any{"schema_version": "1.3", "elements": elements})
+	data, err := json.Marshal(map[string]any{"schema_version": "1.3", "elements": elements,
+		"metadata": map[string]any{"dropped": []any{}}})
 	if err != nil {
 		panic(err)
 	}
 	return data
+}
+
+// conversionReportSeed renders schema 1.4 output with one control whose
+// metadata carries the keys of report, a JSON object.
+func conversionReportSeed(report string) []byte {
+	return []byte(`{"schema_version":"1.4","metadata":{"structure_method":"heading",` + report[1:len(report)-1] + `},` +
+		`"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`)
+}
+
+// checkConversionReport asserts what every accepted conversion report holds:
+// at most 20 entries per type, each reason 1 to 1024 bytes of printable ASCII
+// with a non-space byte, and counts that cover at least the carried entries.
+func checkConversionReport(t *testing.T, r catalog.ConversionReport) {
+	t.Helper()
+	carried := map[string]int64{}
+	for _, e := range r.Entries {
+		carried[e.Type]++
+		if len(e.Reason) < 1 || len(e.Reason) > 1024 || strings.TrimSpace(e.Reason) == "" {
+			t.Fatalf("accepted a reason of %d bytes", len(e.Reason))
+		}
+		for i := 0; i < len(e.Reason); i++ {
+			if e.Reason[i] < 0x20 || e.Reason[i] > 0x7e {
+				t.Fatalf("accepted a reason with byte %#x at %d", e.Reason[i], i)
+			}
+		}
+		if e.Page < 0 {
+			t.Fatalf("accepted a negative page %d", e.Page)
+		}
+	}
+	var total, kept int64
+	for typ, n := range carried {
+		if n > 20 {
+			t.Fatalf("carried %d entries of type %q, want at most 20", n, typ)
+		}
+		if r.Counts[typ] < n {
+			t.Fatalf("type %q: count %d is below the %d carried entries", typ, r.Counts[typ], n)
+		}
+		kept += n
+	}
+	for _, n := range r.Counts {
+		total += n
+	}
+	if total < kept {
+		t.Fatalf("counts sum to %d, below the %d carried entries", total, kept)
+	}
 }

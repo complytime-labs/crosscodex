@@ -176,7 +176,7 @@ var _ = Describe("catalog import reporting", func() {
 			}
 		},
 		Entry("a guessed heading structure names the method and the document-mapping route", "heading", nil,
-			"Structure: guessed by ingestion (heading); the document's own IDs need a document mapping (planned: crosscodex-ingestion#38 phase 3)\n"),
+			"Structure: guessed by ingestion (heading); for the document's own IDs, import it with --mapping <id>, a document mapping registered on the ingestion server\n"),
 		Entry("a guessed table structure names its method", "table", nil, "Structure: guessed by ingestion (table);"),
 		Entry("a mapped import names the mapping the user passed", "mapping", []string{"--mapping", "owasp-asvs-5.0.0-json"},
 			"Structure: from mapping owasp-asvs-5.0.0-json\n"),
@@ -197,6 +197,158 @@ var _ = Describe("catalog import reporting", func() {
 		Expect(out).To(ContainSubstring(`"ingestion_structure_method": "pattern"`))
 		out = run(&pb.SubmitDocumentResponse{DocumentId: "doc-1", CatalogId: "cat-1"}, "--json")
 		Expect(out).NotTo(ContainSubstring("ingestion_structure_method"))
+	})
+
+	Describe("what the conversion left out", func() {
+		lossReport := func() *pb.IngestionConversionReport {
+			return &pb.IngestionConversionReport{
+				DroppedCounts: []*pb.IngestionDroppedCount{{Type: "row", Count: 1}, {Type: "table", Count: 1}},
+				DroppedEntries: []*pb.IngestionDroppedEntry{
+					{Type: "row", Page: 1, Reason: "row 1 of table 1 does not match the ID pattern of document.tables[0]; not read"},
+					{Type: "table", Page: 2, Reason: "table matches the headers of document.tables[0] but has 5 columns, not 6; its rows were not read"},
+				},
+				StructureWarnings:     []string{"mapping_rows_dropped"},
+				MappingContentDropped: true,
+			}
+		}
+		runReport := func(report *pb.IngestionConversionReport, args ...string) string {
+			return run(&pb.SubmitDocumentResponse{
+				DocumentId: "doc-1", CatalogId: "cat-1", IngestionStructureMethod: "mapping",
+				IngestionConversionReport: report,
+			}, append([]string{"--plain", "--mapping", "m-1"}, args...)...)
+		}
+
+		It("lists each type with its count, warns when the verdict is set, and names the warning codes", func() {
+			out := runReport(lossReport())
+			Expect(out).To(ContainSubstring("Structure: from mapping m-1\n" +
+				"Warning: the converter reported content the mapping could not read. That content was not imported; compare the catalog with the document before relying on it.\n" +
+				"Left out during conversion:\n" +
+				"  row: 1\n" +
+				"    page 1: row 1 of table 1 does not match the ID pattern of document.tables[0]; not read\n" +
+				"  table: 1\n" +
+				"    page 2: table matches the headers of document.tables[0] but has 5 columns, not 6; its rows were not read\n" +
+				"Conversion warnings: mapping_rows_dropped\n"))
+		})
+
+		It("prints routine entries without a Warning line", func() {
+			report := &pb.IngestionConversionReport{
+				DroppedCounts:  []*pb.IngestionDroppedCount{{Type: "furniture", Count: 1}},
+				DroppedEntries: []*pb.IngestionDroppedEntry{{Type: "furniture", Page: 3, Reason: "running footer"}},
+			}
+			out := runReport(report)
+			Expect(out).To(ContainSubstring("Left out during conversion:\n  furniture: 1\n    page 3: running footer\n"))
+			Expect(out).NotTo(ContainSubstring("Warning:"))
+			Expect(out).NotTo(ContainSubstring("Conversion warnings:"))
+		})
+
+		It("prints three entries of a type, then how many more its count holds", func() {
+			report := &pb.IngestionConversionReport{
+				DroppedCounts:           []*pb.IngestionDroppedCount{{Type: "row", Count: 45}},
+				DroppedEntriesTruncated: true,
+			}
+			for i := 1; i <= 20; i++ {
+				report.DroppedEntries = append(report.DroppedEntries, &pb.IngestionDroppedEntry{Type: "row", Page: int32(i), Reason: fmt.Sprintf("reason %d", i)})
+			}
+			out := runReport(report)
+			Expect(out).To(ContainSubstring("  row: 45\n    page 1: reason 1\n    page 2: reason 2\n    page 3: reason 3\n    ... and 42 more\n"))
+			Expect(out).NotTo(ContainSubstring("reason 4"))
+		})
+
+		It("prints every type, so a noisy one cannot hide a rare one", func() {
+			report := &pb.IngestionConversionReport{
+				DroppedCounts: []*pb.IngestionDroppedCount{{Type: "furniture", Count: 30}, {Type: "table", Count: 1}},
+			}
+			for i := 1; i <= 20; i++ {
+				report.DroppedEntries = append(report.DroppedEntries, &pb.IngestionDroppedEntry{Type: "furniture", Page: int32(i), Reason: "footer"})
+			}
+			report.DroppedEntries = append(report.DroppedEntries, &pb.IngestionDroppedEntry{Type: "table", Page: 9, Reason: "unreadable table"})
+			out := runReport(report)
+			Expect(out).To(ContainSubstring("  furniture: 30\n"))
+			Expect(out).To(ContainSubstring("  table: 1\n    page 9: unreadable table\n"))
+		})
+
+		It("prints an entry with no page as no page", func() {
+			report := &pb.IngestionConversionReport{
+				DroppedCounts:  []*pb.IngestionDroppedCount{{Type: "paragraph", Count: 1}},
+				DroppedEntries: []*pb.IngestionDroppedEntry{{Type: "paragraph", Reason: "too short"}},
+			}
+			Expect(runReport(report)).To(ContainSubstring("  paragraph: 1\n    no page: too short\n"))
+		})
+
+		It("prints only the count line of a type that carries no entry", func() {
+			report := &pb.IngestionConversionReport{DroppedCounts: []*pb.IngestionDroppedCount{{Type: "row", Count: 4}}}
+			out := runReport(report)
+			Expect(out).To(ContainSubstring("  row: 4\n"))
+			Expect(out).NotTo(ContainSubstring("more"))
+		})
+
+		It("prints warnings with no entry as the Conversion warnings line alone", func() {
+			out := runReport(&pb.IngestionConversionReport{StructureWarnings: []string{"w_a", "w_b"}})
+			Expect(out).To(ContainSubstring("Conversion warnings: w_a, w_b\n"))
+			Expect(out).NotTo(ContainSubstring("Left out during conversion:"))
+		})
+
+		DescribeTable("prints no conversion lines",
+			func(report *pb.IngestionConversionReport) {
+				out := runReport(report)
+				Expect(out).NotTo(ContainSubstring("Left out during conversion:"))
+				Expect(out).NotTo(ContainSubstring("Conversion warnings:"))
+				Expect(out).NotTo(ContainSubstring("Warning:"))
+			},
+			Entry("an empty report", &pb.IngestionConversionReport{}),
+			Entry("no report", nil),
+		)
+
+		It("escapes control sequences in a type, a reason and a warning code", func() {
+			report := &pb.IngestionConversionReport{
+				DroppedCounts:     []*pb.IngestionDroppedCount{{Type: "ro\x1b[31mw", Count: 1}},
+				DroppedEntries:    []*pb.IngestionDroppedEntry{{Type: "ro\x1b[31mw", Page: 1, Reason: "re\x1b[31mason"}},
+				StructureWarnings: []string{"wa\x1b[31mrn"},
+			}
+			out := runReport(report)
+			Expect(out).NotTo(ContainSubstring("\x1b"))
+			Expect(out).To(ContainSubstring(`ro\x1b[31mw: 1`))
+			Expect(out).To(ContainSubstring(`re\x1b[31mason`))
+			Expect(out).To(ContainSubstring(`wa\x1b[31mrn`))
+		})
+
+		It("carries the report in JSON, with the page omitted when 0", func() {
+			report := lossReport()
+			report.DroppedEntries = append(report.DroppedEntries, &pb.IngestionDroppedEntry{Type: "table", Reason: "no page here"})
+			out := runReport(report, "--json")
+			var got struct {
+				Report map[string]any `json:"ingestion_conversion_report"`
+			}
+			Expect(json.Unmarshal([]byte(out), &got)).To(Succeed())
+			Expect(got.Report).To(HaveKeyWithValue("dropped_counts", ConsistOf(
+				map[string]any{"type": "row", "count": float64(1)},
+				map[string]any{"type": "table", "count": float64(1)})))
+			Expect(got.Report).To(HaveKeyWithValue("dropped_entries", ConsistOf(
+				map[string]any{"type": "row", "page": float64(1), "reason": "row 1 of table 1 does not match the ID pattern of document.tables[0]; not read"},
+				map[string]any{"type": "table", "page": float64(2), "reason": "table matches the headers of document.tables[0] but has 5 columns, not 6; its rows were not read"},
+				map[string]any{"type": "table", "reason": "no page here"})))
+			Expect(got.Report).To(HaveKeyWithValue("dropped_entries_truncated", false))
+			Expect(got.Report).To(HaveKeyWithValue("structure_warnings", ConsistOf("mapping_rows_dropped")))
+			Expect(got.Report).To(HaveKeyWithValue("mapping_content_dropped", true))
+		})
+
+		It("emits an empty report as an object with empty arrays, never null", func() {
+			out := runReport(&pb.IngestionConversionReport{}, "--json")
+			var got struct {
+				Report map[string]any `json:"ingestion_conversion_report"`
+			}
+			Expect(json.Unmarshal([]byte(out), &got)).To(Succeed())
+			Expect(got.Report).To(HaveKeyWithValue("dropped_counts", BeEmpty()))
+			Expect(got.Report).To(HaveKeyWithValue("dropped_entries", BeEmpty()))
+			Expect(got.Report).To(HaveKeyWithValue("structure_warnings", BeEmpty()))
+			Expect(got.Report).To(HaveKeyWithValue("dropped_entries_truncated", false))
+			Expect(got.Report).To(HaveKeyWithValue("mapping_content_dropped", false))
+			Expect(out).NotTo(ContainSubstring("null"))
+		})
+
+		It("omits the report from JSON when the server sent none", func() {
+			Expect(runReport(nil, "--json")).NotTo(ContainSubstring("ingestion_conversion_report"))
+		})
 	})
 
 	It("emits an empty array, not null, when nothing is textless", func() {

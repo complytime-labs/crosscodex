@@ -350,7 +350,7 @@ var _ = Describe("IngestionClient", func() {
 			"the file may be damaged or in a format the service does not accept, or it is a JSON, CSV or XLSX structured source, which must be imported with --mapping <id>"),
 		Entry("INVALID_ARGUMENT without a mapping: also names a document in which no controls were found",
 			pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "", connect.CodeInvalidArgument, "as invalid input",
-			"or no controls were found in a document, which needs a document mapping (planned: crosscodex-ingestion#38 phase 3; none exist yet)"),
+			"or no controls were found in a document, which needs a document mapping, named with --mapping the same way (crosscodex-ingestion README \"Document mappings\")"),
 		Entry("INVALID_ARGUMENT with a mapping: InvalidArgument, naming a mapping misfit, malformed file or structured limit",
 			pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "owasp-asvs-5.0.0-json", connect.CodeInvalidArgument, "as invalid input",
 			`the file may not fit mapping "owasp-asvs-5.0.0-json" (its format or layout), be malformed, or exceed the service's limits for structured sources`),

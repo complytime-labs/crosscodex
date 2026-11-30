@@ -487,13 +487,16 @@ message SubmitDocumentRequest {
   // Optional. ID of a mapping registered on the ingestion server (for example
   // "owasp-asvs-5.0.0-json"): 1-128 lowercase letters and digits, separated by
   // single '.' or '-'. Required to import a structured JSON, CSV or XLSX
-  // source, which ingestion reads through the mapping; leave empty for OSCAL
-  // and for documents (PDF, DOCX, HTML). A malformed ID is refused with
+  // source, which ingestion reads through the mapping. Optional for a
+  // document (such as a PDF): a document mapping gives the controls the
+  // document's own IDs, and without one ingestion guesses the structure from
+  // the layout. Leave empty for OSCAL. A malformed ID is refused with
   // INVALID_ARGUMENT before anything is sent; one the ingestion server does
   // not accept is refused with INVALID_ARGUMENT; a server without ingestion
   // configured refuses any mapping with FAILED_PRECONDITION. A mapping with
   // catalog_format OSCAL or GEMARA is refused with INVALID_ARGUMENT: a mapping
-  // converts a structured source, so leave catalog_format unspecified.
+  // converts a structured source or a document, so leave catalog_format
+  // unspecified.
   string ingestion_mapping = 10;
 
   reserved 6, 7;
@@ -523,10 +526,15 @@ message SubmitDocumentResponse {
   // mapping you named decided the controls), or a guess from the document's own
   // layout: "heading", "table" or "pattern". Empty for OSCAL and Gemara
   // imports and for converted output below ingestion schema 1.4. A guess is not
-  // the document's own IDs: for those, import with a document mapping (planned:
-  // crosscodex-ingestion#38 phase 3). Recorded in the import's ingest
-  // attestation as byproduct ingestion_structure_method.
+  // the document's own IDs: for those, import with a document mapping
+  // (ingestion_mapping). Recorded in the import's ingest attestation as
+  // byproduct ingestion_structure_method.
   string ingestion_structure_method = 9;
+  // What crosscodex-ingestion left out of the converted document; see
+  // IngestionConversionReport. Set for every import of converted ingestion
+  // output, including one that left nothing out; unset for OSCAL and Gemara
+  // imports.
+  IngestionConversionReport ingestion_conversion_report = 10;
 
   reserved 1, 3;
   reserved "job_id", "status";

@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -336,6 +338,8 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 	var (
 		tree          *oscal.Tree
 		ingestionMeta IngestionMeta
+		// conversionReport stays nil for OSCAL: only converted output has one.
+		conversionReport *crosscodexv1.IngestionConversionReport
 	)
 	switch {
 	case isOSCAL:
@@ -361,6 +365,7 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 		if cerr != nil {
 			return nil, cerr
 		}
+		conversionReport = conversionReportProto(ingestionMeta.Conversion)
 	default:
 		return nil, connect.NewError(connect.CodeInvalidArgument, UnsupportedFormatError(req.Msg.GetFormat(), data))
 	}
@@ -560,7 +565,25 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 		IngestionStructureMethod:   ingestionMeta.StructureMethod,
 		IngestionHtmlProfile:       ingestionMeta.HTMLProfileID,
 		IngestionHtmlProfileSha256: ingestionMeta.HTMLProfileSHA256,
+		IngestionConversionReport:  conversionReport,
 	}), nil
+}
+
+// conversionReportProto copies r into its API message, counts sorted by type.
+// Entries and warnings are already in API order (see ConversionReport).
+func conversionReportProto(r ConversionReport) *crosscodexv1.IngestionConversionReport {
+	out := &crosscodexv1.IngestionConversionReport{
+		DroppedEntriesTruncated: r.EntriesTruncated,
+		StructureWarnings:       r.Warnings,
+		MappingContentDropped:   r.MappingContentDropped,
+	}
+	for _, typ := range slices.Sorted(maps.Keys(r.Counts)) {
+		out.DroppedCounts = append(out.DroppedCounts, &crosscodexv1.IngestionDroppedCount{Type: typ, Count: r.Counts[typ]})
+	}
+	for _, e := range r.Entries {
+		out.DroppedEntries = append(out.DroppedEntries, &crosscodexv1.IngestionDroppedEntry{Type: e.Type, Page: e.Page, Reason: e.Reason})
+	}
+	return out
 }
 
 // importVersion stores catalog as a version of catalog.DocumentSlug and

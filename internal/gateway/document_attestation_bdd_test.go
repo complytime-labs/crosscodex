@@ -18,6 +18,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/types"
 	"go.opentelemetry.io/otel/codes"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/internal/gateway"
@@ -230,6 +231,80 @@ var _ = Describe("catalog import attestation", func() {
 				HaveKeyWithValue("ingestion_html_profile_sha256", strings.Repeat("cd", 32)))),
 		Entry("a source with no profile (OSCAL, PDF) records neither key", "", "",
 			And(Not(HaveKey("ingestion_html_profile")), Not(HaveKey("ingestion_html_profile_sha256")))),
+	)
+
+	It("returns the conversion report the catalog backend reported, unchanged, from both RPCs", func() {
+		report := &pb.IngestionConversionReport{
+			DroppedCounts:         []*pb.IngestionDroppedCount{{Type: "row", Count: 2}, {Type: "table", Count: 1}},
+			DroppedEntries:        []*pb.IngestionDroppedEntry{{Type: "row", Page: 3, Reason: "row 1 of table 1 does not match"}},
+			StructureWarnings:     []string{"mapping_rows_dropped"},
+			MappingContentDropped: true,
+		}
+		cat := &mockCatalog{parseFn: func(context.Context, *connect.Request[pb.ParseCatalogRequest]) (*connect.Response[pb.ParseCatalogResponse], error) {
+			return connect.NewResponse(&pb.ParseCatalogResponse{
+				CatalogId: "cat-1", IngestionStructureMethod: "mapping", IngestionConversionReport: report,
+			}), nil
+		}}
+		for _, run := range []importDocument{submitDocument, streamDocument} {
+			resp, err := run(service(forA, gateway.WithCatalogBackend(cat)), ctx, content)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(proto.Equal(resp.GetIngestionConversionReport(), report)).To(BeTrue())
+		}
+	})
+
+	const canaryReason = "CANARY-reason-text"
+
+	DescribeTable("records what a conversion left out as a count, never as reason text, and the mapping verdict only for a mapping",
+		func(method string, report *pb.IngestionConversionReport, want types.GomegaMatcher) {
+			cat := &mockCatalog{parseFn: func(context.Context, *connect.Request[pb.ParseCatalogRequest]) (*connect.Response[pb.ParseCatalogResponse], error) {
+				return connect.NewResponse(&pb.ParseCatalogResponse{
+					CatalogId: "cat-1", IngestionStructureMethod: method, IngestionConversionReport: report,
+				}), nil
+			}}
+
+			_, err := service(forA, gateway.WithCatalogBackend(cat)).SubmitDocument(ctx, connect.NewRequest(&pb.SubmitDocumentRequest{
+				Source: &pb.SubmitDocumentRequest_Content{Content: content},
+			}))
+			Expect(err).NotTo(HaveOccurred())
+
+			link, err := gen.Verify(context.Background(), store.Objects()[ingestKey])
+			Expect(err).NotTo(HaveOccurred())
+			Expect(link.ByProducts).To(want)
+			for key, value := range link.ByProducts {
+				Expect(value).NotTo(ContainSubstring(canaryReason), "byproduct %q", key)
+			}
+		},
+		Entry("a mapping that dropped rows and a table records every key", "mapping",
+			&pb.IngestionConversionReport{
+				DroppedCounts:         []*pb.IngestionDroppedCount{{Type: "row", Count: 2}, {Type: "table", Count: 1}},
+				DroppedEntries:        []*pb.IngestionDroppedEntry{{Type: "row", Page: 1, Reason: canaryReason}},
+				StructureWarnings:     []string{"mapping_rows_dropped"},
+				MappingContentDropped: true,
+			},
+			And(HaveKeyWithValue("ingestion_dropped_total", "3"),
+				HaveKeyWithValue("ingestion_dropped_counts", "row=2,table=1"),
+				HaveKeyWithValue("ingestion_structure_warnings", "mapping_rows_dropped"),
+				HaveKeyWithValue("ingestion_mapping_content_dropped", "true"))),
+		Entry("an empty report under a mapping records a zero total and a false verdict only", "mapping",
+			&pb.IngestionConversionReport{},
+			And(HaveKeyWithValue("ingestion_dropped_total", "0"),
+				HaveKeyWithValue("ingestion_mapping_content_dropped", "false"),
+				Not(HaveKey("ingestion_dropped_counts")), Not(HaveKey("ingestion_structure_warnings")))),
+		Entry("an empty report under a guessed structure records a zero total only", "heading",
+			&pb.IngestionConversionReport{},
+			And(HaveKeyWithValue("ingestion_dropped_total", "0"),
+				Not(HaveKey("ingestion_dropped_counts")), Not(HaveKey("ingestion_structure_warnings")),
+				Not(HaveKey("ingestion_mapping_content_dropped")))),
+		Entry("a guessed structure never records the mapping verdict", "table",
+			&pb.IngestionConversionReport{
+				DroppedCounts:         []*pb.IngestionDroppedCount{{Type: "table", Count: 1}},
+				MappingContentDropped: true,
+			},
+			And(HaveKeyWithValue("ingestion_dropped_total", "1"),
+				Not(HaveKey("ingestion_mapping_content_dropped")))),
+		Entry("no report (OSCAL) records none of the four keys", "", (*pb.IngestionConversionReport)(nil),
+			And(Not(HaveKey("ingestion_dropped_total")), Not(HaveKey("ingestion_dropped_counts")),
+				Not(HaveKey("ingestion_structure_warnings")), Not(HaveKey("ingestion_mapping_content_dropped")))),
 	)
 
 	DescribeTable("fails the import, without leaking the cause, when the link cannot be stored",

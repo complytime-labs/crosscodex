@@ -69,7 +69,18 @@ current version; the output counts the controls added, removed and changed
 against the version it superseded (--json lists their identifiers). --version-label names the version (for
 example "Rev 5"); without it the label is the OSCAL metadata version, else the
 import date and a short content hash. Content already stored under another
-document cannot be moved to this one.`,
+document cannot be moved to this one.
+
+A converted document also prints what the conversion left out: a
+"Left out during conversion:" list with each type's count and up to 3 of its
+entries, and a "Conversion warnings:" line. The entries are parts of the
+converted document (lines, rows, tables), not controls; their number does not
+say how many controls are missing. With --mapping, a "Warning:" line follows
+the "Structure:" line when the converter reported content the mapping could not
+read. No "Warning:" line does not prove that nothing was lost: older converters
+report an unreadable row only as a "row" entry. --json carries the same data as
+ingestion_conversion_report (at most 20 entries per type, exact counts, and
+mapping_content_dropped for scripts to check); the exit code stays 0.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filePath := args[0]
 			raw, _ := cmd.Flags().GetBool("raw")
@@ -170,6 +181,7 @@ document cannot be moved to this one.`,
 			superseded := resp.Msg.GetSupersededCatalogId()
 			changes := toChangeReportResult(resp.Msg.GetChangeReport())
 			structureMethod := terminalSafe(resp.Msg.GetIngestionStructureMethod())
+			conversionReport := resp.Msg.GetIngestionConversionReport()
 			return emit(cmd,
 				func(w io.Writer, color bool) {
 					fmt.Fprintf(w, "Catalog imported\n")
@@ -177,6 +189,7 @@ document cannot be moved to this one.`,
 					fmt.Fprintf(w, "Document ID: %s\n", resp.Msg.GetDocumentId())
 					printVersionOutcome(w, version, superseded, changes)
 					printStructureMethod(w, structureMethod, mapping)
+					printConversionReport(w, conversionReport)
 					printTextlessControls(w, textless)
 					fmt.Fprintf(w, "Next: crosscodex run start --source %s --target <catalog-id>\n", catalogID)
 				},
@@ -188,6 +201,7 @@ document cannot be moved to this one.`,
 					SupersededCatalogID: superseded,
 					ChangeReport:        changes,
 					StructureMethod:     resp.Msg.GetIngestionStructureMethod(),
+					ConversionReport:    toConversionReportResult(conversionReport),
 				},
 			)
 		},
@@ -207,7 +221,7 @@ document cannot be moved to this one.`,
 
 	cmd.Flags().Bool("raw", false, "Let the server detect the format even of OSCAL JSON, instead of sending it as OSCAL")
 	cmd.Flags().String("document", "", "Store the catalog as a version of this document (slug: a-z, 0-9 and '-', e.g. nist-800-53); re-import under the same slug to supersede the current version")
-	cmd.Flags().String("mapping", "", "Read a structured JSON, CSV or XLSX source through this mapping, the ID of a mapping registered on the ingestion server (e.g. owasp-asvs-5.0.0-json)")
+	cmd.Flags().String("mapping", "", "Read a structured JSON, CSV or XLSX source, or a document, through this mapping, the ID of a mapping registered on the ingestion server (e.g. owasp-asvs-5.0.0-json)")
 	cmd.Flags().String("version-label", "", "Name this version, e.g. \"Rev 5\" (needs --document; default: the OSCAL metadata version, else import date and content hash)")
 
 	return cmd
@@ -235,6 +249,51 @@ type catalogImportResult struct {
 	// "mapping", or a guess ("heading", "table", "pattern"). Omitted for OSCAL
 	// and Gemara imports and for converted output below ingestion schema 1.4.
 	StructureMethod string `json:"ingestion_structure_method,omitempty"`
+	// ConversionReport is what the conversion left out. Present for every
+	// converted document, omitted for OSCAL and Gemara imports.
+	ConversionReport *conversionReportResult `json:"ingestion_conversion_report,omitempty"`
+}
+
+// conversionReportResult mirrors pb.IngestionConversionReport. The lists are
+// never null.
+type conversionReportResult struct {
+	DroppedCounts           []droppedCountResult `json:"dropped_counts"`
+	DroppedEntries          []droppedEntryResult `json:"dropped_entries"`
+	DroppedEntriesTruncated bool                 `json:"dropped_entries_truncated"`
+	StructureWarnings       []string             `json:"structure_warnings"`
+	MappingContentDropped   bool                 `json:"mapping_content_dropped"`
+}
+
+type droppedCountResult struct {
+	Type  string `json:"type"`
+	Count int64  `json:"count"`
+}
+
+type droppedEntryResult struct {
+	Type string `json:"type"`
+	// Page is omitted when the converter gave none.
+	Page   int32  `json:"page,omitempty"`
+	Reason string `json:"reason"`
+}
+
+func toConversionReportResult(r *pb.IngestionConversionReport) *conversionReportResult {
+	if r == nil {
+		return nil
+	}
+	out := &conversionReportResult{
+		DroppedCounts:           make([]droppedCountResult, 0, len(r.GetDroppedCounts())),
+		DroppedEntries:          make([]droppedEntryResult, 0, len(r.GetDroppedEntries())),
+		DroppedEntriesTruncated: r.GetDroppedEntriesTruncated(),
+		StructureWarnings:       append([]string{}, r.GetStructureWarnings()...),
+		MappingContentDropped:   r.GetMappingContentDropped(),
+	}
+	for _, c := range r.GetDroppedCounts() {
+		out.DroppedCounts = append(out.DroppedCounts, droppedCountResult{Type: c.GetType(), Count: c.GetCount()})
+	}
+	for _, e := range r.GetDroppedEntries() {
+		out.DroppedEntries = append(out.DroppedEntries, droppedEntryResult{Type: e.GetType(), Page: e.GetPage(), Reason: e.GetReason()})
+	}
+	return out
 }
 
 // changeReportResult mirrors pb.ChangeReport. The lists are never null.
@@ -270,7 +329,50 @@ func printStructureMethod(w io.Writer, method, mapping string) {
 	case "mapping":
 		fmt.Fprintf(w, "Structure: from mapping %s\n", terminalSafe(mapping))
 	default:
-		fmt.Fprintf(w, "Structure: guessed by ingestion (%s); the document's own IDs need a document mapping (planned: crosscodex-ingestion#38 phase 3)\n", method)
+		fmt.Fprintf(w, "Structure: guessed by ingestion (%s); for the document's own IDs, import it with --mapping <id>, a document mapping registered on the ingestion server\n", method)
+	}
+}
+
+// maxPrintedDroppedEntries bounds the entries printed per dropped type; the
+// count line is always exact and --json carries every entry the server sent.
+const maxPrintedDroppedEntries = 3
+
+// printConversionReport lists what ingestion left out of a converted document,
+// by type with exact counts, plus the converter's warning codes. Entries are
+// parts of the converted document, not controls, so no line states how many
+// controls are missing. It prints nothing for a nil or empty report. Type,
+// reason and warning codes come from the converter and are escaped.
+func printConversionReport(w io.Writer, r *pb.IngestionConversionReport) {
+	if r.GetMappingContentDropped() {
+		fmt.Fprintln(w, "Warning: the converter reported content the mapping could not read. That content was not imported; compare the catalog with the document before relying on it.")
+	}
+	if len(r.GetDroppedCounts()) > 0 {
+		fmt.Fprintln(w, "Left out during conversion:")
+	}
+	for _, c := range r.GetDroppedCounts() {
+		fmt.Fprintf(w, "  %s: %d\n", terminalSafe(c.GetType()), c.GetCount())
+		printed := 0
+		for _, e := range r.GetDroppedEntries() {
+			if e.GetType() != c.GetType() || printed == maxPrintedDroppedEntries {
+				continue
+			}
+			where := "no page"
+			if e.GetPage() != 0 {
+				where = fmt.Sprintf("page %d", e.GetPage())
+			}
+			fmt.Fprintf(w, "    %s: %s\n", where, terminalSafe(e.GetReason()))
+			printed++
+		}
+		if more := c.GetCount() - int64(printed); printed > 0 && more > 0 {
+			fmt.Fprintf(w, "    ... and %d more\n", more)
+		}
+	}
+	if warnings := r.GetStructureWarnings(); len(warnings) > 0 {
+		safe := make([]string, len(warnings))
+		for i, code := range warnings {
+			safe[i] = terminalSafe(code)
+		}
+		fmt.Fprintf(w, "Conversion warnings: %s\n", strings.Join(safe, ", "))
 	}
 }
 

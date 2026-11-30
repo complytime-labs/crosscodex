@@ -265,12 +265,15 @@ func (s *stack) gateway() crosscodexv1connect.GatewayServiceClient {
 	return crosscodexv1connect.NewGatewayServiceClient(httpClient, "https://localhost:"+gatewayPort)
 }
 
-func submit(gw crosscodexv1connect.GatewayServiceClient, content []byte) (*pb.SubmitDocumentResponse, error) {
+// submit imports content as a document; mapping is the ingestion mapping ID,
+// or "" to let ingestion structure the document from its layout.
+func submit(gw crosscodexv1connect.GatewayServiceClient, content []byte, mapping string) (*pb.SubmitDocumentResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	resp, err := gw.SubmitDocument(ctx, connect.NewRequest(&pb.SubmitDocumentRequest{
-		Source:        &pb.SubmitDocumentRequest_Content{Content: content},
-		CatalogFormat: pb.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED,
+		Source:           &pb.SubmitDocumentRequest_Content{Content: content},
+		CatalogFormat:    pb.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED,
+		IngestionMapping: mapping,
 	}))
 	if err != nil {
 		return nil, err
@@ -339,7 +342,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 			// The real PDF padded past the limit: only its size is wrong.
 			oversize := make([]byte, maxDocumentBytes+1)
 			copy(oversize, pdf)
-			_, err = submit(gw, oversize)
+			_, err = submit(gw, oversize, "")
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeResourceExhausted), "error: %v", err)
 			Expect(err.Error()).To(And(
 				ContainSubstring(fmt.Sprintf("document is %d bytes, more than ingestion.max_document_bytes (%d)", len(oversize), maxDocumentBytes)),
@@ -354,7 +357,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 			pdf, err := os.ReadFile(fixturePDF)
 			Expect(err).NotTo(HaveOccurred())
 
-			resp, err := submit(gw, pdf)
+			resp, err := submit(gw, pdf, "")
 			Expect(err).NotTo(HaveOccurred())
 			docID, catalogID := resp.GetDocumentId(), resp.GetCatalogId()
 			Expect(docID).To(HavePrefix("documents/"))
@@ -488,6 +491,157 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 				Expect(c.GetCatalogId()).To(Equal(catalogID))
 				Expect(wantIDs).To(HaveKey(id), "control %s is not a source ID of a role-bearing element", id)
 			}
+		})
+
+		// The oracle is the publisher's own machine-readable release, keyed by
+		// the IDs the document prints (testdata/README.md), so the import is
+		// checked against the source and not against ingestion's output alone.
+		// The lost-IDs file lists oracle IDs the mapping is known not to read;
+		// the SP 800-53B expectations hold for the ingestion commit pinned in
+		// deploy/compose.ingestion.yaml and change with that pin.
+		DescribeTable("imports a PDF through a document mapping under the publisher's own IDs",
+			func(pdfPath, mapping, oraclePath, lostPath string, wantDropped, mayAddGroups bool) {
+				pdf, err := os.ReadFile(pdfPath)
+				Expect(err).NotTo(HaveOccurred())
+				rawOracle, err := os.ReadFile(oraclePath)
+				Expect(err).NotTo(HaveOccurred())
+				var oracle map[string]struct {
+					Parent *string `json:"parent"`
+				}
+				Expect(json.Unmarshal(rawOracle, &oracle)).To(Succeed())
+				Expect(oracle).NotTo(BeEmpty())
+
+				lost := []string{}
+				if lostPath != "" {
+					rawLost, err := os.ReadFile(lostPath)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(json.Unmarshal(rawLost, &lost)).To(Succeed())
+					Expect(lost).NotTo(BeEmpty())
+					for _, id := range lost {
+						Expect(oracle).To(HaveKey(id), "lost ID %q is not an oracle key", id)
+					}
+				}
+				// Groups and controls come from the oracle alone: a key is a
+				// group when it is the parent of another key. The 53B oracle has
+				// no parent field, so all its keys are controls.
+				oracleGroups, wantControlIDs := []string{}, []string{}
+				for _, entry := range oracle {
+					if entry.Parent != nil && !slices.Contains(oracleGroups, *entry.Parent) {
+						oracleGroups = append(oracleGroups, *entry.Parent)
+					}
+				}
+				for id := range oracle {
+					if !slices.Contains(oracleGroups, id) && !slices.Contains(lost, id) {
+						wantControlIDs = append(wantControlIDs, id)
+					}
+				}
+				Expect(wantControlIDs).NotTo(BeEmpty())
+
+				resp, err := submit(gw, pdf, mapping)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.GetIngestionStructureMethod()).To(Equal("mapping"))
+				catalogID := resp.GetCatalogId()
+
+				var output struct {
+					Metadata struct {
+						StructureMethod string `json:"structure_method"`
+						Source          struct {
+							Mapping struct {
+								ID string `json:"id"`
+							} `json:"mapping"`
+						} `json:"source"`
+					} `json:"metadata"`
+					Elements []struct {
+						ID   *string `json:"id"`
+						Role string  `json:"role"`
+					} `json:"elements"`
+				}
+				stored := s.readObject(s3, tenantID+"/"+resp.GetDocumentId())
+				Expect(json.Unmarshal(stored, &output)).To(Succeed())
+				Expect(output.Metadata.StructureMethod).To(Equal("mapping"))
+				Expect(output.Metadata.Source.Mapping.ID).To(Equal(mapping))
+				Expect(os.WriteFile(filepath.Join(outDir, strings.TrimSuffix(filepath.Base(pdfPath), ".pdf")+".structured.json"), stored, 0o600)).To(Succeed())
+
+				// The output declares exactly the oracle's controls (as control
+				// or section) and its groups (as group). Where the oracle lists
+				// controls only, the output may declare further groups, never an
+				// oracle key and never a role other than group.
+				declaredControls, declaredGroups := []string{}, []string{}
+				for _, e := range output.Elements {
+					if e.Role == "" {
+						continue
+					}
+					Expect(e.ID).NotTo(BeNil(), "a %s element has no id", e.Role)
+					Expect(lost).NotTo(ContainElement(*e.ID))
+					switch e.Role {
+					case "control", "section":
+						declaredControls = append(declaredControls, *e.ID)
+					case "group":
+						declaredGroups = append(declaredGroups, *e.ID)
+					default:
+						Fail("element " + *e.ID + " has unexpected role " + e.Role)
+					}
+				}
+				Expect(declaredControls).To(ConsistOf(wantControlIDs))
+				Expect(declaredGroups).To(ContainElements(oracleGroups))
+				if mayAddGroups {
+					for _, id := range declaredGroups {
+						if !slices.Contains(oracleGroups, id) {
+							Expect(oracle).NotTo(HaveKey(id), "group %q is an oracle key", id)
+						}
+					}
+				} else {
+					Expect(declaredGroups).To(ConsistOf(oracleGroups))
+				}
+
+				wantControls := make([]string, len(wantControlIDs))
+				for i, id := range wantControlIDs {
+					wantControls[i] = catalogID + "/" + id
+				}
+				listed, err := gw.ListCatalogControls(context.Background(), connect.NewRequest(&pb.ListCatalogControlsRequest{
+					TenantContext: &pb.TenantContext{TenantId: tenantID}, CatalogId: catalogID,
+				}))
+				Expect(err).NotTo(HaveOccurred())
+				gotControls := []string{}
+				for _, c := range listed.Msg.GetControls() {
+					gotControls = append(gotControls, c.GetControlId())
+				}
+				Expect(gotControls).To(ConsistOf(wantControls))
+
+				report := resp.GetIngestionConversionReport()
+				Expect(report).NotTo(BeNil())
+				Expect(report.GetMappingContentDropped()).To(Equal(wantDropped))
+				if wantDropped {
+					counts := map[string]int64{}
+					for _, c := range report.GetDroppedCounts() {
+						counts[c.GetType()] = c.GetCount()
+					}
+					Expect(counts).To(HaveKeyWithValue("table", BeEquivalentTo(1)))
+					Expect(report.GetStructureWarnings()).To(ContainElement("mapping_rows_dropped"))
+				}
+			},
+			Entry("NIST SP 800-53B, families PL and PM, whose PM-1 to PM-27 table the mapping drops",
+				"testdata/nist-sp800-53b-mapping-excerpt.pdf", "nist-sp800-53b-pdf", "testdata/nist-sp800-53b-mapping-excerpt.oracle.json",
+				"testdata/nist-sp800-53b-mapping-excerpt.lost-ids.json", true, true),
+			Entry("OWASP ASVS 5.0.0, chapter V3, read completely",
+				"testdata/owasp-asvs-5.0.0-mapping-excerpt.pdf", "owasp-asvs-5.0.0-pdf", "testdata/owasp-asvs-5.0.0-mapping-excerpt.oracle.json",
+				"", false, false),
+		)
+
+		It("refuses a PDF its document mapping does not fit and creates no catalog", func() {
+			pdf, err := os.ReadFile(fixturePDF)
+			Expect(err).NotTo(HaveOccurred())
+			before := listCatalogIDs(gw)
+
+			// A mapping written for another publisher's document.
+			_, err = submit(gw, pdf, "nist-sp800-53b-pdf")
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "error: %v", err)
+			Expect(err.Error()).To(And(
+				ContainSubstring(`the file may not fit mapping "nist-sp800-53b-pdf"`),
+				ContainSubstring("import it with the mapping that fits it"),
+			))
+
+			Expect(listCatalogIDs(gw)).To(ConsistOf(before))
 		})
 	})
 }

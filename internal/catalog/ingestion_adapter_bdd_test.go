@@ -5,6 +5,7 @@ package catalog_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -243,6 +244,7 @@ var _ = Describe("AdaptIngestionOutput", func() {
 		Entry("1.2 with zero elements is invalid", ingestionDoc("1.2"), catalog.ErrInvalidIngestionOutput, "no elements"),
 		Entry("1.2 with a duplicate element_id is invalid", dupElementIDs("1.2"), catalog.ErrInvalidIngestionOutput, "elements[1]"),
 		Entry("valid 1.2 is refused as role-less", ingestionDoc("1.2", paragraphEl), catalog.ErrRolelessIngestionOutput, "schema 1.2 output has no element with a role"),
+		Entry("1.2 with a malformed dropped is still refused as role-less", withMetadataKey(ingestionDoc("1.2", paragraphEl), "dropped", "none"), catalog.ErrRolelessIngestionOutput, "schema 1.2 output has no element with a role"),
 		Entry("valid 1.4 without roles is invalid", withStructureMethod(ingestionDoc("1.4", paragraphEl), "heading"), catalog.ErrInvalidIngestionOutput, "every 1.4 conversion names its controls"),
 	)
 
@@ -556,6 +558,16 @@ func withStructureMethod(data []byte, method any) []byte {
 	return out
 }
 
+// withMetadataKey sets one metadata key on a document built by ingestionDoc.
+func withMetadataKey(data []byte, key string, value any) []byte {
+	var doc map[string]any
+	Expect(json.Unmarshal(data, &doc)).To(Succeed())
+	doc["metadata"].(map[string]any)[key] = value
+	out, err := json.Marshal(doc)
+	Expect(err).NotTo(HaveOccurred())
+	return out
+}
+
 // withMappingRecord adds metadata.source.mapping to a document built by
 // ingestionDoc.
 func withMappingRecord(data []byte) []byte {
@@ -814,7 +826,7 @@ const (
 	hashMapping    = `{"id":"m","sha256":"` + hashMappingSHA + `","mapping_version":1}`
 	hashElements   = `[{"element_id":"e-1","type":"heading","content":"G","level":1,"parent_id":null,"id":"G1","role":"group","title":"G","text":null,"properties":{"k":"v"}},` +
 		`{"element_id":"e-2","type":"paragraph","content":"C","level":null,"parent_id":"e-1","id":"G1.1","role":"control","title":null,"text":"C","properties":{"level":"1"}}]`
-	hashMetadata = `{"title":"Cat","source":{"kind":"structured","node_count":2,"unmapped_fields":[],"catalog_version":"1.0","mapping":` + hashMapping + `},"processing_time_ms":9.4}`
+	hashMetadata = `{"title":"Cat","source":{"kind":"structured","node_count":2,"unmapped_fields":[],"catalog_version":"1.0","mapping":` + hashMapping + `},"dropped":[],"processing_time_ms":9.4}`
 	hashBase     = `{"schema_version":"1.3","elements":` + hashElements + `,"metadata":` + hashMetadata + `}`
 )
 
@@ -1057,3 +1069,276 @@ func mustReadFile(path string) []byte {
 	}
 	return data
 }
+
+// reportDoc builds a schema 1.4 document with one control and the given
+// structure method. metadata holds element_count plus the keys of report, a
+// JSON object whose values are copied as they are (a spec can pass a literal
+// such as 1e2 that a Go value would normalise). A "mapping" method gets a
+// mapping record, as the schema requires.
+func reportDoc(method, report string) []byte {
+	var keys map[string]json.RawMessage
+	Expect(json.Unmarshal([]byte(report), &keys)).To(Succeed())
+	metadata := map[string]any{"structure_method": method}
+	for k, v := range keys {
+		metadata[k] = v
+	}
+	doc := ingestionDoc("1.4", withRole(map[string]any{"element_id": "c"}, "C1", "control", nil, "text", nil))
+	var parsed map[string]any
+	Expect(json.Unmarshal(doc, &parsed)).To(Succeed())
+	parsed["metadata"] = metadata
+	if method == "mapping" {
+		metadata["source"] = map[string]any{"kind": "structured", "format": "json",
+			"mapping": map[string]any{"id": "m", "sha256": hashMappingSHA, "mapping_version": 1}}
+	}
+	out, err := json.Marshal(parsed)
+	Expect(err).NotTo(HaveOccurred())
+	return out
+}
+
+// droppedEntry is the JSON of one metadata.dropped entry.
+func droppedEntry(typ, page, reason string) string {
+	return `{"type":"` + typ + `","page":` + page + `,"reason":"` + reason + `"}`
+}
+
+// droppedReport is a report with the given dropped entries and no structure.
+func droppedReport(entries ...string) string {
+	return `{"dropped":[` + strings.Join(entries, ",") + `]}`
+}
+
+// warningsReport is a report with no dropped entries and the given warnings
+// JSON (an array literal, or any other value for a refusal).
+func warningsReport(warnings string) string {
+	return `{"dropped":[],"structure":{"warnings":` + warnings + `}}`
+}
+
+// expectRefusedReport asserts the conversion-report refusal contract: the
+// sentinel but not ErrInvalidIngestionOutput, the JSON path, a bounded
+// message, no echo of the offending value and the identity already set.
+func expectRefusedReport(data []byte, path, secret string) {
+	meta, err := catalog.AdaptIngestionOutput(data)
+	Expect(err).To(MatchError(catalog.ErrInvalidConversionReport))
+	Expect(err).NotTo(MatchError(catalog.ErrInvalidIngestionOutput))
+	Expect(err).To(MatchError(ContainSubstring(path)))
+	Expect(len(err.Error())).To(BeNumerically("<", 512))
+	if secret != "" {
+		Expect(err.Error()).NotTo(ContainSubstring(secret))
+	}
+	Expect(meta.ContentHash).To(MatchRegexp(`^[0-9a-f]{64}$`))
+	Expect(meta.SchemaVersion).To(Equal("1.4"))
+	Expect(meta.SourceItems).To(BeNil())
+}
+
+var _ = Describe("conversion report", func() {
+	distinctWarnings := func(n int) string {
+		codes := make([]string, n)
+		for i := range codes {
+			codes[i] = fmt.Sprintf(`"c%02d"`, i)
+		}
+		return warningsReport("[" + strings.Join(codes, ",") + "]")
+	}
+
+	DescribeTable("refuses a report that breaks a rule, naming the path and not the value",
+		func(report, path string) {
+			expectRefusedReport(reportDoc("heading", report), path, "")
+		},
+		Entry("dropped absent", `{}`, "metadata.dropped"),
+		Entry("dropped null", `{"dropped":null}`, "metadata.dropped"),
+		Entry("dropped an object", `{"dropped":{"a":1}}`, "metadata.dropped"),
+		Entry("dropped a string", `{"dropped":"none"}`, "metadata.dropped"),
+		Entry("an entry that is a string", `{"dropped":["row"]}`, "metadata.dropped[0]"),
+		Entry("an entry that is null", `{"dropped":[null]}`, "metadata.dropped[0]"),
+		Entry("an entry without type", `{"dropped":[{"page":1,"reason":"r"}]}`, "metadata.dropped[0].type"),
+		Entry("an entry without page", `{"dropped":[`+droppedEntry("row", "1", "r")+`,{"type":"row","reason":"r"}]}`, "metadata.dropped[1].page"),
+		Entry("an entry without reason", `{"dropped":[{"type":"row","page":1}]}`, "metadata.dropped[0].reason"),
+		Entry("17 distinct types", distinctTypesReport(17), "metadata.dropped[16].type"),
+		Entry("page 0", droppedReport(droppedEntry("row", "0", "r")), "metadata.dropped[0].page"),
+		Entry("an empty reason", droppedReport(droppedEntry("row", "null", "")), "metadata.dropped[0].reason"),
+		Entry("structure that is a string", `{"dropped":[],"structure":"x"}`, "metadata.structure"),
+		Entry("warnings null", warningsReport(`null`), "metadata.structure.warnings"),
+		Entry("33 distinct warning codes", distinctWarnings(33), "metadata.structure.warnings[32]"),
+	)
+
+	DescribeTable("refuses a bad value without echoing it",
+		func(report, path, secret string) {
+			expectRefusedReport(reportDoc("heading", report), path, secret)
+		},
+		Entry("page 1.0", droppedReport(`{"type":"row","page":1.0,"reason":"r"}`), "metadata.dropped[0].page", "1.0"),
+		Entry("page 1e2", droppedReport(`{"type":"row","page":1e2,"reason":"r"}`), "metadata.dropped[0].page", "1e2"),
+		Entry("page -1", droppedReport(`{"type":"row","page":-1,"reason":"r"}`), "metadata.dropped[0].page", "-1"),
+		Entry("page a string", droppedReport(`{"type":"row","page":"SECRETPAGE","reason":"r"}`), "metadata.dropped[0].page", "SECRETPAGE"),
+		Entry("page above int32", droppedReport(`{"type":"row","page":2147483648,"reason":"r"}`), "metadata.dropped[0].page", "2147483648"),
+		Entry("page of 4096 digits", droppedReport(`{"type":"row","page":`+strings.Repeat("9", 4096)+`,"reason":"r"}`), "metadata.dropped[0].page", "9999999999999999"),
+		Entry("reason a number", droppedReport(`{"type":"row","page":1,"reason":12345}`), "metadata.dropped[0].reason", "12345"),
+		Entry("type a number", droppedReport(`{"type":98765,"page":1,"reason":"r"}`), "metadata.dropped[0].type", "98765"),
+		Entry("type with an uppercase letter", droppedReport(droppedEntry("SECRETTYPE", "1", "r")), "metadata.dropped[0].type", "SECRETTYPE"),
+		Entry("type of 33 characters", droppedReport(droppedEntry("a"+strings.Repeat("b", 32), "1", "r")), "metadata.dropped[0].type", strings.Repeat("b", 32)),
+		Entry("a reason of 1025 bytes", droppedReport(droppedEntry("row", "1", strings.Repeat("a", 1025))), "metadata.dropped[0].reason", strings.Repeat("a", 64)),
+		Entry("a reason with U+00E9", droppedReport(droppedEntry("row", "1", `SECRETcafé`)), "metadata.dropped[0].reason", "SECRET"),
+		Entry("a reason with a tab", droppedReport(droppedEntry("row", "1", `SECRET\tx`)), "metadata.dropped[0].reason", "SECRET"),
+		Entry("a reason of only spaces", droppedReport(droppedEntry("row", "1", "     ")), "metadata.dropped[0].reason", "     "),
+		Entry("warnings a string", warningsReport(`"SECRETWARN"`), "metadata.structure.warnings", "SECRETWARN"),
+		Entry("a warning code that is a number", warningsReport(`[24680]`), "metadata.structure.warnings[0]", "24680"),
+		Entry("a warning code with an uppercase letter", warningsReport(`["ok_code","SECRET_CODE"]`), "metadata.structure.warnings[1]", "SECRET_CODE"),
+		Entry("a warning code of 65 bytes", warningsReport(`["a`+strings.Repeat("b", 64)+`"]`), "metadata.structure.warnings[0]", strings.Repeat("b", 64)),
+	)
+
+	DescribeTable("accepts a report that follows the rules",
+		func(report string, check func(catalog.ConversionReport)) {
+			meta, err := catalog.AdaptIngestionOutput(reportDoc("heading", report))
+			Expect(err).NotTo(HaveOccurred())
+			check(meta.Conversion)
+		},
+		Entry("an empty list, with non-nil counts", droppedReport(), func(r catalog.ConversionReport) {
+			Expect(r.Counts).NotTo(BeNil())
+			Expect(r.Counts).To(BeEmpty())
+			Expect(r.Entries).To(BeEmpty())
+			Expect(r.EntriesTruncated).To(BeFalse())
+		}),
+		Entry("an unknown key in an entry", droppedReport(`{"type":"row","page":3,"reason":"r","extra":{"x":1}}`), func(r catalog.ConversionReport) {
+			Expect(r.Entries).To(Equal([]catalog.DroppedEntry{{Type: "row", Page: 3, Reason: "r"}}))
+		}),
+		Entry("an unknown type h2", droppedReport(droppedEntry("h2", "1", "r")), func(r catalog.ConversionReport) {
+			Expect(r.Counts).To(Equal(map[string]int64{"h2": 1}))
+			Expect(r.Entries).To(HaveLen(1))
+		}),
+		Entry("page null as page 0", droppedReport(droppedEntry("row", "null", "r")), func(r catalog.ConversionReport) {
+			Expect(r.Entries[0].Page).To(BeZero())
+		}),
+		Entry("the largest page", droppedReport(droppedEntry("row", "2147483647", "r")), func(r catalog.ConversionReport) {
+			Expect(r.Entries[0].Page).To(Equal(int32(2147483647)))
+		}),
+		Entry("a reason of 1024 bytes", droppedReport(droppedEntry("row", "1", strings.Repeat("a", 1024))), func(r catalog.ConversionReport) {
+			Expect(r.Entries[0].Reason).To(HaveLen(1024))
+		}),
+		Entry("16 distinct types", distinctTypesReport(16), func(r catalog.ConversionReport) {
+			Expect(r.Counts).To(HaveLen(16))
+		}),
+		Entry("an unknown warning code", warningsReport(`["future_code"]`), func(r catalog.ConversionReport) {
+			Expect(r.Warnings).To(Equal([]string{"future_code"}))
+		}),
+		Entry("duplicate warnings collapsed and sorted", warningsReport(`["f_code","e_code","d_code","c_code","b_code","a_code","f_code"]`), func(r catalog.ConversionReport) {
+			Expect(r.Warnings).To(Equal([]string{"a_code", "b_code", "c_code", "d_code", "e_code", "f_code"}))
+		}),
+		Entry("structure with no warnings key", `{"dropped":[],"structure":{}}`, func(r catalog.ConversionReport) {
+			Expect(r.Warnings).To(BeEmpty())
+		}),
+		Entry("structure absent", droppedReport(), func(r catalog.ConversionReport) {
+			Expect(r.Warnings).To(BeEmpty())
+		}),
+	)
+
+	It("counts every entry exactly and carries at most 20 per type, sorted by type", func() {
+		// Six types in reverse sorted order, the 45 furniture entries last, so
+		// a lost sort can never match by chance.
+		entries := []string{
+			droppedEntry("table", "2", "the table"), droppedEntry("section", "1", "front matter"),
+			droppedEntry("row", "3", "a row"), droppedEntry("paragraph", "4", "short"),
+			droppedEntry("heading", "5", "a heading")}
+		for i := range 45 {
+			entries = append(entries, droppedEntry("furniture", "null", fmt.Sprintf("line %02d", i)))
+		}
+
+		meta, err := catalog.AdaptIngestionOutput(reportDoc("heading", droppedReport(entries...)))
+
+		Expect(err).NotTo(HaveOccurred())
+		r := meta.Conversion
+		Expect(r.Counts).To(Equal(map[string]int64{"furniture": 45, "heading": 1, "paragraph": 1, "row": 1, "section": 1, "table": 1}))
+		Expect(r.EntriesTruncated).To(BeTrue())
+		Expect(r.Entries).To(HaveLen(25))
+		for i := range 20 {
+			Expect(r.Entries[i]).To(Equal(catalog.DroppedEntry{Type: "furniture", Reason: fmt.Sprintf("line %02d", i)}))
+		}
+		Expect(r.Entries[20:]).To(Equal([]catalog.DroppedEntry{
+			{Type: "heading", Page: 5, Reason: "a heading"},
+			{Type: "paragraph", Page: 4, Reason: "short"},
+			{Type: "row", Page: 3, Reason: "a row"},
+			{Type: "section", Page: 1, Reason: "front matter"},
+			{Type: "table", Page: 2, Reason: "the table"},
+		}))
+	})
+
+	It("does not mark a report truncated at exactly 20 entries of a type", func() {
+		entries := make([]string, 20)
+		for i := range entries {
+			entries[i] = droppedEntry("row", "null", "r")
+		}
+
+		meta, err := catalog.AdaptIngestionOutput(reportDoc("heading", droppedReport(entries...)))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(meta.Conversion.EntriesTruncated).To(BeFalse())
+		Expect(meta.Conversion.Entries).To(HaveLen(20))
+	})
+
+	DescribeTable("derives MappingContentDropped from the method, the entry types and the warnings",
+		func(method, report string, want bool) {
+			meta, err := catalog.AdaptIngestionOutput(reportDoc(method, report))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(meta.Conversion.MappingContentDropped).To(Equal(want))
+		},
+		Entry("true: mapping with mapping_rows_dropped", "mapping", warningsReport(`["mapping_rows_dropped"]`), true),
+		Entry("true: mapping with a table entry", "mapping", droppedReport(droppedEntry("table", "1", "r")), true),
+		Entry("true: mapping with an unknown type", "mapping", droppedReport(droppedEntry("h2", "1", "r")), true),
+		Entry("true: mapping with a table entry from a structured source (reportDoc's mapping source)", "mapping",
+			droppedReport(droppedEntry("table", "1", "r")), true),
+		Entry("false: heading with mapping_rows_dropped", "heading", warningsReport(`["mapping_rows_dropped"]`), false),
+		Entry("false: heading with a table entry", "heading", droppedReport(droppedEntry("table", "1", "r")), false),
+		Entry("false: heading with an unknown type", "heading", droppedReport(droppedEntry("h2", "1", "r")), false),
+		Entry("false: pattern with a table entry", "pattern", droppedReport(droppedEntry("table", "1", "r")), false),
+		Entry("false: mapping with only a section entry", "mapping", droppedReport(droppedEntry("section", "1", "r")), false),
+		Entry("false: mapping with only furniture entries", "mapping", droppedReport(droppedEntry("furniture", "1", "r")), false),
+		Entry("false: mapping with only a row entry and no warning", "mapping", droppedReport(droppedEntry("row", "1", "r")), false),
+		Entry("false: mapping with nothing dropped", "mapping", droppedReport(), false),
+	)
+
+	It("gives output differing only in dropped and warnings the same content hash", func() {
+		plain, err := catalog.AdaptIngestionOutput(reportDoc("heading", droppedReport()))
+		Expect(err).NotTo(HaveOccurred())
+
+		reported, err := catalog.AdaptIngestionOutput(reportDoc("heading",
+			`{"dropped":[`+droppedEntry("row", "1", "r")+`],"structure":{"warnings":["w_code"]}}`))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reported.ContentHash).To(Equal(plain.ContentHash))
+	})
+
+	It("returns the hash and the ingestion kind from ContentIdentity for a refused report", func() {
+		valid, err := catalog.AdaptIngestionOutput(reportDoc("heading", droppedReport()))
+		Expect(err).NotTo(HaveOccurred())
+
+		kind, hash, err := catalog.ContentIdentity(reportDoc("heading", `{"dropped":"none"}`))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(kind).To(Equal(catalog.ContentKindIngestion))
+		Expect(hash).To(Equal(valid.ContentHash))
+	})
+})
+
+// distinctTypesReport is a report with one entry for each of n distinct types.
+func distinctTypesReport(n int) string {
+	entries := make([]string, n)
+	for i := range entries {
+		entries[i] = droppedEntry(fmt.Sprintf("t%02d", i), "null", "r")
+	}
+	return droppedReport(entries...)
+}
+
+var _ = Describe("AdaptIngestionOutput with real schema 1.6 document-mapping output", func() {
+	DescribeTable("reads what the conversion left out",
+		func(fixture string, wantCounts map[string]int64, wantWarnings []string, wantDropped bool) {
+			data, _ := readIngestionFixture(fixture)
+			meta, err := catalog.AdaptIngestionOutput(data)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(meta.Conversion.Counts).To(Equal(wantCounts))
+			Expect(meta.Conversion.Warnings).To(Equal(wantWarnings))
+			Expect(meta.Conversion.EntriesTruncated).To(BeFalse())
+			Expect(meta.Conversion.MappingContentDropped).To(Equal(wantDropped))
+		},
+		Entry("SP 800-53B, whose mapping did not read a table",
+			"nist-sp800-53b-mapping-excerpt-1.6.json",
+			map[string]int64{"furniture": 3, "row": 1, "table": 1}, []string{"mapping_rows_dropped"}, true),
+		Entry("ASVS, which lost only rejoined header rows",
+			"owasp-asvs-5.0.0-mapping-excerpt-1.6.json",
+			map[string]int64{"row": 3}, []string{"table_rejoined"}, false),
+	)
+})

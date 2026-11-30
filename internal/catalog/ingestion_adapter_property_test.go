@@ -150,11 +150,61 @@ var _ = Describe("Property Specifications", Ordered, func() {
 			})
 		})
 
+		It("counts every dropped entry, carries at most 20 per type and flags truncation exactly", func() {
+			rapid.Check(GinkgoT(), func(t *rapid.T) {
+				types := []string{"heading", "table", "row", "furniture", "paragraph", "section", "h2"}
+				dropped := rapid.SliceOfN(rapid.SampledFrom(types), 0, 60).Draw(t, "types")
+				entries := make([]map[string]any, len(dropped))
+				want := map[string]int64{}
+				for i, typ := range dropped {
+					entries[i] = map[string]any{"type": typ, "page": nil, "reason": fmt.Sprintf("entry %d", i)}
+					want[typ]++
+				}
+				data, err := json.Marshal(map[string]any{
+					"schema_version": "1.4",
+					"elements": []map[string]any{{"element_id": "e-1", "type": "paragraph", "content": "C", "id": "C1",
+						"role": "control", "title": nil, "text": "C"}},
+					"metadata": map[string]any{"structure_method": "heading", "dropped": entries},
+				})
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+
+				meta, err := catalog.AdaptIngestionOutput(data)
+				if err != nil {
+					t.Fatalf("valid report rejected: %v", err)
+				}
+				r := meta.Conversion
+				var sum int64
+				carried := map[string]int{}
+				for _, e := range r.Entries {
+					carried[e.Type]++
+				}
+				overCap := false
+				for typ, n := range r.Counts {
+					sum += n
+					if n != want[typ] {
+						t.Fatalf("type %s counted %d, want %d", typ, n, want[typ])
+					}
+					if carried[typ] > 20 {
+						t.Fatalf("type %s carries %d entries, want at most 20", typ, carried[typ])
+					}
+					overCap = overCap || n > 20
+				}
+				if sum != int64(len(dropped)) {
+					t.Fatalf("counts sum to %d, want %d", sum, len(dropped))
+				}
+				if r.EntriesTruncated != overCap {
+					t.Fatalf("EntriesTruncated = %v, want %v", r.EntriesTruncated, overCap)
+				}
+			})
+		})
+
 		It("never returns the role-less sentinel at 1.4 or later", func() {
 			rapid.Check(GinkgoT(), func(t *rapid.T) {
 				minor := rapid.IntRange(4, 20).Draw(t, "minor")
 				method := rapid.SampledFrom([]string{"mapping", "heading", "table", "pattern"}).Draw(t, "method")
-				metadata := map[string]any{"structure_method": method}
+				metadata := map[string]any{"structure_method": method, "dropped": []any{}}
 				if method == "mapping" {
 					metadata["source"] = map[string]any{"kind": "structured", "format": "json",
 						"mapping": map[string]any{"id": "m", "sha256": hashMappingSHA, "mapping_version": 1}}
@@ -224,7 +274,8 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				for range rapid.IntRange(1, 3).Draw(t, "roots") {
 					node(0, nil)
 				}
-				data, err := json.Marshal(map[string]any{"schema_version": "1.3", "elements": elements})
+				data, err := json.Marshal(map[string]any{"schema_version": "1.3", "elements": elements,
+					"metadata": map[string]any{"dropped": []any{}}})
 				if err != nil {
 					t.Fatalf("marshal: %v", err)
 				}

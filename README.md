@@ -16,6 +16,13 @@ CrossCodex is in early development. All foundational, domain, and service packag
 
 ## Upgrading
 
+What a conversion left out is now reported (#318). Additive proto, no migration, no config change. Content hashes are unchanged: `metadata.dropped` and the warnings stay out of the hashed output.
+
+- **Proto.** `SubmitDocumentResponse.ingestion_conversion_report` (10) and `ParseCatalogResponse.ingestion_conversion_report` (12): the converter's dropped counts, up to 20 dropped entries per type, a truncation flag, structure warnings and the `mapping_content_dropped` verdict. Unset for OSCAL and Gemara; set, possibly empty, for every converted document.
+- **CLI.** `catalog import` prints `Left out during conversion:`, `Conversion warnings:` and, for a mapped import that lost content the mapping could not read, a `Warning:` line. `--json` gains `ingestion_conversion_report`. See "Import a document".
+- **Attestation.** The ingest attestation gains four byproducts: `ingestion_dropped_total`, `ingestion_dropped_counts`, `ingestion_structure_warnings` and `ingestion_mapping_content_dropped`. Attestations made earlier lack them.
+- **Refusal.** Converted output is refused, and nothing is stored, when `metadata.dropped` or the structuring warnings break a rule: a type must match `^[a-z][a-z0-9_]{0,31}$` and there may be at most 16 distinct types; a page must be 1 to 2147483647; a reason must be 1 to 1024 bytes, each byte U+0020 to U+007E, with at least one non-space; a warning code must match `^[a-z][a-z0-9_]*$`, be at most 64 bytes, and there may be at most 32 distinct codes. Reports are also refused when `metadata.dropped` is absent, null or not an array; an entry is not an object or lacks `type`, `page` or `reason`; a `page` is not null or a plain positive integer (`1.0` and `1e2` are refused); or `metadata.structure` is present but not an object, or its `warnings` are not an array of strings. The import fails with `Internal` and nothing is stored. The CLI and API reach the catalog through the gateway, which withholds the cause: the error says "internal gateway error" and gives an error reference. An operator finds the gateway log entry "gateway request failed" with that `error_ref`; its `trace_id` (set when tracing is on) matches the catalog log entry "catalog RPC failed" for method `ParseCatalog`, and without tracing that entry is found by the failure time and method. The catalog entry names the broken rule and its JSON path; the offending value is in neither the message nor the log. Re-run the conversion; if it fails again, report it as an ingestion service bug. A conversion that leaves content out is still imported; only malformed reports are refused.
+
 Documents are structured only by crosscodex-ingestion (#309). Breaking: removed config keys stop the daemon until deleted, and converted output without element roles is refused. No migration, no wire change. Needs crosscodex-ingestion with output schema 1.4 or later; the bundled compose pin (`deploy/compose.ingestion.yaml`) now builds one (commit `c5c2b57`, schema 1.6).
 
 - **Config.** `catalog.structuring` and every key under it (`section_pattern`, `decompose`, `min_decompose_words`, `filter_by_keywords`, `keywords`, `chunk_chars`, `max_validation_chars`, `allowed_formats`, `max_heading_repeats`, `print_artifact_patterns`) are removed. A config file or override that still sets one stops `crosscodexd` and the embedded CLI at startup with `unknown configuration key "catalog.structuring" at <file>:<line>:<column>: it was removed: ...`. Delete the whole `structuring:` block. Environment variables are the exception: `CROSSCODEX_CATALOG_STRUCTURING_*` variables give no error and no warning. They are ignored like any `CROSSCODEX_` variable that names no setting, so remove them from your unit files and compose overrides. Nothing replaces these settings: ingestion's structure is fixed per ingestion version, and a mapping (`--mapping`) is how to choose a source's structure.
@@ -464,6 +471,31 @@ Conversion can take minutes for a long PDF. The import fails and no catalog is s
 A failed import can still leave objects in the tenant's storage; see the orphaned-output limitation under [Document ingestion](#document-ingestion).
 
 For converted documents the import prints a `Structure:` line (and `--json` an `ingestion_structure_method` field) saying how the controls were found. Output from ingestion schema 1.4 or later says `guessed by ingestion` with the method (`heading`, `table` or `pattern`) when ingestion read the structure from the document's layout, so the control IDs are not the document's own; a mapped import says `from mapping <id>`. Older output prints no line.
+
+To import a document under its own IDs, name a document mapping with `--mapping` (API field `ingestion_mapping`), the ID of a mapping registered on the ingestion server:
+
+```sh
+crosscodex catalog import --document asvs --mapping owasp-asvs-5.0.0-pdf asvs.pdf
+```
+
+A document mapping is a reviewed file on the ingestion server that says where a publisher's document prints its IDs, titles and text. crosscodex-ingestion README "Document mappings" lists the packaged ones, and the bundled compose pin in `deploy/compose.ingestion.yaml` includes them. The import prints `Structure: from mapping <id>`, and the controls and groups carry the document's own IDs. A document the mapping does not fit is refused (`InvalidArgument`) and no catalog is created. The mapping ID rules, the other refusals and the attestation fields are those of a [structured source](#import-a-structured-source).
+
+A converted document can lose content, and a mapped one can lose content the mapping could not read. The import prints what the conversion left out, as ingestion reported it:
+
+```text
+Structure: from mapping <id>
+Warning: the converter reported content the mapping could not read. That content was not imported; compare the catalog with the document before relying on it.
+Left out during conversion:
+  row: 1
+    page 1: <reason>
+  table: 1
+    page 2: <reason>
+Conversion warnings: mapping_rows_dropped
+```
+
+`Left out during conversion:` lists every type ingestion dropped (`heading`, `table`, `row`, `furniture`, `paragraph`, `section`, or a type this server does not know) with its exact count, then up to 3 entries of that type with the page, then `... and N more`. The entries are parts of the converted document (lines, rows, tables), not controls: one dropped table can hold any number of controls, so no count here says how many controls are missing. `section` and `furniture` are removals a mapping declares, and a routine `row` entry can be a table header repeated across pages that was rejoined, so a list on its own is not a problem. `Conversion warnings:` lists the converter's structuring warning codes. The `Warning:` line prints only when the import used a mapping and the converter reported a table, unreadable rows (the `mapping_rows_dropped` warning), or a dropped type this version of crosscodex does not know; it appears directly under `Structure:`. No `Warning:` line is not proof that the import is complete: output from a converter that predates the `mapping_rows_dropped` warning reports an unreadable row only as a `row` entry. Compare the catalog with the document when it matters.
+
+`--json` carries the same data as `ingestion_conversion_report` (`dropped_counts`, `dropped_entries` with at most 20 entries per type, `dropped_entries_truncated`, `structure_warnings`, `mapping_content_dropped`). The object is present, with empty arrays, for every converted document and absent for OSCAL and Gemara imports. The exit code stays 0; a script checks `mapping_content_dropped`. The import's ingest attestation records the totals (see `docs/dev/attestation.md`).
 
 Without ingestion configured, a document that is not OSCAL JSON is rejected as before.
 
