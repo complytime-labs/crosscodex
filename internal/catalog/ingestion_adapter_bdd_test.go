@@ -1322,3 +1322,23 @@ func distinctTypesReport(n int) string {
 	}
 	return droppedReport(entries...)
 }
+
+var _ = Describe("AdaptIngestionOutput with real schema 1.6 document-mapping output", func() {
+	DescribeTable("reads what the conversion left out",
+		func(fixture string, wantCounts map[string]int64, wantWarnings []string, wantDropped bool) {
+			data, _ := readIngestionFixture(fixture)
+			meta, err := catalog.AdaptIngestionOutput(data)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(meta.Conversion.Counts).To(Equal(wantCounts))
+			Expect(meta.Conversion.Warnings).To(Equal(wantWarnings))
+			Expect(meta.Conversion.EntriesTruncated).To(BeFalse())
+			Expect(meta.Conversion.MappingContentDropped).To(Equal(wantDropped))
+		},
+		Entry("SP 800-53B, whose mapping did not read a table",
+			"nist-sp800-53b-mapping-excerpt-1.6.json",
+			map[string]int64{"furniture": 3, "row": 1, "table": 1}, []string{"mapping_rows_dropped"}, true),
+		Entry("ASVS, which lost only rejoined header rows",
+			"owasp-asvs-5.0.0-mapping-excerpt-1.6.json",
+			map[string]int64{"row": 3}, []string{"table_rejoined"}, false),
+	)
+})

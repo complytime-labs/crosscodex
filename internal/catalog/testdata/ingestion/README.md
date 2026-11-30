@@ -100,3 +100,33 @@ Extracted with:
 Coverage limit: its method is `heading`, so it has no `metadata.source` of kind
 `document`. The 1.6 document-source and `dropped` metadata is covered only by a
 synthetic tolerance spec in `ingestion_parse_bdd_test.go`.
+
+## Schema 1.6 document-mapping fixtures
+
+Real crosscodex-ingestion output for the two PDF excerpts in `test/ingestion/testdata/`, imported through a document
+mapping. They are the `.structured.json` files the ingestion end-to-end suite stores for the imported documents,
+copied unchanged (not trimmed). They exercise the `metadata.dropped` and `metadata.structure.warnings` reading with
+real converter output.
+
+How they were made (2026-11-30): crosscodex-ingestion at commit `c5c2b57051b760d318ffd5983bcdf87dccfa98d2`, run by
+`task test:integration:ingestion`, which submits each PDF with its mapping through the gateway and writes the stored
+output to `.test-output/ingestion/<pdf name>.structured.json`. The two files differ between runs only in
+`metadata.processing_time_ms`.
+
+| File | Input PDF SHA-256 | Mapping | File SHA-256 |
+| --- | --- | --- | --- |
+| `nist-sp800-53b-mapping-excerpt-1.6.json` | `c161fa1b748650dc85bfe028e8788c765a375f6cb2acda42309964a52c406cf0` | `nist-sp800-53b-pdf` | `39940eeec0fc3c3f7fd296f3d99b3e4db0027ce8e0948b8fc6d7880aaebfc86e` |
+| `owasp-asvs-5.0.0-mapping-excerpt-1.6.json` | `cdbdb77307a54b291ddda67c98ecd6e2bc3d8ea6942e542131de413f6c077ff6` | `owasp-asvs-5.0.0-pdf` | `c96242267fb5179be8abdf4377f15d98eaba6320f4bcad7e190c211fd6d2912b` |
+
+What each holds:
+
+- SP 800-53B: `metadata.dropped` has 5 entries (3 `furniture`, 1 `row`, 1 `table`: the PM-1 to PM-27 table, whose
+  columns do not match the mapping) and `metadata.structure.warnings` is `["mapping_rows_dropped"]`. The report's
+  verdict is that mapping content was dropped.
+- ASVS: `metadata.dropped` has 3 `row` entries, the repeated header rows removed when a table continued across pages
+  was rejoined, and the warnings are `["table_rejoined"]`. The verdict is that no mapping content was dropped.
+
+Licence: the ASVS file is derived from OWASP ASVS 5.0.0 and is shared under CC BY-SA 4.0
+(<https://creativecommons.org/licenses/by-sa/4.0/>), not under this repository's Apache-2.0 licence. The SP 800-53B
+file is derived from a US Government work.
+
