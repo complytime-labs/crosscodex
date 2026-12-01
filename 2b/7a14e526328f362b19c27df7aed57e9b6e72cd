@@ -1,0 +1,21 @@
+internal/catalog/catalog_fuzz_test.go
+  s_b5fc7429c0f84b::t_7cf21d1eed7864 7
+  s_b5fc7429c0f84b::t_9839ab6b051eb3 197-201
+  s_b5fc7429c0f84b::t_b021b22a300afd 93-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2b7a14e526328f362b19c27df7aed57e9b6e72cd",
+  "prompts": {},
+  "sessions": {
+    "s_b5fc7429c0f84b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "80046786-aaf4-46da-b340-40020f7fc9af",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
