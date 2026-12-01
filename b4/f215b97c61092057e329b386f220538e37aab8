@@ -1,0 +1,19 @@
+internal/catalog/ingestion_adapter_bdd_test.go
+  s_b5fc7429c0f84b::t_a4f1473496a35f 1689
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b4f215b97c61092057e329b386f220538e37aab8",
+  "prompts": {},
+  "sessions": {
+    "s_b5fc7429c0f84b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "80046786-aaf4-46da-b340-40020f7fc9af",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
