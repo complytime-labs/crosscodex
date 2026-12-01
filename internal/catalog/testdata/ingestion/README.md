@@ -134,8 +134,10 @@ file is derived from a US Government work.
 
 The same two PDF excerpts and mappings as the 1.6 fixtures above, converted by crosscodex-ingestion at commit
 `ad7b65f463207459a6a4b0baa1b118eafe2972d2` (schema 1.7, where each `metadata.dropped` entry has a `cause` and a table
-dropped whole has `body_row_count`). Captured the same way (2026-12-01) from the stored output of
-`task test:integration:ingestion`, copied unchanged. The 1.6 files stay as the record of that schema.
+dropped whole has `body_row_count`). Made on 2026-12-01 by running `task test:integration:ingestion`, which submits
+each PDF with its mapping through the gateway and writes the stored output to
+`.test-output/ingestion/<pdf name>.structured.json`; the files are copied unchanged. The two files differ between runs
+only in `metadata.processing_time_ms`. The 1.6 files stay as the record of that schema.
 
 | File | Input PDF SHA-256 | Mapping | File SHA-256 |
 | --- | --- | --- | --- |
