@@ -16,7 +16,14 @@ CrossCodex is in early development. All foundational, domain, and service packag
 
 ## Upgrading
 
-Ingestion output schema 1.7 is read: each dropped entry's `cause` decides whether content was lost, for every structure method (#322). Additive proto, no migration, no config change. Content hashes are unchanged. The compose pin moves to crosscodex-ingestion commit `ad7b65f463207459a6a4b0baa1b118eafe2972d2` (schema 1.7).
+The compose pin moves to crosscodex-ingestion commit `13ff80b31aadca21feeee85a7bbb676626858340`, whose `nist-sp800-53b-pdf` mapping reads the PM-1 to PM-27 table of NIST SP 800-53B (crosscodex-ingestion#38). No proto, schema or config change; the output schema stays 1.7.
+
+- **Re-import.** SP 800-53B imported through `--mapping nist-sp800-53b-pdf` now has 31 more controls (PM-1 to PM-27 and their enhancements), with a title and privacy baseline but no `low`, `moderate` or `high` value. Its content hash therefore differs from an import made at the earlier pin, and the attestation records the mapping's new SHA-256. Import the document again to get the controls; a catalog imported earlier is not changed.
+- **Still reported as lost.** Three IDs of the full document stay unread (IA-2(6), SC-45(1), SC-45(2)) and are reported as `unreadable` rows. The import also reports header rows the converter repeats inside a table as `unreadable` rows, so the `Warning:` line still prints for this document; the listed entries say which rows.
+- **Refusal.** The mapping now expects the PM table as the converter reads it today. A document without that table, such as an excerpt of other families, is refused (`InvalidArgument`) and no catalog is created.
+- **Compose pin.** The first `task deploy:local INGESTION=1` after upgrading rebuilds the ingestion image at the new pin.
+
+Ingestion output schema 1.7 is read: each dropped entry's `cause` decides whether content was lost, for every structure method (#322). Additive proto, no migration, no config change. Content hashes are unchanged. The compose pin moved to crosscodex-ingestion commit `ad7b65f463207459a6a4b0baa1b118eafe2972d2` (schema 1.7) with this change.
 
 - **Proto.** `IngestionConversionReport` gains `content_loss` (6, enum `IngestionContentLoss`: `UNSPECIFIED`, `UNDETERMINED`, `NOT_REPORTED`, `REPORTED`), `dropped_cause_counts` (7, `IngestionDroppedCauseCount`: `cause`, `count`, `loss`) and `unreadable_table_body_rows` (8). `IngestionDroppedEntry` gains `cause` (4) and optional `body_row_count` (5). Branch on `content_loss`; `UNSPECIFIED` means a server that predates the field, so treat it as not determined.
 - **Behaviour change.** From schema 1.7, `mapping_content_dropped` is true when the import is mapped and `content_loss` is `REPORTED`. A mapped table, or a dropped type this server does not know, whose cause is routine no longer sets it; any cause that is not routine does, including a cause this server does not know. It covers mapped imports only, so a lost table under `heading`, `table` or `pattern` leaves it false: read `content_loss` instead. Imports under those methods can now print the `Warning:` line.
@@ -490,7 +497,7 @@ crosscodex catalog import --document asvs --mapping owasp-asvs-5.0.0-pdf asvs.pd
 
 A document mapping is a reviewed file on the ingestion server that says where a publisher's document prints its IDs, titles and text. crosscodex-ingestion README "Document mappings" lists the packaged ones, and the bundled compose pin in `deploy/compose.ingestion.yaml` includes them. The import prints `Structure: from mapping <id>`, and the controls and groups carry the document's own IDs. A document the mapping does not fit is refused (`InvalidArgument`) and no catalog is created. The mapping ID rules, the other refusals and the attestation fields are those of a [structured source](#import-a-structured-source).
 
-A converted document can lose content. The import prints what the conversion left out, as ingestion reported it, and a verdict on whether content was lost. For an SP 800-53B excerpt imported through its mapping:
+A converted document can lose content. The import prints what the conversion left out, as ingestion reported it, and a verdict on whether content was lost. For example, a mapped import in which the converter could not read one row and one whole table:
 
 ```text
 Structure: from mapping <id>

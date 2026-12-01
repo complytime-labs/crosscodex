@@ -496,11 +496,11 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 		// The oracle is the publisher's own machine-readable release, keyed by
 		// the IDs the document prints (testdata/README.md), so the import is
 		// checked against the source and not against ingestion's output alone.
-		// The lost-IDs file lists oracle IDs the mapping is known not to read;
-		// the SP 800-53B expectations hold for the ingestion commit pinned in
-		// deploy/compose.ingestion.yaml and change with that pin.
+		// The dropped entries, causes and verdict expected here hold for the
+		// ingestion commit pinned in deploy/compose.ingestion.yaml and change
+		// with that pin.
 		DescribeTable("imports a PDF through a document mapping under the publisher's own IDs",
-			func(pdfPath, mapping, oraclePath, lostPath string, wantDropped, mayAddGroups bool,
+			func(pdfPath, mapping, oraclePath string, wantDropped, mayAddGroups bool,
 				wantVerdict pb.IngestionContentLoss, wantCauses map[string]int64, wantLossCauses []string, wantBodyRows int64) {
 				pdf, err := os.ReadFile(pdfPath)
 				Expect(err).NotTo(HaveOccurred())
@@ -512,16 +512,6 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 				Expect(json.Unmarshal(rawOracle, &oracle)).To(Succeed())
 				Expect(oracle).NotTo(BeEmpty())
 
-				lost := []string{}
-				if lostPath != "" {
-					rawLost, err := os.ReadFile(lostPath)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(json.Unmarshal(rawLost, &lost)).To(Succeed())
-					Expect(lost).NotTo(BeEmpty())
-					for _, id := range lost {
-						Expect(oracle).To(HaveKey(id), "lost ID %q is not an oracle key", id)
-					}
-				}
 				// Groups and controls come from the oracle alone: a key is a
 				// group when it is the parent of another key. The 53B oracle has
 				// no parent field, so all its keys are controls.
@@ -532,7 +522,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 					}
 				}
 				for id := range oracle {
-					if !slices.Contains(oracleGroups, id) && !slices.Contains(lost, id) {
+					if !slices.Contains(oracleGroups, id) {
 						wantControlIDs = append(wantControlIDs, id)
 					}
 				}
@@ -582,7 +572,6 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 						continue
 					}
 					Expect(e.ID).NotTo(BeNil(), "a %s element has no id", e.Role)
-					Expect(lost).NotTo(ContainElement(*e.ID))
 					switch e.Role {
 					case "control", "section":
 						declaredControls = append(declaredControls, *e.ID)
@@ -626,7 +615,8 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 					for _, c := range report.GetDroppedCounts() {
 						counts[c.GetType()] = c.GetCount()
 					}
-					Expect(counts).To(HaveKeyWithValue("table", BeEquivalentTo(1)))
+					Expect(counts).To(HaveKeyWithValue("row", BeEquivalentTo(1)))
+					Expect(counts).NotTo(HaveKey("table"))
 					Expect(report.GetStructureWarnings()).To(ContainElement("mapping_rows_dropped"))
 				}
 
@@ -654,14 +644,14 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 				// Holds only while each dropped type has at most 20 entries: the server carries at most 20 per type.
 				Expect(gotEntries).To(ConsistOf(output.Metadata.Dropped))
 			},
-			Entry("NIST SP 800-53B, families PL and PM, whose PM-1 to PM-27 table the mapping drops",
+			Entry("NIST SP 800-53B, families PL and PM, read completely but for one leaked header row",
 				"testdata/nist-sp800-53b-mapping-excerpt.pdf", "nist-sp800-53b-pdf", "testdata/nist-sp800-53b-mapping-excerpt.oracle.json",
-				"testdata/nist-sp800-53b-mapping-excerpt.lost-ids.json", true, true,
+				true, true,
 				pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED,
-				map[string]int64{"page_furniture": 3, "unreadable": 2}, []string{"unreadable"}, int64(31)),
+				map[string]int64{"page_furniture": 3, "unreadable": 1}, []string{"unreadable"}, int64(0)),
 			Entry("OWASP ASVS 5.0.0, chapter V3, read completely",
 				"testdata/owasp-asvs-5.0.0-mapping-excerpt.pdf", "owasp-asvs-5.0.0-pdf", "testdata/owasp-asvs-5.0.0-mapping-excerpt.oracle.json",
-				"", false, false,
+				false, false,
 				pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED,
 				map[string]int64{"rejoin_header": 3}, []string{}, int64(0)),
 		)

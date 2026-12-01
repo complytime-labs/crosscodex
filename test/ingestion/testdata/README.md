@@ -16,8 +16,7 @@ crosscodex-ingestion structures it (schema 1.4 or later) and crosscodex imports 
 ## Document-mapping fixtures
 
 Two PDFs the suite imports through a document mapping, each with an oracle taken from the publisher's own
-machine-readable release. The suite checks that the import carries the oracle's IDs, less the IDs in a lost-IDs file when one is
-given. The four PDF and oracle files are
+machine-readable release. The suite checks that the import carries exactly the oracle's IDs. The four PDF and oracle files are
 copied unchanged from crosscodex-ingestion commit `c5c2b57051b760d318ffd5983bcdf87dccfa98d2`; its
 `tests/fixtures/documents/NOTICE` and `tests/fixtures/layout/PROVENANCE.md` say how they were made.
 
@@ -49,12 +48,15 @@ ASVS is licensed under the Creative Commons Attribution-ShareAlike 4.0 Internati
 nothing else changed) and the oracle is derived from the release. Both ASVS files are shared here under CC BY-SA
 4.0, not under this repository's Apache-2.0 licence.
 
-### `nist-sp800-53b-mapping-excerpt.lost-ids.json`
+### Expectations that follow the ingestion pin
 
-Written for this repository (not copied). A JSON array of the 31 oracle IDs that the `nist-sp800-53b-pdf` mapping
-does not read from the excerpt: every `PM-` key of the oracle except `PM-28` to `PM-32` and `PM-30(1)`. The mapping
-drops the PM-1 to PM-27 table, and ingestion reports that in `metadata.dropped` and the `mapping_rows_dropped`
-warning. The array equals the `PM-` members of `NIST53B_LOST_IDS` in crosscodex-ingestion
-`tests/fixtures/layout/mapping_expectations.py` at the pinned commit. It describes the behaviour of the ingestion
-commit pinned in `deploy/compose.ingestion.yaml` and must be revised when that pin changes. It was rechecked at the current pin, `ad7b65f463207459a6a4b0baa1b118eafe2972d2` (schema 1.7), and is unchanged: the suite passes with it, and the dropped table's `body_row_count` of 31 equals the 31 IDs listed. SHA-256
-`cc9c8b0997b920596c9a30e18b52d76d047eb819e276b157328521f8eb091da4`.
+The dropped entries, causes and content-loss verdict the suite expects describe the ingestion commit pinned in
+`deploy/compose.ingestion.yaml` and must be rechecked when that pin changes. At the current pin,
+`13ff80b31aadca21feeee85a7bbb676626858340` (schema 1.7), the `nist-sp800-53b-pdf` mapping reads all 54 oracle IDs
+of the SP 800-53B excerpt. What it leaves out is three `furniture` entries (cause `page_furniture`) and one `row`
+entry (cause `unreadable`): a second header row on page 1, which holds no control. That one row still gives the
+import a content-loss verdict of `reported`.
+
+Up to pin `ad7b65f463207459a6a4b0baa1b118eafe2972d2` the mapping dropped the PM-1 to PM-27 table whole, and a
+`nist-sp800-53b-mapping-excerpt.lost-ids.json` file here listed its 31 IDs. That file is removed. The captured
+output of that pin, with the dropped table, stays in `internal/catalog/testdata/ingestion/` for the unit specs.
