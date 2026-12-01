@@ -1,0 +1,29 @@
+internal/catalog/structuring.go
+  s_b5fc7429c0f84b::t_81541be7a0bb1d 103-104,111-112
+internal/catalog/ingestion_parse_bdd_test.go
+  s_b5fc7429c0f84b::t_981c24acd8d19d 418-474,482
+  s_b5fc7429c0f84b::t_edcafed875e326 395-417
+internal/catalog/export_test.go
+  s_b5fc7429c0f84b::t_981c24acd8d19d 11
+  s_b5fc7429c0f84b::t_9894d1b30d9464 6-10
+internal/catalog/service.go
+  s_b5fc7429c0f84b::t_81541be7a0bb1d 579-592,598-599
+api/proto/crosscodex/v1/catalog.proto
+  s_b5fc7429c0f84b::t_9a4bb7c8734f5a 171-172,179-182,188-195,199-234,242-252,258-260,262-268
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c00b4b984c2df3fb84c5b7a4a0eab68c59976d09",
+  "prompts": {},
+  "sessions": {
+    "s_b5fc7429c0f84b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "80046786-aaf4-46da-b340-40020f7fc9af",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
