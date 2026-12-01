@@ -75,12 +75,28 @@ A converted document also prints what the conversion left out: a
 "Left out during conversion:" list with each type's count and up to 3 of its
 entries, and a "Conversion warnings:" line. The entries are parts of the
 converted document (lines, rows, tables), not controls; their number does not
-say how many controls are missing. With --mapping, a "Warning:" line follows
-the "Structure:" line when the converter reported content the mapping could not
-read. No "Warning:" line does not prove that nothing was lost: older converters
-report an unreadable row only as a "row" entry. --json carries the same data as
-ingestion_conversion_report (at most 20 entries per type, exact counts, and
-mapping_content_dropped for scripts to check); the exit code stays 0.`,
+say how many controls are missing. An entry carries the cause the converter
+gave, and a table dropped whole also its body rows, as in
+"page 2 (unreadable, 14 body rows)".
+
+One line after the "Structure:" line gives the verdict on lost content:
+  - "Warning: the converter lost content it could not read or export" when the
+    converter reported losing content. It applies under any structure method
+    and is decided from each dropped entry's cause; the parenthesis lists the
+    causes that lost content, with their counts.
+  - "Note: this import has no per-entry causes" when the converter output or
+    the server predates per-entry causes (ingestion schema 1.7). Content the
+    converter lost is then detected only for --mapping imports, where a
+    "Warning: the converter reported content the mapping could not read" line
+    appears instead of the note.
+  - Neither line when the converter reported no lost content.
+"Rows in tables dropped whole" counts rows of the document, not controls. No
+"Warning:" line does not prove that nothing was lost: older converters report
+an unreadable row only as a "row" entry. --json carries the same data as
+ingestion_conversion_report (at most 20 entries per type, exact counts,
+content_loss as "reported", "not_reported" or "undetermined",
+dropped_cause_counts, unreadable_table_body_rows and mapping_content_dropped
+for scripts to check); the exit code stays 0.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filePath := args[0]
 			raw, _ := cmd.Flags().GetBool("raw")
@@ -262,6 +278,20 @@ type conversionReportResult struct {
 	DroppedEntriesTruncated bool                 `json:"dropped_entries_truncated"`
 	StructureWarnings       []string             `json:"structure_warnings"`
 	MappingContentDropped   bool                 `json:"mapping_content_dropped"`
+	// ContentLoss is the verdict: "reported", "not_reported", or "undetermined"
+	// (output below ingestion schema 1.7, or a value this CLI does not know).
+	ContentLoss string `json:"content_loss"`
+	// DroppedCauseCounts is never null.
+	DroppedCauseCounts []droppedCauseCountResult `json:"dropped_cause_counts"`
+	// UnreadableTableBodyRows counts rows of the document, not controls.
+	UnreadableTableBodyRows int64 `json:"unreadable_table_body_rows"`
+}
+
+type droppedCauseCountResult struct {
+	Cause string `json:"cause"`
+	Count int64  `json:"count"`
+	// Loss is true when the cause means content was lost.
+	Loss bool `json:"loss"`
 }
 
 type droppedCountResult struct {
@@ -274,6 +304,23 @@ type droppedEntryResult struct {
 	// Page is omitted when the converter gave none.
 	Page   int32  `json:"page,omitempty"`
 	Reason string `json:"reason"`
+	// Cause is omitted for output below ingestion schema 1.7.
+	Cause string `json:"cause,omitempty"`
+	// BodyRowCount is omitted when unset; 0 is a header-only table.
+	BodyRowCount *int32 `json:"body_row_count,omitempty"`
+}
+
+// contentLossName is the JSON name of the verdict. UNSPECIFIED and values this
+// CLI does not know are "undetermined": no verdict was reached.
+func contentLossName(v pb.IngestionContentLoss) string {
+	switch v {
+	case pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED:
+		return "reported"
+	case pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED:
+		return "not_reported"
+	default:
+		return "undetermined"
+	}
 }
 
 func toConversionReportResult(r *pb.IngestionConversionReport) *conversionReportResult {
@@ -286,12 +333,18 @@ func toConversionReportResult(r *pb.IngestionConversionReport) *conversionReport
 		DroppedEntriesTruncated: r.GetDroppedEntriesTruncated(),
 		StructureWarnings:       append([]string{}, r.GetStructureWarnings()...),
 		MappingContentDropped:   r.GetMappingContentDropped(),
+		ContentLoss:             contentLossName(r.GetContentLoss()),
+		DroppedCauseCounts:      make([]droppedCauseCountResult, 0, len(r.GetDroppedCauseCounts())),
+		UnreadableTableBodyRows: r.GetUnreadableTableBodyRows(),
+	}
+	for _, c := range r.GetDroppedCauseCounts() {
+		out.DroppedCauseCounts = append(out.DroppedCauseCounts, droppedCauseCountResult{Cause: c.GetCause(), Count: c.GetCount(), Loss: c.GetLoss()})
 	}
 	for _, c := range r.GetDroppedCounts() {
 		out.DroppedCounts = append(out.DroppedCounts, droppedCountResult{Type: c.GetType(), Count: c.GetCount()})
 	}
 	for _, e := range r.GetDroppedEntries() {
-		out.DroppedEntries = append(out.DroppedEntries, droppedEntryResult{Type: e.GetType(), Page: e.GetPage(), Reason: e.GetReason()})
+		out.DroppedEntries = append(out.DroppedEntries, droppedEntryResult{Type: e.GetType(), Page: e.GetPage(), Reason: e.GetReason(), Cause: e.GetCause(), BodyRowCount: e.BodyRowCount})
 	}
 	return out
 }
@@ -343,8 +396,32 @@ const maxPrintedDroppedEntries = 3
 // controls are missing. It prints nothing for a nil or empty report. Type,
 // reason and warning codes come from the converter and are escaped.
 func printConversionReport(w io.Writer, r *pb.IngestionConversionReport) {
-	if r.GetMappingContentDropped() {
-		fmt.Fprintln(w, "Warning: the converter reported content the mapping could not read. That content was not imported; compare the catalog with the document before relying on it.")
+	if r == nil {
+		return
+	}
+	switch contentLossName(r.GetContentLoss()) {
+	case "reported":
+		var lost []string
+		for _, c := range r.GetDroppedCauseCounts() {
+			if c.GetLoss() {
+				lost = append(lost, fmt.Sprintf("%s: %d", terminalSafe(c.GetCause()), c.GetCount()))
+			}
+		}
+		sort.Strings(lost)
+		detail := ""
+		if len(lost) > 0 {
+			detail = " (" + strings.Join(lost, ", ") + ")"
+		}
+		fmt.Fprintf(w, "Warning: the converter lost content it could not read or export%s. That content was not imported; compare the catalog with the document before relying on it.\n", detail)
+	case "undetermined":
+		if r.GetMappingContentDropped() {
+			fmt.Fprintln(w, "Warning: the converter reported content the mapping could not read. That content was not imported; compare the catalog with the document before relying on it.")
+		} else {
+			fmt.Fprintln(w, "Note: this import has no per-entry causes (the converter output or the server predates ingestion schema 1.7), so content the converter lost is only detected for --mapping imports. Upgrade the ingestion service.")
+		}
+	}
+	if rows := r.GetUnreadableTableBodyRows(); rows > 0 {
+		fmt.Fprintf(w, "Rows in tables dropped whole: %d (rows of the document, not controls)\n", rows)
 	}
 	if len(r.GetDroppedCounts()) > 0 {
 		fmt.Fprintln(w, "Left out during conversion:")
@@ -359,6 +436,17 @@ func printConversionReport(w io.Writer, r *pb.IngestionConversionReport) {
 			where := "no page"
 			if e.GetPage() != 0 {
 				where = fmt.Sprintf("page %d", e.GetPage())
+			}
+			if e.GetCause() != "" {
+				detail := terminalSafe(e.GetCause())
+				if e.BodyRowCount != nil {
+					noun := "body rows"
+					if e.GetBodyRowCount() == 1 {
+						noun = "body row"
+					}
+					detail = fmt.Sprintf("%s, %d %s", detail, e.GetBodyRowCount(), noun)
+				}
+				where = fmt.Sprintf("%s (%s)", where, detail)
 			}
 			fmt.Fprintf(w, "    %s: %s\n", where, terminalSafe(e.GetReason()))
 			printed++
