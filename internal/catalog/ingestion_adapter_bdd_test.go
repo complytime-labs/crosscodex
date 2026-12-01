@@ -1070,19 +1070,33 @@ func mustReadFile(path string) []byte {
 	return data
 }
 
-// reportDoc builds a schema 1.4 document with one control and the given
-// structure method. metadata holds element_count plus the keys of report, a
-// JSON object whose values are copied as they are (a spec can pass a literal
-// such as 1e2 that a Go value would normalise). A "mapping" method gets a
-// mapping record, as the schema requires.
-func reportDoc(method, report string) []byte {
+// reportOption changes how reportDoc builds its document.
+type reportOption func(*reportSettings)
+
+type reportSettings struct{ schema string }
+
+// atSchema sets the document's schema_version; reportDoc defaults to 1.4.
+func atSchema(version string) reportOption {
+	return func(s *reportSettings) { s.schema = version }
+}
+
+// reportDoc builds a document, schema 1.4 unless atSchema says otherwise, with
+// one control and the given structure method. metadata holds element_count
+// plus the keys of report, a JSON object whose values are copied as they are
+// (a spec can pass a literal such as 1e2 that a Go value would normalise). A
+// "mapping" method gets a mapping record, as the schema requires.
+func reportDoc(method, report string, opts ...reportOption) []byte {
+	settings := reportSettings{schema: "1.4"}
+	for _, opt := range opts {
+		opt(&settings)
+	}
 	var keys map[string]json.RawMessage
 	Expect(json.Unmarshal([]byte(report), &keys)).To(Succeed())
 	metadata := map[string]any{"structure_method": method}
 	for k, v := range keys {
 		metadata[k] = v
 	}
-	doc := ingestionDoc("1.4", withRole(map[string]any{"element_id": "c"}, "C1", "control", nil, "text", nil))
+	doc := ingestionDoc(settings.schema, withRole(map[string]any{"element_id": "c"}, "C1", "control", nil, "text", nil))
 	var parsed map[string]any
 	Expect(json.Unmarshal(doc, &parsed)).To(Succeed())
 	parsed["metadata"] = metadata
@@ -1095,9 +1109,28 @@ func reportDoc(method, report string) []byte {
 	return out
 }
 
+// entryOption adds a key to a dropped entry built by droppedEntry.
+type entryOption func(fields *[]string)
+
+// withEntryField adds key with rawJSON copied as it is, so a spec can pass
+// null, 7 or 1e1 as well as a string.
+func withEntryField(key, rawJSON string) entryOption {
+	return func(fields *[]string) { *fields = append(*fields, `"`+key+`":`+rawJSON) }
+}
+
+// withCause adds the schema 1.7 cause, a string.
+func withCause(cause string) entryOption { return withEntryField("cause", `"`+cause+`"`) }
+
+// withBodyRowCount adds the schema 1.7 body_row_count, written as literal.
+func withBodyRowCount(literal string) entryOption { return withEntryField("body_row_count", literal) }
+
 // droppedEntry is the JSON of one metadata.dropped entry.
-func droppedEntry(typ, page, reason string) string {
-	return `{"type":"` + typ + `","page":` + page + `,"reason":"` + reason + `"}`
+func droppedEntry(typ, page, reason string, opts ...entryOption) string {
+	fields := []string{`"type":"` + typ + `"`, `"page":` + page, `"reason":"` + reason + `"`}
+	for _, opt := range opts {
+		opt(&fields)
+	}
+	return "{" + strings.Join(fields, ",") + "}"
 }
 
 // droppedReport is a report with the given dropped entries and no structure.
@@ -1113,8 +1146,13 @@ func warningsReport(warnings string) string {
 
 // expectRefusedReport asserts the conversion-report refusal contract: the
 // sentinel but not ErrInvalidIngestionOutput, the JSON path, a bounded
-// message, no echo of the offending value and the identity already set.
+// message, no echo of the offending value and the identity already set. The
+// expected schema version is the document's own.
 func expectRefusedReport(data []byte, path, secret string) {
+	var header struct {
+		SchemaVersion string `json:"schema_version"`
+	}
+	Expect(json.Unmarshal(data, &header)).To(Succeed())
 	meta, err := catalog.AdaptIngestionOutput(data)
 	Expect(err).To(MatchError(catalog.ErrInvalidConversionReport))
 	Expect(err).NotTo(MatchError(catalog.ErrInvalidIngestionOutput))
@@ -1124,7 +1162,7 @@ func expectRefusedReport(data []byte, path, secret string) {
 		Expect(err.Error()).NotTo(ContainSubstring(secret))
 	}
 	Expect(meta.ContentHash).To(MatchRegexp(`^[0-9a-f]{64}$`))
-	Expect(meta.SchemaVersion).To(Equal("1.4"))
+	Expect(meta.SchemaVersion).To(Equal(header.SchemaVersion))
 	Expect(meta.SourceItems).To(BeNil())
 }
 
@@ -1333,6 +1371,9 @@ var _ = Describe("AdaptIngestionOutput with real schema 1.6 document-mapping out
 			Expect(meta.Conversion.Warnings).To(Equal(wantWarnings))
 			Expect(meta.Conversion.EntriesTruncated).To(BeFalse())
 			Expect(meta.Conversion.MappingContentDropped).To(Equal(wantDropped))
+			Expect(meta.Conversion.ContentLoss).To(Equal(catalog.ContentLossUndetermined))
+			Expect(meta.Conversion.CauseCounts).To(BeEmpty())
+			Expect(meta.Conversion.UnreadableTableBodyRows).To(BeZero())
 		},
 		Entry("SP 800-53B, whose mapping did not read a table",
 			"nist-sp800-53b-mapping-excerpt-1.6.json",
@@ -1342,3 +1383,350 @@ var _ = Describe("AdaptIngestionOutput with real schema 1.6 document-mapping out
 			map[string]int64{"row": 3}, []string{"table_rejoined"}, false),
 	)
 })
+
+var _ = Describe("AdaptIngestionOutput with real schema 1.7 document-mapping output", func() {
+	DescribeTable("decides content loss from the causes the conversion states",
+		func(fixture string, wantCounts map[string]int64, wantCauses []catalog.DroppedCauseCount, wantWarnings []string,
+			wantLoss catalog.ContentLoss, wantDropped bool, wantBodyRows int64) {
+			data, _ := readIngestionFixture(fixture)
+			meta, err := catalog.AdaptIngestionOutput(data)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(meta.SchemaVersion).To(Equal("1.7"))
+			Expect(meta.Conversion.Counts).To(Equal(wantCounts))
+			Expect(meta.Conversion.CauseCounts).To(Equal(wantCauses))
+			Expect(meta.Conversion.Warnings).To(Equal(wantWarnings))
+			Expect(meta.Conversion.EntriesTruncated).To(BeFalse())
+			Expect(meta.Conversion.ContentLoss).To(Equal(wantLoss))
+			Expect(meta.Conversion.MappingContentDropped).To(Equal(wantDropped))
+			Expect(meta.Conversion.UnreadableTableBodyRows).To(Equal(wantBodyRows))
+		},
+		Entry("SP 800-53B, whose mapping did not read a table of 31 rows",
+			"nist-sp800-53b-mapping-excerpt-1.7.json",
+			map[string]int64{"furniture": 3, "row": 1, "table": 1},
+			[]catalog.DroppedCauseCount{{Cause: "page_furniture", Count: 3, Loss: false}, {Cause: "unreadable", Count: 2, Loss: true}},
+			[]string{"mapping_rows_dropped"}, catalog.ContentLossReported, true, int64(31)),
+		Entry("ASVS, which lost only rejoined header rows",
+			"owasp-asvs-5.0.0-mapping-excerpt-1.7.json",
+			map[string]int64{"row": 3},
+			[]catalog.DroppedCauseCount{{Cause: "rejoin_header", Count: 3, Loss: false}},
+			[]string{"table_rejoined"}, catalog.ContentLossNotReported, false, int64(0)),
+	)
+
+	It("carries the table entry's cause and body-row count", func() {
+		data, _ := readIngestionFixture("nist-sp800-53b-mapping-excerpt-1.7.json")
+
+		meta, err := catalog.AdaptIngestionOutput(data)
+
+		Expect(err).NotTo(HaveOccurred())
+		rows := int32(31)
+		last := meta.Conversion.Entries[len(meta.Conversion.Entries)-1]
+		Expect(last.Type).To(Equal("table"))
+		Expect(last.Cause).To(Equal("unreadable"))
+		Expect(last.BodyRowCount).To(Equal(&rows))
+	})
+})
+
+var _ = Describe("conversion report causes", func() {
+	// doc17 builds a schema 1.7 document under method whose dropped list holds entries.
+	doc17 := func(method string, entries ...string) []byte {
+		return reportDoc(method, droppedReport(entries...), atSchema("1.7"))
+	}
+	// numbered is n entries of typ and cause whose reasons are prefix 00, 01, ...
+	numbered := func(typ, cause, prefix string, n int) []string {
+		entries := make([]string, n)
+		for i := range entries {
+			entries[i] = droppedEntry(typ, "null", fmt.Sprintf("%s %02d", prefix, i), withCause(cause))
+		}
+		return entries
+	}
+	reasonsOf := func(entries []catalog.DroppedEntry) []string {
+		reasons := make([]string, len(entries))
+		for i, e := range entries {
+			reasons[i] = e.Reason
+		}
+		return reasons
+	}
+	sequence := func(prefix string, from, to int) []string {
+		var out []string
+		for i := from; i < to; i++ {
+			out = append(out, fmt.Sprintf("%s %02d", prefix, i))
+		}
+		return out
+	}
+
+	DescribeTable("prints the verdict words and nothing for no report",
+		func(loss catalog.ContentLoss, want string) {
+			Expect(loss.String()).To(Equal(want))
+		},
+		Entry("the zero value, meaning no report", catalog.ContentLossUnspecified, ""),
+		Entry("output below schema 1.7", catalog.ContentLossUndetermined, "undetermined"),
+		Entry("only routine causes", catalog.ContentLossNotReported, "not_reported"),
+		Entry("a cause that is a loss", catalog.ContentLossReported, "reported"),
+	)
+
+	DescribeTable("decides the verdict from the causes, whatever the structure method",
+		func(method, schema, report string, wantLoss catalog.ContentLoss, wantMapping bool, wantCauses []catalog.DroppedCauseCount) {
+			meta, err := catalog.AdaptIngestionOutput(reportDoc(method, report, atSchema(schema)))
+			Expect(err).NotTo(HaveOccurred())
+			r := meta.Conversion
+			Expect(r.ContentLoss).To(Equal(wantLoss))
+			Expect(r.MappingContentDropped).To(Equal(wantMapping))
+			if len(wantCauses) == 0 {
+				Expect(r.CauseCounts).To(BeEmpty())
+				return
+			}
+			Expect(r.CauseCounts).To(Equal(wantCauses))
+			var causes, types int64
+			for _, c := range r.CauseCounts {
+				causes += c.Count
+			}
+			for _, n := range r.Counts {
+				types += n
+			}
+			Expect(causes).To(Equal(types))
+		},
+		Entry("reported: export_failed table under heading", "heading", "1.7",
+			droppedReport(droppedEntry("table", "1", "r", withCause("export_failed"))),
+			catalog.ContentLossReported, false, []catalog.DroppedCauseCount{{Cause: "export_failed", Count: 1, Loss: true}}),
+		Entry("reported: unreadable table under mapping", "mapping", "1.7",
+			droppedReport(droppedEntry("table", "1", "r", withCause("unreadable"), withBodyRowCount("4"))),
+			catalog.ContentLossReported, true, []catalog.DroppedCauseCount{{Cause: "unreadable", Count: 1, Loss: true}}),
+		Entry("reported: emptied row under mapping", "mapping", "1.7",
+			droppedReport(rowWithCause("emptied")),
+			catalog.ContentLossReported, true, []catalog.DroppedCauseCount{{Cause: "emptied", Count: 1, Loss: true}}),
+		Entry("reported: a cause no list names, marked as a loss", "heading", "1.7",
+			droppedReport(rowWithCause("brand_new_cause")),
+			catalog.ContentLossReported, false, []catalog.DroppedCauseCount{{Cause: "brand_new_cause", Count: 1, Loss: true}}),
+		Entry("reported: a later minor applies the 1.7 rules", "heading", "1.8",
+			droppedReport(rowWithCause("export_failed")),
+			catalog.ContentLossReported, false, []catalog.DroppedCauseCount{{Cause: "export_failed", Count: 1, Loss: true}}),
+		Entry("not reported: only routine causes under mapping, counts sorted by cause", "mapping", "1.7",
+			droppedReport(rowWithCause("rejoin_header"), droppedEntry("furniture", "1", "r", withCause("page_furniture")),
+				droppedEntry("section", "1", "r", withCause("declared_drop")), rowWithCause("empty"), rowWithCause("too_short")),
+			catalog.ContentLossNotReported, false, []catalog.DroppedCauseCount{
+				{Cause: "declared_drop", Count: 1}, {Cause: "empty", Count: 1}, {Cause: "page_furniture", Count: 1},
+				{Cause: "rejoin_header", Count: 1}, {Cause: "too_short", Count: 1}}),
+		Entry("not reported: nothing dropped at 1.7", "mapping", "1.7", droppedReport(), catalog.ContentLossNotReported, false, nil),
+		Entry("reported: mapping_rows_dropped alone, with no cause marked a loss", "mapping", "1.7",
+			`{"dropped":[`+rowWithCause("rejoin_header")+`],"structure":{"warnings":["mapping_rows_dropped"]}}`,
+			catalog.ContentLossReported, true, []catalog.DroppedCauseCount{{Cause: "rejoin_header", Count: 1, Loss: false}}),
+		Entry("reported: mapping_rows_dropped with nothing dropped, under heading", "heading", "1.7",
+			warningsReport(`["mapping_rows_dropped"]`), catalog.ContentLossReported, false, nil),
+		Entry("undetermined: schema 1.6 with a table under mapping keeps today's verdict", "mapping", "1.6",
+			droppedReport(droppedEntry("table", "1", "r")), catalog.ContentLossUndetermined, true, nil),
+		Entry("undetermined: schema 1.6 with a row under heading", "heading", "1.6",
+			droppedReport(droppedEntry("row", "1", "r")), catalog.ContentLossUndetermined, false, nil),
+		Entry("undetermined: schema 1.4", "mapping", "1.4", droppedReport(), catalog.ContentLossUndetermined, false, nil),
+	)
+
+	DescribeTable("carries losses before routine entries, up to 20 per type, counting every entry",
+		func(entries []string, wantReasons []string, wantCount int64, wantCauses []catalog.DroppedCauseCount) {
+			meta, err := catalog.AdaptIngestionOutput(doc17("heading", entries...))
+			Expect(err).NotTo(HaveOccurred())
+			r := meta.Conversion
+			Expect(reasonsOf(r.Entries)).To(Equal(wantReasons))
+			Expect(r.Counts).To(Equal(map[string]int64{"row": wantCount}))
+			Expect(r.EntriesTruncated).To(BeTrue())
+			Expect(r.CauseCounts).To(Equal(wantCauses))
+			Expect(r.ContentLoss).To(Equal(catalog.ContentLossReported))
+		},
+		Entry("15 losses after 30 routine entries carry 15 losses then the first 5 routine",
+			append(numbered("row", "rejoin_header", "routine", 30), numbered("row", "export_failed", "loss", 15)...),
+			append(sequence("loss", 0, 15), sequence("routine", 0, 5)...), int64(45),
+			[]catalog.DroppedCauseCount{{Cause: "export_failed", Count: 15, Loss: true}, {Cause: "rejoin_header", Count: 30}}),
+		Entry("25 losses carry the first 20 and no routine entry",
+			append(numbered("row", "rejoin_header", "routine", 3), numbered("row", "export_failed", "loss", 25)...),
+			sequence("loss", 0, 20), int64(28),
+			[]catalog.DroppedCauseCount{{Cause: "export_failed", Count: 25, Loss: true}, {Cause: "rejoin_header", Count: 3}}),
+		Entry("one loss after 20 routine entries is carried first",
+			append(numbered("row", "rejoin_header", "routine", 20), numbered("row", "export_failed", "loss", 1)...),
+			append(sequence("loss", 0, 1), sequence("routine", 0, 19)...), int64(21),
+			[]catalog.DroppedCauseCount{{Cause: "export_failed", Count: 1, Loss: true}, {Cause: "rejoin_header", Count: 20}}),
+	)
+
+	It("sums body rows over every unreadable table, not only the carried ones", func() {
+		meta, err := catalog.AdaptIngestionOutput(doc17("mapping",
+			tablesWithBodyRows("table", "unreadable", "2", 25)...))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(meta.Conversion.UnreadableTableBodyRows).To(Equal(int64(50)))
+		Expect(meta.Conversion.Entries).To(HaveLen(20))
+		Expect(meta.Conversion.Counts).To(Equal(map[string]int64{"table": 25}))
+		two := int32(2)
+		Expect(meta.Conversion.Entries[0].BodyRowCount).To(Equal(&two))
+	})
+
+	It("adds body rows in 64 bits", func() {
+		entry := droppedEntry("table", "1", "r", withCause("unreadable"), withBodyRowCount("2147483647"))
+
+		meta, err := catalog.AdaptIngestionOutput(doc17("mapping", entry, entry))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(meta.Conversion.UnreadableTableBodyRows).To(Equal(int64(4294967294)))
+	})
+
+	DescribeTable("refuses an entry that breaks a cause rule, naming the path and the rule and never the value",
+		func(schema, report, pathAndRule, secret string) {
+			expectRefusedReport(reportDoc("heading", report, atSchema(schema)), pathAndRule, secret)
+		},
+		Entry("cause missing", "1.7", droppedReport(droppedEntry("row", "1", "r")),
+			"metadata.dropped[0].cause is missing; schema 1.7 and later require it", ""),
+		Entry("cause missing at a later minor", "1.8", droppedReport(droppedEntry("row", "1", "r")),
+			"metadata.dropped[0].cause is missing; schema 1.7 and later require it", ""),
+		Entry("cause null", "1.7", droppedReport(droppedEntry("row", "1", "r", withEntryField("cause", "null"))),
+			"metadata.dropped[0].cause is not a string", ""),
+		Entry("cause a number", "1.7", droppedReport(droppedEntry("row", "1", "r", withEntryField("cause", "7"))),
+			"metadata.dropped[0].cause is not a string", ""),
+		Entry("cause with an uppercase letter", "1.7", droppedReport(rowWithCause("SECRETCAUSE")),
+			"metadata.dropped[0].cause does not match ^[a-z][a-z0-9_]{0,31}$", "SECRETCAUSE"),
+		Entry("cause with a space", "1.7", droppedReport(rowWithCause("un readable")),
+			"metadata.dropped[0].cause does not match ^[a-z][a-z0-9_]{0,31}$", "un readable"),
+		Entry("cause of 33 characters", "1.7", droppedReport(rowWithCause("a"+strings.Repeat("b", 32))),
+			"metadata.dropped[0].cause does not match ^[a-z][a-z0-9_]{0,31}$", strings.Repeat("b", 32)),
+		Entry("a 17th distinct cause", "1.7", distinctCausesReport(17),
+			"metadata.dropped[16].cause would be a distinct cause beyond the limit; at most 16 distinct causes are allowed", "c16"),
+		Entry("body_row_count missing on an unreadable table", "1.7",
+			droppedReport(droppedEntry("table", "1", "r", withCause("unreadable"))),
+			"metadata.dropped[0].body_row_count is missing; schema 1.7 requires it on a table entry whose cause is unreadable", ""),
+		Entry("body_row_count null", "1.7", unreadableTable(`null`),
+			"metadata.dropped[0].body_row_count is not an integer from 0 to 2147483647 written as digits only", ""),
+		Entry("body_row_count -1", "1.7", unreadableTable(`-1`),
+			"metadata.dropped[0].body_row_count is not an integer from 0 to 2147483647 written as digits only", "-1"),
+		Entry("body_row_count 1e1", "1.7", unreadableTable(`1e1`),
+			"metadata.dropped[0].body_row_count is not an integer from 0 to 2147483647 written as digits only", "1e1"),
+		Entry("body_row_count a string", "1.7", unreadableTable(`"3"`),
+			"metadata.dropped[0].body_row_count is not an integer from 0 to 2147483647 written as digits only", `"3"`),
+		Entry("body_row_count above int32", "1.7", unreadableTable(`2147483648`),
+			"metadata.dropped[0].body_row_count is not an integer from 0 to 2147483647 written as digits only", "2147483648"),
+		Entry("body_row_count of 11 digits", "1.7", unreadableTable(`12345678901`),
+			"metadata.dropped[0].body_row_count is not an integer from 0 to 2147483647 written as digits only", "12345678901"),
+		Entry("body_row_count on an unreadable row", "1.7",
+			droppedReport(droppedEntry("row", "1", "r", withCause("unreadable"), withBodyRowCount("8421"))),
+			"metadata.dropped[0].body_row_count is only allowed on a table entry whose cause is unreadable", "8421"),
+		Entry("body_row_count on an export_failed table", "1.7",
+			droppedReport(droppedEntry("table", "1", "r", withCause("export_failed"), withBodyRowCount("8421"))),
+			"metadata.dropped[0].body_row_count is only allowed on a table entry whose cause is unreadable", "8421"),
+		Entry("body_row_count on a table with an unknown cause", "1.7",
+			droppedReport(droppedEntry("table", "1", "r", withCause("brand_new_cause"), withBodyRowCount("8421"))),
+			"metadata.dropped[0].body_row_count is only allowed on a table entry whose cause is unreadable", "8421"),
+		Entry("cause at schema 1.6", "1.6", droppedReport(rowWithCause("rejoin_header")),
+			"metadata.dropped[0].cause is not allowed below schema 1.7", "rejoin_header"),
+		Entry("cause null at schema 1.6", "1.6", droppedReport(droppedEntry("row", "1", "r", withEntryField("cause", "null"))),
+			"metadata.dropped[0].cause is not allowed below schema 1.7", ""),
+		Entry("body_row_count at schema 1.6", "1.6", droppedReport(droppedEntry("table", "1", "r", withBodyRowCount("8421"))),
+			"metadata.dropped[0].body_row_count is not allowed below schema 1.7", "8421"),
+		Entry("a reason of 257 bytes at schema 1.7", "1.7",
+			droppedReport(droppedEntry("row", "1", strings.Repeat("a", 257), withCause("rejoin_header"))),
+			"metadata.dropped[0].reason is not 1 to 256 bytes", strings.Repeat("a", 64)),
+		Entry("a reason of 1025 bytes at schema 1.6", "1.6",
+			droppedReport(droppedEntry("row", "1", strings.Repeat("a", 1025))),
+			"metadata.dropped[0].reason is not 1 to 1024 bytes", strings.Repeat("a", 64)),
+	)
+
+	DescribeTable("accepts an entry at the edge of a cause rule",
+		func(schema, entry string, check func(catalog.ConversionReport)) {
+			meta, err := catalog.AdaptIngestionOutput(reportDoc("mapping", droppedReport(entry), atSchema(schema)))
+			Expect(err).NotTo(HaveOccurred())
+			check(meta.Conversion)
+		},
+		Entry("body_row_count 0, carried as a non-nil pointer", "1.7",
+			droppedEntry("table", "1", "r", withCause("unreadable"), withBodyRowCount("0")), func(r catalog.ConversionReport) {
+				Expect(r.Entries[0].BodyRowCount).NotTo(BeNil())
+				Expect(*r.Entries[0].BodyRowCount).To(BeZero())
+				Expect(r.UnreadableTableBodyRows).To(BeZero())
+			}),
+		Entry("the largest body_row_count", "1.7",
+			droppedEntry("table", "1", "r", withCause("unreadable"), withBodyRowCount("2147483647")), func(r catalog.ConversionReport) {
+				Expect(*r.Entries[0].BodyRowCount).To(Equal(int32(2147483647)))
+				Expect(r.UnreadableTableBodyRows).To(Equal(int64(2147483647)))
+			}),
+		Entry("an entry with no body_row_count carries a nil pointer", "1.7", rowWithCause("rejoin_header"), func(r catalog.ConversionReport) {
+			Expect(r.Entries[0].BodyRowCount).To(BeNil())
+			Expect(r.Entries[0].Cause).To(Equal("rejoin_header"))
+		}),
+		Entry("a reason of 256 bytes at schema 1.7", "1.7",
+			droppedEntry("row", "1", strings.Repeat("a", 256), withCause("rejoin_header")), func(r catalog.ConversionReport) {
+				Expect(r.Entries[0].Reason).To(HaveLen(256))
+			}),
+		Entry("a reason of 1024 bytes at schema 1.6", "1.6",
+			droppedEntry("row", "1", strings.Repeat("a", 1024)), func(r catalog.ConversionReport) {
+				Expect(r.Entries[0].Reason).To(HaveLen(1024))
+				Expect(r.Entries[0].Cause).To(BeEmpty())
+			}),
+		Entry("an unknown key beside the cause at schema 1.7", "1.7",
+			droppedEntry("row", "3", "r", withCause("rejoin_header"), withEntryField("extra", `{"x":1}`)), func(r catalog.ConversionReport) {
+				Expect(r.Entries).To(Equal([]catalog.DroppedEntry{{Type: "row", Page: 3, Reason: "r", Cause: "rejoin_header"}}))
+			}),
+		Entry("an unknown key at schema 1.6", "1.6",
+			droppedEntry("row", "3", "r", withEntryField("extra", `{"x":1}`)), func(r catalog.ConversionReport) {
+				Expect(r.Entries).To(Equal([]catalog.DroppedEntry{{Type: "row", Page: 3, Reason: "r"}}))
+			}),
+	)
+
+	It("accepts 16 distinct causes", func() {
+		meta, err := catalog.AdaptIngestionOutput(reportDoc("heading", distinctCausesReport(16), atSchema("1.7")))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(meta.Conversion.CauseCounts).To(HaveLen(16))
+	})
+
+	DescribeTable("uses the last value of a duplicated cause key for the verdict, the tally and the carried entry",
+		func(first, last string, wantLoss catalog.ContentLoss, wantCauseLoss bool) {
+			entry := `{"type":"row","page":1,"reason":"r","cause":"` + first + `","cause":"` + last + `"}`
+
+			meta, err := catalog.AdaptIngestionOutput(doc17("heading", entry))
+
+			Expect(err).NotTo(HaveOccurred())
+			r := meta.Conversion
+			Expect(r.ContentLoss).To(Equal(wantLoss))
+			Expect(r.CauseCounts).To(Equal([]catalog.DroppedCauseCount{{Cause: last, Count: 1, Loss: wantCauseLoss}}))
+			Expect(r.Entries[0].Cause).To(Equal(last))
+		},
+		Entry("a routine cause then a loss", "rejoin_header", "export_failed", catalog.ContentLossReported, true),
+		Entry("a loss then a routine cause", "export_failed", "rejoin_header", catalog.ContentLossNotReported, false),
+	)
+
+	It("gives two schema 1.7 documents that differ only in causes and body-row counts the same content hash", func() {
+		first := doc17("mapping", droppedEntry("table", "1", "r", withCause("unreadable"), withBodyRowCount("3")))
+		second := doc17("mapping", rowWithCause("rejoin_header"))
+		a, err := catalog.AdaptIngestionOutput(first)
+		Expect(err).NotTo(HaveOccurred())
+		b, err := catalog.AdaptIngestionOutput(second)
+		Expect(err).NotTo(HaveOccurred())
+
+		_, hash, err := catalog.ContentIdentity(second)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(a.ContentHash).To(Equal(b.ContentHash))
+		Expect(hash).To(Equal(a.ContentHash))
+		Expect(a.Conversion.ContentLoss).NotTo(Equal(b.Conversion.ContentLoss))
+	})
+})
+
+// rowWithCause is a row entry on page 1 with the given cause.
+func rowWithCause(cause string) string { return droppedEntry("row", "1", "r", withCause(cause)) }
+
+// unreadableTable is a report with one table entry whose cause is unreadable
+// and whose body_row_count is the JSON literal given.
+func unreadableTable(bodyRowCount string) string {
+	return droppedReport(droppedEntry("table", "1", "r", withCause("unreadable"), withBodyRowCount(bodyRowCount)))
+}
+
+// distinctCausesReport is a report with one row entry for each of n distinct
+// causes c00, c01, ...
+func distinctCausesReport(n int) string {
+	entries := make([]string, n)
+	for i := range entries {
+		entries[i] = droppedEntry("row", "null", "r", withCause(fmt.Sprintf("c%02d", i)))
+	}
+	return droppedReport(entries...)
+}
+
+// tablesWithBodyRows is n entries of typ and cause that each state bodyRows body rows.
+func tablesWithBodyRows(typ, cause, bodyRows string, n int) []string {
+	entries := make([]string, n)
+	for i := range entries {
+		entries[i] = droppedEntry(typ, "null", "table dropped", withCause(cause), withBodyRowCount(bodyRows))
+	}
+	return entries
+}

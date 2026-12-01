@@ -357,6 +357,41 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "invalid_output"}: 1}))
 		})
 
+		DescribeTable("refuses a schema 1.7 cause rule break as an internal error that logs the path and rule, stores nothing and counts it",
+			func(schema, report, pathAndRule, canary string) {
+				seed()
+				cats, ctrls, conts := snapshot()
+				tp, err := telemetrytest.NewTestProvider()
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+				bus := &natsbustest.Fake{}
+
+				_, err = parseWith(reportService(catalog.WithMeter(tp.MeterProvider().Meter("test")), catalog.WithBus(bus)),
+					reportDoc("mapping", report, atSchema(schema)), "m")
+
+				Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
+				Expect(err).To(MatchError(ContainSubstring("the server logged the cause")))
+				Expect(err).NotTo(MatchError(ContainSubstring(canary)))
+				Expect(logs.String()).To(ContainSubstring(pathAndRule))
+				Expect(logs.String()).NotTo(ContainSubstring(canary))
+				expectUnchanged(cats, ctrls, conts)
+				Expect(bus.Published()).To(BeEmpty())
+				Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "invalid_output"}: 1}))
+			},
+			Entry("a cause that breaks the pattern", "1.7",
+				droppedReport(droppedEntry("row", "1", "r", withCause("ZZcanaryZZ"))),
+				"metadata.dropped[0].cause does not match", "ZZcanaryZZ"),
+			Entry("a body_row_count that is not digits", "1.7",
+				droppedReport(droppedEntry("table", "1", "r", withCause("unreadable"), withBodyRowCount(`"zzcanaryzz"`))),
+				"metadata.dropped[0].body_row_count is not an integer", "zzcanaryzz"),
+			Entry("a reason of 257 bytes", "1.7",
+				droppedReport(droppedEntry("row", "1", "zzcanaryzz"+strings.Repeat("a", 247), withCause("rejoin_header"))),
+				"metadata.dropped[0].reason is not 1 to 256 bytes", "zzcanaryzz"),
+			Entry("a cause below schema 1.7", "1.6",
+				droppedReport(droppedEntry("row", "1", "r", withCause("ZZcanaryZZ"))),
+				"metadata.dropped[0].cause is not allowed below schema 1.7", "ZZcanaryZZ"),
+		)
+
 		It("logs the dropped total and the verdict, and never a reason", func() {
 			_, err := parseWith(reportService(), reportDoc("mapping", mappingReport), "m")
 

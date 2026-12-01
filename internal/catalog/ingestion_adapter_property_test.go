@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	"pgregory.net/rapid"
@@ -196,6 +198,123 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				}
 				if r.EntriesTruncated != overCap {
 					t.Fatalf("EntriesTruncated = %v, want %v", r.EntriesTruncated, overCap)
+				}
+			})
+		})
+
+		It("decides content loss from the drawn causes and carries losses first at schema 1.7 and later", func() {
+			// The spec keeps its own list of routine causes, so a change to the
+			// adapter's list fails here.
+			routine := []string{"rejoin_header", "page_furniture", "declared_drop", "empty", "too_short"}
+			pool := append(slices.Clone(routine), "unreadable", "emptied", "export_failed", "brand_new_cause",
+				"loss_a", "loss_b", "loss_c", "loss_d", "loss_e", "loss_f", "loss_g")
+			types := []string{"row", "furniture", "table", "heading"}
+			methods := []string{"mapping", "heading", "table", "pattern"}
+			rapid.Check(GinkgoT(), func(t *rapid.T) {
+				causes := rapid.SliceOfNDistinct(rapid.SampledFrom(pool), 1, 16, func(c string) string { return c }).Draw(t, "causes")
+				warned := rapid.Bool().Draw(t, "warned")
+				method := rapid.SampledFrom(methods).Draw(t, "method")
+				minor := rapid.IntRange(7, 12).Draw(t, "minor")
+				n := rapid.IntRange(0, 70).Draw(t, "n")
+				entries := make([]map[string]any, n)
+				wantTypes := map[string]int64{}
+				wantCauses := map[string]int64{}
+				lossesOf := map[string]int{}
+				var wantBodyRows int64
+				anyLoss := warned
+				for i := range entries {
+					typ := rapid.SampledFrom(types).Draw(t, "type")
+					cause := rapid.SampledFrom(causes).Draw(t, "cause")
+					entry := map[string]any{"type": typ, "page": nil, "reason": fmt.Sprintf("entry %03d", i), "cause": cause}
+					if typ == "table" && cause == "unreadable" {
+						rows := rapid.IntRange(0, 100000).Draw(t, "bodyRows")
+						entry["body_row_count"] = rows
+						wantBodyRows += int64(rows)
+					}
+					entries[i] = entry
+					wantTypes[typ]++
+					wantCauses[cause]++
+					if !slices.Contains(routine, cause) {
+						anyLoss = true
+						lossesOf[typ]++
+					}
+				}
+				metadata := map[string]any{"structure_method": method, "dropped": entries}
+				if warned {
+					metadata["structure"] = map[string]any{"warnings": []string{"mapping_rows_dropped"}}
+				}
+				if method == "mapping" {
+					metadata["source"] = map[string]any{"kind": "structured", "format": "json",
+						"mapping": map[string]any{"id": "m", "sha256": hashMappingSHA, "mapping_version": 1}}
+				}
+				data, err := json.Marshal(map[string]any{
+					"schema_version": fmt.Sprintf("1.%d", minor),
+					"elements": []map[string]any{{"element_id": "e-1", "type": "paragraph", "content": "C", "id": "C1",
+						"role": "control", "title": nil, "text": "C"}},
+					"metadata": metadata,
+				})
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+
+				meta, err := catalog.AdaptIngestionOutput(data)
+				if err != nil {
+					t.Fatalf("valid 1.%d report rejected: %v", minor, err)
+				}
+				r := meta.Conversion
+				if !maps.Equal(r.Counts, wantTypes) {
+					t.Fatalf("type counts %v, want %v", r.Counts, wantTypes)
+				}
+				var causeTotal int64
+				for i, c := range r.CauseCounts {
+					if c.Count != wantCauses[c.Cause] || c.Loss == slices.Contains(routine, c.Cause) {
+						t.Fatalf("cause %+v, want count %d and loss %v", c, wantCauses[c.Cause], !slices.Contains(routine, c.Cause))
+					}
+					if i > 0 && r.CauseCounts[i-1].Cause >= c.Cause {
+						t.Fatalf("cause counts are not sorted and distinct: %v", r.CauseCounts)
+					}
+					causeTotal += c.Count
+				}
+				if len(r.CauseCounts) != len(wantCauses) || causeTotal != int64(n) {
+					t.Fatalf("cause counts %v, want %d causes totalling %d", r.CauseCounts, len(wantCauses), n)
+				}
+				wantLoss := catalog.ContentLossNotReported
+				if anyLoss {
+					wantLoss = catalog.ContentLossReported
+				}
+				if r.ContentLoss != wantLoss {
+					t.Fatalf("content loss %s, want %s (warned %v)", r.ContentLoss, wantLoss, warned)
+				}
+				if r.MappingContentDropped != (method == "mapping" && r.ContentLoss == catalog.ContentLossReported) {
+					t.Fatalf("MappingContentDropped = %v with method %s and content loss %s", r.MappingContentDropped, method, r.ContentLoss)
+				}
+				if r.UnreadableTableBodyRows != wantBodyRows {
+					t.Fatalf("body rows %d, want %d", r.UnreadableTableBodyRows, wantBodyRows)
+				}
+				carried, carriedLosses, seenRoutine := map[string]int{}, map[string]int{}, map[string]bool{}
+				for _, e := range r.Entries {
+					carried[e.Type]++
+					if slices.Contains(routine, e.Cause) {
+						seenRoutine[e.Type] = true
+						continue
+					}
+					if seenRoutine[e.Type] {
+						t.Fatalf("type %s carries a loss entry after a routine entry", e.Type)
+					}
+					carriedLosses[e.Type]++
+				}
+				truncated := false
+				for typ, count := range wantTypes {
+					if want := min(count, 20); int64(carried[typ]) != want {
+						t.Fatalf("type %s carries %d entries, want %d", typ, carried[typ], want)
+					}
+					if want := min(lossesOf[typ], 20); carriedLosses[typ] != want {
+						t.Fatalf("type %s carries %d losses, want %d", typ, carriedLosses[typ], want)
+					}
+					truncated = truncated || count > 20
+				}
+				if r.EntriesTruncated != truncated {
+					t.Fatalf("EntriesTruncated = %v, want %v", r.EntriesTruncated, truncated)
 				}
 			})
 		})
