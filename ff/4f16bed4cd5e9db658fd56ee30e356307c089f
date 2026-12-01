@@ -1,0 +1,21 @@
+test/ingestion/ingestion_integration_bdd_test.go
+  s_b5fc7429c0f84b::t_a70a589bb6b2bc 651
+  s_b5fc7429c0f84b::t_4c19697f6eedbf 660,665
+  s_b5fc7429c0f84b::t_c853334e42b574 503-504,546-551,553-554,561,570,632-650,652-654,658-659,663-664
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ff4f16bed4cd5e9db658fd56ee30e356307c089f",
+  "prompts": {},
+  "sessions": {
+    "s_b5fc7429c0f84b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "80046786-aaf4-46da-b340-40020f7fc9af",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
