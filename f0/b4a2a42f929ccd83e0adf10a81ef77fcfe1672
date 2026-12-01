@@ -1,0 +1,31 @@
+cmd/crosscodex/catalog_import_bdd_test.go
+  s_b5fc7429c0f84b::t_6c9c6711a32561 390-393
+internal/catalog/ingestion_adapter.go
+  s_b5fc7429c0f84b::t_c48f562a44d9ce 1106
+test/ingestion/ingestion_integration_bdd_test.go
+  s_b5fc7429c0f84b::t_e8e2a095be2caf 654
+internal/catalog/ingestion_adapter_bdd_test.go
+  s_b5fc7429c0f84b::t_3cb5327657f50e 1549,1689,1691,1725-1726,1729
+internal/gateway/document_attestation_bdd_test.go
+  s_b5fc7429c0f84b::t_867236c445279c 310,378-381
+api/proto/crosscodex/v1/catalog.proto
+  s_b5fc7429c0f84b::t_1d1acbc7c9709e 200-202,221-224,252-254,267-268
+cmd/crosscodex/catalog.go
+  s_b5fc7429c0f84b::t_aac1cc7bcf8fb4 10,397-398,406,409,412-415,417-421
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f0b4a2a42f929ccd83e0adf10a81ef77fcfe1672",
+  "prompts": {},
+  "sessions": {
+    "s_b5fc7429c0f84b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "80046786-aaf4-46da-b340-40020f7fc9af",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
