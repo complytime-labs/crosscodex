@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -89,6 +90,8 @@ func FuzzAdaptIngestionOutput(f *testing.F) {
 	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"table","page":3,"reason":"r","cause":"unreadable","body_row_count":1e2}]}`))
 	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"table","page":3,"reason":"r","cause":"unreadable","body_row_count":2147483648}]}`))
 	f.Add(conversionReportSeed("1.6", `{"dropped":[{"type":"row","page":3,"reason":"r","cause":"rejoin_header"}]}`))
+	f.Add(conversionReportSeed("01.7", `{"dropped":[{"type":"table","page":3,"reason":"r","cause":"unreadable","body_row_count":2}]}`))
+	f.Add(conversionReportSeed("1.07", `{"dropped":[{"type":"row","page":3,"reason":"r","cause":"rejoin_header"}]}`))
 	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"row","page":1,"reason":"`+strings.Repeat("a", 257)+`","cause":"rejoin_header"}]}`))
 	f.Add(deepControlChain(50))
 
@@ -191,9 +194,11 @@ func conversionReportSeed(version, report string) []byte {
 func checkConversionReport(t *testing.T, meta catalog.IngestionMeta) {
 	t.Helper()
 	r := meta.Conversion
-	var minor int
-	if _, err := fmt.Sscanf(meta.SchemaVersion, "1.%d", &minor); err != nil {
-		t.Fatalf("accepted schema version %q is not 1.N", meta.SchemaVersion)
+	// The adapter reads both parts with Atoi, so "01.7" is accepted as 1.7.
+	_, minorText, _ := strings.Cut(meta.SchemaVersion, ".")
+	minor, err := strconv.Atoi(minorText)
+	if err != nil {
+		t.Fatalf("accepted schema version %q has no integer minor", meta.SchemaVersion)
 	}
 	withCauses := minor >= 7
 	reasonLimit := 1024
