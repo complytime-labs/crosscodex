@@ -1,0 +1,27 @@
+deploy/compose.ingestion.yaml
+  s_b5fc7429c0f84b::t_c87d72c559b672 33,35
+internal/catalog/testdata/ingestion/owasp-asvs-5.0.0-mapping-excerpt-1.7.json
+  s_b5fc7429c0f84b::t_d729ad323f6f63 1
+docs/dev/test-sources.md
+  s_b5fc7429c0f84b::t_4e61077afe5eff 75-76
+internal/catalog/testdata/ingestion/README.md
+  s_b5fc7429c0f84b::t_4e61077afe5eff 133-152
+internal/catalog/testdata/ingestion/nist-sp800-53b-mapping-excerpt-1.7.json
+  s_b5fc7429c0f84b::t_d729ad323f6f63 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b8106487babdb4ebcba12524ff6d7ed7c528ce73",
+  "prompts": {},
+  "sessions": {
+    "s_b5fc7429c0f84b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "80046786-aaf4-46da-b340-40020f7fc9af",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
