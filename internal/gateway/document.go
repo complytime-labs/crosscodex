@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -211,6 +212,30 @@ func (s *Service) processDocument(ctx context.Context, start time.Time, input pr
 		}
 		if structureMethod == "mapping" {
 			byProducts["ingestion_mapping_content_dropped"] = strconv.FormatBool(report.GetMappingContentDropped())
+		}
+		// A verdict this gateway cannot name, or none at all from a catalog
+		// service that predates the field, is signed as no cause-based verdict.
+		verdict := "undetermined"
+		switch report.GetContentLoss() {
+		case pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED:
+			verdict = "reported"
+		case pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED:
+			verdict = "not_reported"
+		}
+		byProducts["ingestion_content_loss"] = verdict
+		// An explicit 0 is a statement; its absence means there is no verdict.
+		if verdict != "undetermined" {
+			byProducts["ingestion_unreadable_table_body_rows"] = strconv.FormatInt(report.GetUnreadableTableBodyRows(), 10)
+		}
+		if causeCounts := slices.Clone(report.GetDroppedCauseCounts()); len(causeCounts) > 0 {
+			slices.SortFunc(causeCounts, func(a, b *pb.IngestionDroppedCauseCount) int {
+				return strings.Compare(a.GetCause(), b.GetCause())
+			})
+			causes := make([]string, 0, len(causeCounts))
+			for _, cause := range causeCounts {
+				causes = append(causes, fmt.Sprintf("%s=%d", cause.GetCause(), cause.GetCount()))
+			}
+			byProducts["ingestion_dropped_causes"] = strings.Join(causes, ",")
 		}
 	}
 	if err := s.attestIngest(ctx, "gateway."+input.rpcName, docID, catalogID, input.convertReq.GetContent(), byProducts); err != nil {

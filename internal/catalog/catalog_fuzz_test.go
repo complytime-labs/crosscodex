@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -60,6 +61,9 @@ var propertyName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 var contentHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// causePattern mirrors the adapter's rule for a dropped entry's cause.
+var causePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
 func FuzzAdaptIngestionOutput(f *testing.F) {
 	f.Add([]byte(`{"schema_version":"1.2","elements":[{"element_id":"e-1","type":"heading","content":"A","level":1,"parent_id":null},{"element_id":"e-2","type":"table","content":"| a |\n|---|\n| 1 |","level":null,"parent_id":"e-1"}]}`))
 	f.Add([]byte(`{"schema_version":"2.0","elements":[]}`))
@@ -75,10 +79,20 @@ func FuzzAdaptIngestionOutput(f *testing.F) {
 	f.Add([]byte(`{"schema_version":"1.4","metadata":{"dropped":[]},"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`))
 	f.Add([]byte(`{"schema_version":"1.4","metadata":{"dropped":[],"structure_method":"table"},"elements":[{"element_id":"e-1","type":"heading","content":"C","level":1,"id":"C1","role":"control","title":null,"text":"C"},{"element_id":"e-2","type":"heading","content":"S","level":2,"parent_id":"e-1","id":"S1","role":"section","title":"S","text":null},{"element_id":"e-3","type":"paragraph","content":"A","parent_id":"e-2","id":"S1.a","role":"control","title":null,"text":"A"}]}`))
 	f.Add([]byte(`{"schema_version":"1.3","metadata":{"dropped":[],"structure_method":"heading"},"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`))
-	f.Add(conversionReportSeed(`{"dropped":[{"type":"row","page":3,"reason":"repeated header removed"},{"type":"table","page":null,"reason":"table 2 dropped"}],"structure":{"warnings":["mapping_rows_dropped"]}}`))
-	f.Add(conversionReportSeed(`{"dropped":[{"type":"row","page":1,"reason":"` + strings.Repeat("a", 2000) + `"}]}`))
-	f.Add(conversionReportSeed(`{"dropped":[{"type":"row","page":1,"reason":"caf\u00e9"}]}`))
-	f.Add(conversionReportSeed(`{"dropped":{"type":"row"}}`))
+	f.Add(conversionReportSeed("1.4", `{"dropped":[{"type":"row","page":3,"reason":"repeated header removed"},{"type":"table","page":null,"reason":"table 2 dropped"}],"structure":{"warnings":["mapping_rows_dropped"]}}`))
+	f.Add(conversionReportSeed("1.4", `{"dropped":[{"type":"row","page":1,"reason":"`+strings.Repeat("a", 2000)+`"}]}`))
+	f.Add(conversionReportSeed("1.4", `{"dropped":[{"type":"row","page":1,"reason":"caf\u00e9"}]}`))
+	f.Add(conversionReportSeed("1.4", `{"dropped":{"type":"row"}}`))
+	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"table","page":2,"reason":"table 1 dropped","cause":"unreadable","body_row_count":31}],"structure":{"warnings":["mapping_rows_dropped"]}}`))
+	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"row","page":3,"reason":"repeated header removed"}]}`))
+	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"row","page":3,"reason":"r","cause":"brand_new_cause"}]}`))
+	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"row","page":3,"reason":"r","cause":"unreadable","body_row_count":4}]}`))
+	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"table","page":3,"reason":"r","cause":"unreadable","body_row_count":1e2}]}`))
+	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"table","page":3,"reason":"r","cause":"unreadable","body_row_count":2147483648}]}`))
+	f.Add(conversionReportSeed("1.6", `{"dropped":[{"type":"row","page":3,"reason":"r","cause":"rejoin_header"}]}`))
+	f.Add(conversionReportSeed("01.7", `{"dropped":[{"type":"table","page":3,"reason":"r","cause":"unreadable","body_row_count":2}]}`))
+	f.Add(conversionReportSeed("1.07", `{"dropped":[{"type":"row","page":3,"reason":"r","cause":"rejoin_header"}]}`))
+	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"row","page":1,"reason":"`+strings.Repeat("a", 257)+`","cause":"rejoin_header"}]}`))
 	f.Add(deepControlChain(50))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -101,7 +115,7 @@ func FuzzAdaptIngestionOutput(f *testing.F) {
 		if len(meta.SourceItems) == 0 {
 			t.Fatalf("accepted output has no source items")
 		}
-		checkConversionReport(t, meta.Conversion)
+		checkConversionReport(t, meta)
 		seenIDs := make(map[string]bool, len(meta.SourceItems))
 		repeatedID := false
 		for _, item := range meta.SourceItems {
@@ -162,23 +176,40 @@ func deepControlChain(n int) []byte {
 	return data
 }
 
-// conversionReportSeed renders schema 1.4 output with one control whose
-// metadata carries the keys of report, a JSON object.
-func conversionReportSeed(report string) []byte {
-	return []byte(`{"schema_version":"1.4","metadata":{"structure_method":"heading",` + report[1:len(report)-1] + `},` +
+// conversionReportSeed renders output of the given schema version (1.4 or
+// later) with one control whose metadata carries the keys of report, a JSON
+// object.
+func conversionReportSeed(version, report string) []byte {
+	return []byte(`{"schema_version":"` + version + `","metadata":{"structure_method":"heading",` + report[1:len(report)-1] + `},` +
 		`"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`)
 }
 
-// checkConversionReport asserts what every accepted conversion report holds:
-// at most 20 entries per type, each reason 1 to 1024 bytes of printable ASCII
-// with a non-space byte, and counts that cover at least the carried entries.
-func checkConversionReport(t *testing.T, r catalog.ConversionReport) {
+// checkConversionReport asserts what every accepted conversion report holds.
+// At most 20 entries per type, each reason printable ASCII with a non-space
+// byte and at most 256 bytes from schema 1.7 (1024 below), and counts that
+// cover at least the carried entries. From 1.7 every carried cause matches the
+// cause pattern, body_row_count is present exactly on (table, unreadable),
+// the verdict is decided and the cause counts sum to the type counts. Below
+// 1.7 no entry has a cause and the verdict is undetermined.
+func checkConversionReport(t *testing.T, meta catalog.IngestionMeta) {
 	t.Helper()
+	r := meta.Conversion
+	// The adapter reads both parts with Atoi, so "01.7" is accepted as 1.7.
+	_, minorText, _ := strings.Cut(meta.SchemaVersion, ".")
+	minor, err := strconv.Atoi(minorText)
+	if err != nil {
+		t.Fatalf("accepted schema version %q has no integer minor", meta.SchemaVersion)
+	}
+	withCauses := minor >= 7
+	reasonLimit := 1024
+	if withCauses {
+		reasonLimit = 256
+	}
 	carried := map[string]int64{}
 	for _, e := range r.Entries {
 		carried[e.Type]++
-		if len(e.Reason) < 1 || len(e.Reason) > 1024 || strings.TrimSpace(e.Reason) == "" {
-			t.Fatalf("accepted a reason of %d bytes", len(e.Reason))
+		if len(e.Reason) < 1 || len(e.Reason) > reasonLimit || strings.TrimSpace(e.Reason) == "" {
+			t.Fatalf("accepted a reason of %d bytes at schema %s", len(e.Reason), meta.SchemaVersion)
 		}
 		for i := 0; i < len(e.Reason); i++ {
 			if e.Reason[i] < 0x20 || e.Reason[i] > 0x7e {
@@ -187,6 +218,21 @@ func checkConversionReport(t *testing.T, r catalog.ConversionReport) {
 		}
 		if e.Page < 0 {
 			t.Fatalf("accepted a negative page %d", e.Page)
+		}
+		if !withCauses {
+			if e.Cause != "" || e.BodyRowCount != nil {
+				t.Fatalf("schema %s entry carries cause %q or a body_row_count", meta.SchemaVersion, e.Cause)
+			}
+			continue
+		}
+		if !causePattern.MatchString(e.Cause) {
+			t.Fatalf("accepted cause %q", e.Cause)
+		}
+		if unreadableTable := e.Type == "table" && e.Cause == "unreadable"; unreadableTable != (e.BodyRowCount != nil) {
+			t.Fatalf("entry (%s, %s) has body_row_count %v", e.Type, e.Cause, e.BodyRowCount)
+		}
+		if e.BodyRowCount != nil && *e.BodyRowCount < 0 {
+			t.Fatalf("accepted a negative body_row_count %d", *e.BodyRowCount)
 		}
 	}
 	var total, kept int64
@@ -204,5 +250,24 @@ func checkConversionReport(t *testing.T, r catalog.ConversionReport) {
 	}
 	if total < kept {
 		t.Fatalf("counts sum to %d, below the %d carried entries", total, kept)
+	}
+	if !withCauses {
+		if r.ContentLoss != catalog.ContentLossUndetermined || len(r.CauseCounts) != 0 {
+			t.Fatalf("schema %s report has verdict %s and %d cause counts", meta.SchemaVersion, r.ContentLoss, len(r.CauseCounts))
+		}
+		return
+	}
+	if r.ContentLoss != catalog.ContentLossReported && r.ContentLoss != catalog.ContentLossNotReported {
+		t.Fatalf("schema %s report has verdict %s", meta.SchemaVersion, r.ContentLoss)
+	}
+	var causeTotal int64
+	for _, c := range r.CauseCounts {
+		causeTotal += c.Count
+	}
+	if causeTotal != total {
+		t.Fatalf("cause counts sum to %d, type counts to %d", causeTotal, total)
+	}
+	if want := meta.StructureMethod == "mapping" && r.ContentLoss == catalog.ContentLossReported; r.MappingContentDropped != want {
+		t.Fatalf("MappingContentDropped = %v with method %q and verdict %s", r.MappingContentDropped, meta.StructureMethod, r.ContentLoss)
 	}
 }

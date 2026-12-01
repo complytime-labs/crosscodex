@@ -56,5 +56,5 @@ does not read from the excerpt: every `PM-` key of the oracle except `PM-28` to 
 drops the PM-1 to PM-27 table, and ingestion reports that in `metadata.dropped` and the `mapping_rows_dropped`
 warning. The array equals the `PM-` members of `NIST53B_LOST_IDS` in crosscodex-ingestion
 `tests/fixtures/layout/mapping_expectations.py` at the pinned commit. It describes the behaviour of the ingestion
-commit pinned in `deploy/compose.ingestion.yaml` and must be revised when that pin changes. SHA-256
+commit pinned in `deploy/compose.ingestion.yaml` and must be revised when that pin changes. It was rechecked at the current pin, `ad7b65f463207459a6a4b0baa1b118eafe2972d2` (schema 1.7), and is unchanged: the suite passes with it, and the dropped table's `body_row_count` of 31 equals the 31 IDs listed. SHA-256
 `cc9c8b0997b920596c9a30e18b52d76d047eb819e276b157328521f8eb091da4`.

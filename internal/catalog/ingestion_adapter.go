@@ -40,6 +40,10 @@ const (
 	// structureMethodMinor is the first minor with metadata.structure_method
 	// and the section role.
 	structureMethodMinor = 4
+	// droppedCauseMinor is the first minor whose metadata.dropped entries state
+	// a cause. Every rule here that says "at 1.7" means a minor of at least
+	// this, because the producer's schema applies its 1.7 rules to later minors.
+	droppedCauseMinor = 7
 )
 
 // Values of metadata.structure_method (schema 1.4). A new value is a schema
@@ -90,8 +94,9 @@ var (
 	htmlProfileIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	// ingestionSHA256 is the form of a mapping or profile digest.
 	ingestionSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// droppedTypePattern is the rule for a dropped entry's type.
-	droppedTypePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	// droppedCodePattern is the rule for a dropped entry's type and, at schema
+	// 1.7 and later, its cause.
+	droppedCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	// warningCodePattern is the schema's rule for a structure warning code; the
 	// length bound is maxWarningCodeLen.
 	warningCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
@@ -110,9 +115,12 @@ const maxHTMLProfileIDLen = 128
 // must never reach a prompt, a log or the attestation.
 const (
 	maxDroppedTypes        = 16        // distinct dropped-entry types
+	maxDroppedCauses       = 16        // distinct dropped-entry causes (schema 1.7 and later)
 	maxDroppedPerType      = 20        // entries carried per type; the count stays exact
-	maxDroppedReasonLen    = 1024      // bytes, printable ASCII only
+	maxDroppedReasonLen    = 1024      // bytes, printable ASCII only; schema below 1.7
+	maxDroppedReasonLen17  = 256       // the same rule from schema 1.7
 	maxDroppedPage         = 1<<31 - 1 // the largest page that fits an int32
+	maxDroppedBodyRows     = 1<<31 - 1 // the largest body_row_count that fits an int32
 	maxDroppedPageDigits   = 10        // len("2147483647"): longer literals are refused unparsed
 	maxWarningCodeLen      = 64        // bytes
 	maxDistinctWarningCode = 32
@@ -163,6 +171,49 @@ type IngestionMeta struct {
 	Conversion ConversionReport
 }
 
+// ContentLoss is the verdict on whether a conversion left out content, decided
+// from the causes its dropped entries state.
+type ContentLoss int
+
+const (
+	// ContentLossUnspecified is the zero value: there is no conversion report.
+	ContentLossUnspecified ContentLoss = iota
+	// ContentLossUndetermined means the output is below schema 1.7: its entries
+	// state no cause, so no cause-based verdict exists.
+	ContentLossUndetermined
+	// ContentLossNotReported means that, at schema 1.7 or later, every dropped
+	// entry has a routine cause and the conversion did not warn that a mapping
+	// dropped rows. It is not proof that nothing needed was removed.
+	ContentLossNotReported
+	// ContentLossReported means that, at schema 1.7 or later, some dropped entry
+	// has a cause that is not routine, or the conversion warned that a mapping
+	// dropped rows.
+	ContentLossReported
+)
+
+// String returns "" for no report, otherwise undetermined, not_reported or
+// reported: the words the attestation, the CLI and the logs use.
+func (l ContentLoss) String() string {
+	switch l {
+	case ContentLossUndetermined:
+		return "undetermined"
+	case ContentLossNotReported:
+		return "not_reported"
+	case ContentLossReported:
+		return "reported"
+	}
+	return ""
+}
+
+// DroppedCauseCount is how many dropped entries state one cause.
+type DroppedCauseCount struct {
+	Cause string
+	// Count is every entry with the cause, not only the carried ones.
+	Count int64
+	// Loss is true when the cause is not routine (see routineDroppedCauses).
+	Loss bool
+}
+
 // DroppedEntry is one metadata.dropped entry: content the conversion left out.
 type DroppedEntry struct {
 	// Type is the kind of content left out. The producer's known values are
@@ -171,10 +222,17 @@ type DroppedEntry struct {
 	Type string
 	// Page is the 1-based page, 0 when the entry has none (JSON null).
 	Page int32
-	// Reason is the producer's explanation: 1 to 1024 bytes of printable ASCII.
-	// It is shaped by an untrusted document; never log it, put it in a prompt
-	// or sign it.
+	// Reason is the producer's explanation: 1 to 256 bytes of printable ASCII
+	// from schema 1.7, 1 to 1024 below. It is shaped by an untrusted document;
+	// never log it, put it in a prompt or sign it.
 	Reason string
+	// Cause is why the content was left out (schema 1.7 and later), matching
+	// ^[a-z][a-z0-9_]{0,31}$; "" below 1.7. A cause outside the producer's
+	// documented set is carried as it is and counts as a loss.
+	Cause string
+	// BodyRowCount is the number of body rows of a table that was dropped whole.
+	// It is non-nil exactly on a table entry whose cause is unreadable.
+	BodyRowCount *int32
 }
 
 // ConversionReport is what metadata.dropped and metadata.structure.warnings
@@ -183,17 +241,28 @@ type ConversionReport struct {
 	// Counts is the exact number of entries per type, for every entry. Non-nil,
 	// possibly empty.
 	Counts map[string]int64
-	// Entries holds at most 20 entries per type, sorted by type and in producer
-	// order within a type.
+	// Entries holds at most 20 entries per type, sorted by type. Within a type
+	// the entries whose cause is a loss come first, then the others, each in
+	// producer order. Below schema 1.7 every entry is in the second group.
 	Entries []DroppedEntry
 	// EntriesTruncated is true when some entry is in Counts but not in Entries.
 	EntriesTruncated bool
 	// Warnings are the distinct metadata.structure.warnings codes, sorted.
 	Warnings []string
 	// MappingContentDropped means the converter reported content that a mapping
-	// could not read. False is not proof that nothing was lost: see
-	// mappingContentDropped.
+	// could not read. It is true only under the mapping structure method. From
+	// schema 1.7 it is ContentLoss == ContentLossReported; below, a heuristic
+	// whose false is not proof that nothing was lost: see mappingContentDropped.
 	MappingContentDropped bool
+	// ContentLoss is the verdict decided from the causes, for every structure
+	// method. See ContentLoss.
+	ContentLoss ContentLoss
+	// CauseCounts is the number of entries per cause, for every entry, sorted by
+	// cause. Empty below schema 1.7.
+	CauseCounts []DroppedCauseCount
+	// UnreadableTableBodyRows is the sum of body_row_count over every entry: the
+	// rows of the document, not controls, that tables dropped whole held.
+	UnreadableTableBodyRows int64
 }
 
 // ingestionOutput and ingestionElement hold the schema v1 fields the adapter
@@ -550,7 +619,7 @@ func AdaptIngestionOutput(data []byte) (IngestionMeta, error) {
 			}
 			*f.dst = *f.value
 		}
-		if meta.Conversion, err = decodeConversionReport(data, identity.StructureMethod); err != nil {
+		if meta.Conversion, err = decodeConversionReport(data, identity.StructureMethod, minor); err != nil {
 			return identity, err
 		}
 		return meta, nil
@@ -830,9 +899,20 @@ func sourceItems(elements []ingestionElement, minor int) ([]oscal.ControlItem, e
 }
 
 // knownDroppedTypes are the dropped-entry types the producer documents. Any
-// other type that passes droppedTypePattern is carried and treated as a loss
+// other type that passes droppedCodePattern is carried and treated as a loss
 // by mappingContentDropped (when unsure, warn).
 var knownDroppedTypes = []string{"heading", "table", "row", "furniture", "paragraph", "section"}
+
+// routineDroppedCauses are the producer's routine causes (output-format.md,
+// "What was dropped"); every other cause is a loss, so a cause a later minor
+// adds warns until this list learns it. Do not enumerate the losses. It is a
+// code constant, not configuration: it is the meaning of a producer protocol
+// enum, and a setting could only make a loss look routine.
+var routineDroppedCauses = []string{"rejoin_header", "page_furniture", "declared_drop", "empty", "too_short"}
+
+// droppedCauseUnreadable is the cause of a table the mapping could not read,
+// the only entry that carries body_row_count.
+const droppedCauseUnreadable = "unreadable"
 
 // warningMappingRowsDropped is the structure warning code ingestion sets when
 // a mapping could not read a row, line or group.
@@ -849,7 +929,7 @@ func conversionReportRule(where, problem string) error {
 // metadata.structure.warnings from data, which AdaptIngestionOutput has
 // already decoded as a JSON object. Values are checked by rule; no
 // encoding/json error is wrapped because it would quote the offending value.
-func decodeConversionReport(data []byte, method string) (ConversionReport, error) {
+func decodeConversionReport(data []byte, method string, minor int) (ConversionReport, error) {
 	var top, metadata map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {
 		return ConversionReport{}, conversionReportRule("the document", "is not a JSON object")
@@ -859,23 +939,36 @@ func decodeConversionReport(data []byte, method string) (ConversionReport, error
 			return ConversionReport{}, conversionReportRule("metadata", "is not a JSON object")
 		}
 	}
-	report, err := decodeDropped(metadata["dropped"])
+	report, err := decodeDropped(metadata["dropped"], minor)
 	if err != nil {
 		return ConversionReport{}, err
 	}
 	if report.Warnings, err = decodeStructureWarnings(metadata["structure"]); err != nil {
 		return ConversionReport{}, err
 	}
-	report.MappingContentDropped = mappingContentDropped(method, report)
+	if minor < droppedCauseMinor {
+		report.ContentLoss = ContentLossUndetermined
+		report.MappingContentDropped = mappingContentDropped(method, report)
+		return report, nil
+	}
+	report.ContentLoss = ContentLossNotReported
+	if slices.Contains(report.Warnings, warningMappingRowsDropped) || slices.ContainsFunc(report.CauseCounts, func(c DroppedCauseCount) bool { return c.Loss }) {
+		report.ContentLoss = ContentLossReported
+	}
+	report.MappingContentDropped = method == ingestionMethodMapping && report.ContentLoss == ContentLossReported
 	return report, nil
 }
 
-// decodeDropped reads metadata.dropped in one pass: it counts every entry and
-// keeps at most maxDroppedPerType entries per type and maxDroppedTypes types,
-// so the memory held for entries is bounded. raw, the array itself, is held
-// once and is bounded by the upload size limit. raw is nil when the key is
-// absent.
-func decodeDropped(raw json.RawMessage) (ConversionReport, error) {
+// decodeDropped reads metadata.dropped in one pass: it counts every entry,
+// tallies every cause and body row, and keeps at most maxDroppedPerType
+// entries per type for each of losses and routine entries (so at most twice
+// that per type), over at most maxDroppedTypes types, so the memory held for
+// entries is bounded. The carried entries are the kept losses, then kept
+// routine entries up to maxDroppedPerType in all. raw, the array itself, is
+// held once and is bounded by the upload size limit. raw is nil when the key
+// is absent. Below droppedCauseMinor no entry states a cause, so every entry
+// counts as routine here.
+func decodeDropped(raw json.RawMessage, minor int) (ConversionReport, error) {
 	const path = "metadata.dropped"
 	report := ConversionReport{Counts: map[string]int64{}}
 	if len(raw) == 0 {
@@ -885,25 +978,47 @@ func decodeDropped(raw json.RawMessage) (ConversionReport, error) {
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
 		return report, conversionReportRule(path, "is not an array")
 	}
-	kept := map[string][]DroppedEntry{}
+	type keptEntries struct{ losses, routine []DroppedEntry }
+	kept := map[string]*keptEntries{}
+	causeCounts := map[string]int64{}
 	for i := 0; dec.More(); i++ {
 		var elem json.RawMessage
 		if err := dec.Decode(&elem); err != nil {
 			return report, conversionReportRule(path, "is not valid JSON")
 		}
-		entry, err := decodeDroppedEntry(fmt.Sprintf("%s[%d]", path, i), elem)
+		where := fmt.Sprintf("%s[%d]", path, i)
+		entry, err := decodeDroppedEntry(where, elem, minor)
 		if err != nil {
 			return report, err
 		}
 		if _, seen := report.Counts[entry.Type]; !seen && len(report.Counts) == maxDroppedTypes {
-			return report, conversionReportRule(fmt.Sprintf("%s[%d].type", path, i),
+			return report, conversionReportRule(where+".type",
 				fmt.Sprintf("would be a distinct type beyond the limit; at most %d distinct types are allowed", maxDroppedTypes))
 		}
+		if minor >= droppedCauseMinor {
+			if _, seen := causeCounts[entry.Cause]; !seen && len(causeCounts) == maxDroppedCauses {
+				return report, conversionReportRule(where+".cause",
+					fmt.Sprintf("would be a distinct cause beyond the limit; at most %d distinct causes are allowed", maxDroppedCauses))
+			}
+			causeCounts[entry.Cause]++
+		}
 		report.Counts[entry.Type]++
-		if len(kept[entry.Type]) < maxDroppedPerType {
-			kept[entry.Type] = append(kept[entry.Type], entry)
-		} else {
-			report.EntriesTruncated = true
+		if entry.BodyRowCount != nil {
+			// Each value is at most 2^31-1 and the entry count is bounded by the
+			// upload size, so the int64 sum cannot overflow.
+			report.UnreadableTableBodyRows += int64(*entry.BodyRowCount)
+		}
+		k := kept[entry.Type]
+		if k == nil {
+			k = &keptEntries{}
+			kept[entry.Type] = k
+		}
+		group := &k.routine
+		if minor >= droppedCauseMinor && !slices.Contains(routineDroppedCauses, entry.Cause) {
+			group = &k.losses
+		}
+		if len(*group) < maxDroppedPerType {
+			*group = append(*group, entry)
 		}
 	}
 	types := make([]string, 0, len(kept))
@@ -912,14 +1027,27 @@ func decodeDropped(raw json.RawMessage) (ConversionReport, error) {
 	}
 	sort.Strings(types)
 	for _, t := range types {
-		report.Entries = append(report.Entries, kept[t]...)
+		k := kept[t]
+		carried := append(slices.Clone(k.losses), k.routine[:min(len(k.routine), maxDroppedPerType-len(k.losses))]...)
+		report.Entries = append(report.Entries, carried...)
+		if report.Counts[t] > int64(len(carried)) {
+			report.EntriesTruncated = true
+		}
 	}
+	for cause, n := range causeCounts {
+		report.CauseCounts = append(report.CauseCounts, DroppedCauseCount{
+			Cause: cause, Count: n, Loss: !slices.Contains(routineDroppedCauses, cause)})
+	}
+	sort.Slice(report.CauseCounts, func(a, b int) bool { return report.CauseCounts[a].Cause < report.CauseCounts[b].Cause })
 	return report, nil
 }
 
 // decodeDroppedEntry checks one metadata.dropped element against the producer
-// contract; keys other than type, page and reason are ignored.
-func decodeDroppedEntry(path string, raw json.RawMessage) (DroppedEntry, error) {
+// contract for the schema minor. At droppedCauseMinor and later it requires a
+// cause and, on a table whose cause is unreadable, a body_row_count; below
+// that it refuses either key, which no genuine older output carries. Other
+// keys are ignored.
+func decodeDroppedEntry(path string, raw json.RawMessage, minor int) (DroppedEntry, error) {
 	var entry DroppedEntry
 	var obj map[string]json.RawMessage
 	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &obj) != nil {
@@ -934,7 +1062,7 @@ func decodeDroppedEntry(path string, raw json.RawMessage) (DroppedEntry, error) 
 	if !ok {
 		return entry, conversionReportRule(path+".type", "is not a string")
 	}
-	if !droppedTypePattern.MatchString(typ) {
+	if !droppedCodePattern.MatchString(typ) {
 		return entry, conversionReportRule(path+".type", "does not match ^[a-z][a-z0-9_]{0,31}$")
 	}
 	entry.Type = typ
@@ -947,10 +1075,45 @@ func decodeDroppedEntry(path string, raw json.RawMessage) (DroppedEntry, error) 
 	if !ok {
 		return entry, conversionReportRule(path+".reason", "is not a string")
 	}
-	if err := checkDroppedReason(path+".reason", reason); err != nil {
+	if err := checkDroppedReason(path+".reason", reason, minor); err != nil {
 		return entry, err
 	}
 	entry.Reason = reason
+	if minor < droppedCauseMinor {
+		for _, key := range []string{"cause", "body_row_count"} {
+			if _, present := obj[key]; present {
+				return entry, conversionReportRule(path+"."+key, fmt.Sprintf("is not allowed below schema 1.%d", droppedCauseMinor))
+			}
+		}
+		return entry, nil
+	}
+	rawCause, ok := obj["cause"]
+	if !ok {
+		return entry, conversionReportRule(path+".cause", fmt.Sprintf("is missing; schema 1.%d and later require it", droppedCauseMinor))
+	}
+	cause, ok := jsonString(rawCause)
+	if !ok {
+		return entry, conversionReportRule(path+".cause", "is not a string")
+	}
+	if !droppedCodePattern.MatchString(cause) {
+		return entry, conversionReportRule(path+".cause", "does not match ^[a-z][a-z0-9_]{0,31}$")
+	}
+	entry.Cause = cause
+	rawRows, hasRows := obj["body_row_count"]
+	unreadableTable := entry.Type == "table" && entry.Cause == droppedCauseUnreadable
+	switch {
+	case unreadableTable && !hasRows:
+		return entry, conversionReportRule(path+".body_row_count", fmt.Sprintf("is missing; schema 1.%d requires it on a table entry whose cause is unreadable", droppedCauseMinor))
+	case !unreadableTable && hasRows:
+		return entry, conversionReportRule(path+".body_row_count", "is only allowed on a table entry whose cause is unreadable")
+	case hasRows:
+		n, ok := parseDigitsLiteral(rawRows)
+		if !ok || n > maxDroppedBodyRows {
+			return entry, conversionReportRule(path+".body_row_count", "is not an integer from 0 to 2147483647 written as digits only")
+		}
+		rows := int32(n)
+		entry.BodyRowCount = &rows
+	}
 	return entry, nil
 }
 
@@ -970,29 +1133,42 @@ func decodeDroppedPage(path string, raw json.RawMessage) (int32, error) {
 	if string(raw) == "null" {
 		return 0, nil
 	}
-	const problem = "is not null or an integer from 1 to 2147483647 written as digits only"
-	if len(raw) == 0 || len(raw) > maxDroppedPageDigits {
-		return 0, conversionReportRule(path, problem)
-	}
-	for _, b := range raw {
-		if b < '0' || b > '9' {
-			return 0, conversionReportRule(path, problem)
-		}
-	}
-	n, err := strconv.ParseInt(string(raw), 10, 64)
-	if err != nil || n < 1 || n > maxDroppedPage {
-		return 0, conversionReportRule(path, problem)
+	n, ok := parseDigitsLiteral(raw)
+	if !ok || n < 1 || n > maxDroppedPage {
+		return 0, conversionReportRule(path, "is not null or an integer from 1 to 2147483647 written as digits only")
 	}
 	return int32(n), nil
 }
 
-// checkDroppedReason requires 1 to maxDroppedReasonLen bytes, each U+0020 to
-// U+007E, with at least one that is not a space. Printable ASCII only, because
+// parseDigitsLiteral returns the value of a JSON number literal that is at most
+// maxDroppedPageDigits bytes of digits and nothing else. The literal is checked
+// before it is parsed, so a multi-kilobyte number costs nothing; the caller
+// checks the range.
+func parseDigitsLiteral(raw json.RawMessage) (int64, bool) {
+	if len(raw) == 0 || len(raw) > maxDroppedPageDigits {
+		return 0, false
+	}
+	for _, b := range raw {
+		if b < '0' || b > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(string(raw), 10, 64)
+	return n, err == nil
+}
+
+// checkDroppedReason requires 1 to maxDroppedReasonLen17 bytes from schema 1.7
+// (maxDroppedReasonLen below), each U+0020 to U+007E, with at least one that is
+// not a space. Printable ASCII only, because
 // unicode.IsPrint passes invisible and stacking runes. A reason is never
 // truncated: that would rewrite the producer's evidence.
-func checkDroppedReason(path, reason string) error {
-	if reason == "" || len(reason) > maxDroppedReasonLen {
-		return conversionReportRule(path, fmt.Sprintf("is not 1 to %d bytes", maxDroppedReasonLen))
+func checkDroppedReason(path, reason string, minor int) error {
+	limit := maxDroppedReasonLen
+	if minor >= droppedCauseMinor {
+		limit = maxDroppedReasonLen17
+	}
+	if reason == "" || len(reason) > limit {
+		return conversionReportRule(path, fmt.Sprintf("is not 1 to %d bytes", limit))
 	}
 	for i := 0; i < len(reason); i++ {
 		if reason[i] < 0x20 || reason[i] > 0x7e {
@@ -1049,7 +1225,9 @@ func decodeStructureWarnings(raw json.RawMessage) ([]string, error) {
 }
 
 // mappingContentDropped derives ConversionReport.MappingContentDropped: the
-// converter reported content that a mapping could not read. It is true when
+// converter reported content that a mapping could not read. It applies only
+// below schema 1.7, whose entries state no cause; from 1.7 the verdict comes
+// from the causes (see decodeConversionReport). It is true when
 // the structure method is mapping and the warnings contain
 // mapping_rows_dropped, or there is a table entry, or there is an entry whose
 // type is not one of the six known ones. It is false for every other method.
@@ -1058,9 +1236,6 @@ func decodeStructureWarnings(raw json.RawMessage) ([]string, error) {
 // proof that nothing was lost: output from a converter older than the
 // mapping_rows_dropped code reports an unreadable row only as a row entry,
 // which is also what a harmless rejoin of a split table looks like.
-//
-// Replace this rule when crosscodex-ingestion emits a cause per entry; the
-// field's contract stays the same.
 func mappingContentDropped(method string, r ConversionReport) bool {
 	if method != ingestionMethodMapping {
 		return false

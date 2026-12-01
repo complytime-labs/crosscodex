@@ -130,3 +130,25 @@ Licence: the ASVS file is derived from OWASP ASVS 5.0.0 and is shared under CC B
 (<https://creativecommons.org/licenses/by-sa/4.0/>), not under this repository's Apache-2.0 licence. The SP 800-53B
 file is derived from a US Government work.
 
+## Schema 1.7 document-mapping fixtures
+
+The same two PDF excerpts and mappings as the 1.6 fixtures above, converted by crosscodex-ingestion at commit
+`ad7b65f463207459a6a4b0baa1b118eafe2972d2` (schema 1.7, where each `metadata.dropped` entry has a `cause` and a table
+dropped whole has `body_row_count`). Made on 2026-12-01 by running `task test:integration:ingestion`, which submits
+each PDF with its mapping through the gateway and writes the stored output to
+`.test-output/ingestion/<pdf name>.structured.json`; the files are copied unchanged. The two files differ between runs
+only in `metadata.processing_time_ms`. The 1.6 files stay as the record of that schema.
+
+| File | Input PDF SHA-256 | Mapping | File SHA-256 |
+| --- | --- | --- | --- |
+| `nist-sp800-53b-mapping-excerpt-1.7.json` | `c161fa1b748650dc85bfe028e8788c765a375f6cb2acda42309964a52c406cf0` | `nist-sp800-53b-pdf` | `b45f94ba85d78b4eef44ffa4cdcf8bbde65082bd5c2d81eb2bfa915cb8ecabb8` |
+| `owasp-asvs-5.0.0-mapping-excerpt-1.7.json` | `cdbdb77307a54b291ddda67c98ecd6e2bc3d8ea6942e542131de413f6c077ff6` | `owasp-asvs-5.0.0-pdf` | `694136e2eb9724c4d8f7a9ae5512210c80187df2b882e80e7a2664a1c520add7` |
+
+What each holds:
+
+- SP 800-53B: `metadata.dropped` has 5 entries: 3 `furniture` with cause `page_furniture`, 1 `row` with cause
+  `unreadable`, and 1 `table` with cause `unreadable` and `body_row_count` 31. Warnings: `["mapping_rows_dropped"]`.
+- ASVS: `metadata.dropped` has 3 `row` entries, all with cause `rejoin_header`. Warnings: `["table_rejoined"]`.
+
+Licence: as for the 1.6 files (ASVS is CC BY-SA 4.0; SP 800-53B is a US Government work).
+

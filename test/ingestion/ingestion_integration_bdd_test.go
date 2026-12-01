@@ -500,7 +500,8 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 		// the SP 800-53B expectations hold for the ingestion commit pinned in
 		// deploy/compose.ingestion.yaml and change with that pin.
 		DescribeTable("imports a PDF through a document mapping under the publisher's own IDs",
-			func(pdfPath, mapping, oraclePath, lostPath string, wantDropped, mayAddGroups bool) {
+			func(pdfPath, mapping, oraclePath, lostPath string, wantDropped, mayAddGroups bool,
+				wantVerdict pb.IngestionContentLoss, wantCauses map[string]int64, wantLossCauses []string, wantBodyRows int64) {
 				pdf, err := os.ReadFile(pdfPath)
 				Expect(err).NotTo(HaveOccurred())
 				rawOracle, err := os.ReadFile(oraclePath)
@@ -542,14 +543,22 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 				Expect(resp.GetIngestionStructureMethod()).To(Equal("mapping"))
 				catalogID := resp.GetCatalogId()
 
+				type droppedEntry struct {
+					Type         string `json:"type"`
+					Page         int32  `json:"page"`
+					Cause        string `json:"cause"`
+					BodyRowCount *int32 `json:"body_row_count"`
+				}
 				var output struct {
-					Metadata struct {
+					SchemaVersion string `json:"schema_version"`
+					Metadata      struct {
 						StructureMethod string `json:"structure_method"`
 						Source          struct {
 							Mapping struct {
 								ID string `json:"id"`
 							} `json:"mapping"`
 						} `json:"source"`
+						Dropped []droppedEntry `json:"dropped"`
 					} `json:"metadata"`
 					Elements []struct {
 						ID   *string `json:"id"`
@@ -558,6 +567,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 				}
 				stored := s.readObject(s3, tenantID+"/"+resp.GetDocumentId())
 				Expect(json.Unmarshal(stored, &output)).To(Succeed())
+				Expect(output.SchemaVersion).To(Equal("1.7"), "the pinned ingestion states a cause per dropped entry from schema 1.7")
 				Expect(output.Metadata.StructureMethod).To(Equal("mapping"))
 				Expect(output.Metadata.Source.Mapping.ID).To(Equal(mapping))
 				Expect(os.WriteFile(filepath.Join(outDir, strings.TrimSuffix(filepath.Base(pdfPath), ".pdf")+".structured.json"), stored, 0o600)).To(Succeed())
@@ -619,13 +629,41 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 					Expect(counts).To(HaveKeyWithValue("table", BeEquivalentTo(1)))
 					Expect(report.GetStructureWarnings()).To(ContainElement("mapping_rows_dropped"))
 				}
+
+				// The verdict and the cause counts come from the causes the
+				// converter stated, not from the entry types.
+				Expect(report.GetContentLoss()).To(Equal(wantVerdict))
+				gotCauses, gotLossCauses := map[string]int64{}, []string{}
+				for _, c := range report.GetDroppedCauseCounts() {
+					gotCauses[c.GetCause()] = c.GetCount()
+					if c.GetLoss() {
+						gotLossCauses = append(gotLossCauses, c.GetCause())
+					}
+				}
+				Expect(gotCauses).To(Equal(wantCauses))
+				Expect(gotLossCauses).To(ConsistOf(wantLossCauses))
+				Expect(report.GetUnreadableTableBodyRows()).To(Equal(wantBodyRows))
+
+				// Every entry the service reports equals the stored output's:
+				// same type, page, cause and body row count.
+				gotEntries := []droppedEntry{}
+				for _, e := range report.GetDroppedEntries() {
+					entry := droppedEntry{Type: e.GetType(), Page: e.GetPage(), Cause: e.GetCause(), BodyRowCount: e.BodyRowCount}
+					gotEntries = append(gotEntries, entry)
+				}
+				// Holds only while each dropped type has at most 20 entries: the server carries at most 20 per type.
+				Expect(gotEntries).To(ConsistOf(output.Metadata.Dropped))
 			},
 			Entry("NIST SP 800-53B, families PL and PM, whose PM-1 to PM-27 table the mapping drops",
 				"testdata/nist-sp800-53b-mapping-excerpt.pdf", "nist-sp800-53b-pdf", "testdata/nist-sp800-53b-mapping-excerpt.oracle.json",
-				"testdata/nist-sp800-53b-mapping-excerpt.lost-ids.json", true, true),
+				"testdata/nist-sp800-53b-mapping-excerpt.lost-ids.json", true, true,
+				pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED,
+				map[string]int64{"page_furniture": 3, "unreadable": 2}, []string{"unreadable"}, int64(31)),
 			Entry("OWASP ASVS 5.0.0, chapter V3, read completely",
 				"testdata/owasp-asvs-5.0.0-mapping-excerpt.pdf", "owasp-asvs-5.0.0-pdf", "testdata/owasp-asvs-5.0.0-mapping-excerpt.oracle.json",
-				"", false, false),
+				"", false, false,
+				pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED,
+				map[string]int64{"rejoin_header": 3}, []string{}, int64(0)),
 		)
 
 		It("refuses a PDF its document mapping does not fit and creates no catalog", func() {

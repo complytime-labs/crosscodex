@@ -307,6 +307,83 @@ var _ = Describe("catalog import attestation", func() {
 				Not(HaveKey("ingestion_structure_warnings")), Not(HaveKey("ingestion_mapping_content_dropped")))),
 	)
 
+	DescribeTable("signs the content-loss verdict, the cause tally and the body-row total",
+		func(method string, report *pb.IngestionConversionReport, want types.GomegaMatcher) {
+			cat := &mockCatalog{parseFn: func(context.Context, *connect.Request[pb.ParseCatalogRequest]) (*connect.Response[pb.ParseCatalogResponse], error) {
+				return connect.NewResponse(&pb.ParseCatalogResponse{
+					CatalogId: "cat-1", IngestionStructureMethod: method, IngestionConversionReport: report,
+				}), nil
+			}}
+
+			_, err := service(forA, gateway.WithCatalogBackend(cat)).SubmitDocument(ctx, connect.NewRequest(&pb.SubmitDocumentRequest{
+				Source: &pb.SubmitDocumentRequest_Content{Content: content},
+			}))
+			Expect(err).NotTo(HaveOccurred())
+
+			link, err := gen.Verify(context.Background(), store.Objects()[ingestKey])
+			Expect(err).NotTo(HaveOccurred())
+			Expect(link.ByProducts).To(want)
+		},
+		Entry("an undetermined verdict is signed with no body-row total", "heading",
+			&pb.IngestionConversionReport{ContentLoss: pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNDETERMINED, UnreadableTableBodyRows: 9},
+			And(HaveKeyWithValue("ingestion_content_loss", "undetermined"),
+				Not(HaveKey("ingestion_unreadable_table_body_rows")), Not(HaveKey("ingestion_dropped_causes")))),
+		Entry("a catalog service that predates the verdict is signed as undetermined", "heading",
+			&pb.IngestionConversionReport{},
+			And(HaveKeyWithValue("ingestion_content_loss", "undetermined"),
+				Not(HaveKey("ingestion_unreadable_table_body_rows")))),
+		Entry("a verdict this gateway does not know is signed as undetermined", "heading",
+			&pb.IngestionConversionReport{ContentLoss: pb.IngestionContentLoss(99), UnreadableTableBodyRows: 4},
+			And(HaveKeyWithValue("ingestion_content_loss", "undetermined"),
+				Not(HaveKey("ingestion_unreadable_table_body_rows")))),
+		Entry("a clean verdict is signed with an explicit zero body-row total", "heading",
+			&pb.IngestionConversionReport{ContentLoss: pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED},
+			And(HaveKeyWithValue("ingestion_content_loss", "not_reported"),
+				HaveKeyWithValue("ingestion_unreadable_table_body_rows", "0"),
+				Not(HaveKey("ingestion_dropped_causes")))),
+		Entry("a reported loss is signed with the body-row total", "heading",
+			&pb.IngestionConversionReport{ContentLoss: pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED, UnreadableTableBodyRows: 31},
+			And(HaveKeyWithValue("ingestion_content_loss", "reported"),
+				HaveKeyWithValue("ingestion_unreadable_table_body_rows", "31"))),
+		Entry("cause counts are signed sorted by cause whatever order they arrive in", "table",
+			&pb.IngestionConversionReport{
+				ContentLoss: pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED,
+				DroppedCauseCounts: []*pb.IngestionDroppedCauseCount{
+					{Cause: "unreadable", Count: 2, Loss: true}, {Cause: "declared_drop", Count: 3},
+				},
+			},
+			HaveKeyWithValue("ingestion_dropped_causes", "declared_drop=3,unreadable=2")),
+		Entry("a mapping signs the new keys beside its mapping verdict", "mapping",
+			&pb.IngestionConversionReport{
+				ContentLoss:           pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED,
+				DroppedCounts:         []*pb.IngestionDroppedCount{{Type: "row", Count: 2}},
+				DroppedCauseCounts:    []*pb.IngestionDroppedCauseCount{{Cause: "unreadable", Count: 2, Loss: true}},
+				MappingContentDropped: true,
+			},
+			And(HaveKeyWithValue("ingestion_content_loss", "reported"),
+				HaveKeyWithValue("ingestion_dropped_causes", "unreadable=2"),
+				HaveKeyWithValue("ingestion_dropped_total", "2"),
+				HaveKeyWithValue("ingestion_dropped_counts", "row=2"),
+				HaveKeyWithValue("ingestion_mapping_content_dropped", "true"))),
+		Entry("a guessed structure keeps its four keys unchanged beside the new ones", "heading",
+			&pb.IngestionConversionReport{
+				ContentLoss:        pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED,
+				DroppedCounts:      []*pb.IngestionDroppedCount{{Type: "table", Count: 1}},
+				StructureWarnings:  []string{"w"},
+				DroppedCauseCounts: []*pb.IngestionDroppedCauseCount{{Cause: "declared_drop", Count: 1}},
+			},
+			And(HaveKeyWithValue("ingestion_dropped_total", "1"),
+				HaveKeyWithValue("ingestion_dropped_counts", "table=1"),
+				HaveKeyWithValue("ingestion_structure_warnings", "w"),
+				Not(HaveKey("ingestion_mapping_content_dropped")),
+				HaveKeyWithValue("ingestion_content_loss", "not_reported"),
+				HaveKeyWithValue("ingestion_dropped_causes", "declared_drop=1"),
+				HaveKeyWithValue("ingestion_unreadable_table_body_rows", "0"))),
+		Entry("no report (OSCAL) signs none of the three keys", "", (*pb.IngestionConversionReport)(nil),
+			And(Not(HaveKey("ingestion_content_loss")), Not(HaveKey("ingestion_dropped_causes")),
+				Not(HaveKey("ingestion_unreadable_table_body_rows")))),
+	)
+
 	DescribeTable("fails the import, without leaking the cause, when the link cannot be stored",
 		func(run importDocument) {
 			store.PutFunc = func(context.Context, string, io.Reader) error {

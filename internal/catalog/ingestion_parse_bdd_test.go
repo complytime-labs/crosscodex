@@ -357,6 +357,121 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "invalid_output"}: 1}))
 		})
 
+		DescribeTable("refuses a schema 1.7 cause rule break as an internal error that logs the path and rule, stores nothing and counts it",
+			func(schema, report, pathAndRule, canary string) {
+				seed()
+				cats, ctrls, conts := snapshot()
+				tp, err := telemetrytest.NewTestProvider()
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+				bus := &natsbustest.Fake{}
+
+				_, err = parseWith(reportService(catalog.WithMeter(tp.MeterProvider().Meter("test")), catalog.WithBus(bus)),
+					reportDoc("mapping", report, atSchema(schema)), "m")
+
+				Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
+				Expect(err).To(MatchError(ContainSubstring("the server logged the cause")))
+				Expect(err).NotTo(MatchError(ContainSubstring(canary)))
+				Expect(logs.String()).To(ContainSubstring(pathAndRule))
+				Expect(logs.String()).NotTo(ContainSubstring(canary))
+				expectUnchanged(cats, ctrls, conts)
+				Expect(bus.Published()).To(BeEmpty())
+				Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "invalid_output"}: 1}))
+			},
+			Entry("a cause that breaks the pattern", "1.7",
+				droppedReport(droppedEntry("row", "1", "r", withCause("ZZcanaryZZ"))),
+				"metadata.dropped[0].cause does not match", "ZZcanaryZZ"),
+			Entry("a body_row_count that is not digits", "1.7",
+				droppedReport(droppedEntry("table", "1", "r", withCause("unreadable"), withBodyRowCount(`"zzcanaryzz"`))),
+				"metadata.dropped[0].body_row_count is not an integer", "zzcanaryzz"),
+			Entry("a reason of 257 bytes", "1.7",
+				droppedReport(droppedEntry("row", "1", "zzcanaryzz"+strings.Repeat("a", 247), withCause("rejoin_header"))),
+				"metadata.dropped[0].reason is not 1 to 256 bytes", "zzcanaryzz"),
+			Entry("a cause below schema 1.7", "1.6",
+				droppedReport(droppedEntry("row", "1", "r", withCause("ZZcanaryZZ"))),
+				"metadata.dropped[0].cause is not allowed below schema 1.7", "ZZcanaryZZ"),
+		)
+
+		DescribeTable("maps the content loss verdict to its API enum",
+			func(loss catalog.ContentLoss, want crosscodexv1.IngestionContentLoss) {
+				Expect(catalog.ExportConversionReportProto(catalog.ConversionReport{ContentLoss: loss}).GetContentLoss()).To(Equal(want))
+			},
+			Entry("undetermined", catalog.ContentLossUndetermined, crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNDETERMINED),
+			Entry("not reported", catalog.ContentLossNotReported, crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED),
+			Entry("reported", catalog.ContentLossReported, crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED),
+			Entry("unspecified", catalog.ContentLossUnspecified, crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNSPECIFIED),
+			Entry("a value out of range", catalog.ContentLoss(99), crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNSPECIFIED),
+		)
+
+		It("keeps an unset body row count unset and a zero one set", func() {
+			zero, seven := int32(0), int32(7)
+
+			out := catalog.ExportConversionReportProto(catalog.ConversionReport{Entries: []catalog.DroppedEntry{
+				{Type: "row"}, {Type: "table", BodyRowCount: &zero}, {Type: "table", BodyRowCount: &seven}}})
+
+			Expect(out.GetDroppedEntries()[0].BodyRowCount).To(BeNil())
+			Expect(out.GetDroppedEntries()[1].BodyRowCount).NotTo(BeNil())
+			Expect(out.GetDroppedEntries()[1].GetBodyRowCount()).To(BeZero())
+			Expect(out.GetDroppedEntries()[2].GetBodyRowCount()).To(Equal(int32(7)))
+		})
+
+		It("returns each entry's cause and body row count, the cause counts and the body row total of a schema 1.7 import", func() {
+			report := droppedReport(
+				droppedEntry("table", "2", "header only", withCause("unreadable"), withBodyRowCount("0")),
+				droppedEntry("row", "3", "a rejoined header", withCause("rejoin_header")),
+				droppedEntry("table", "1", "a table", withCause("unreadable"), withBodyRowCount("7")),
+				droppedEntry("row", "4", canary, withCause("unreadable")))
+
+			resp, err := parseWith(reportService(), reportDoc("mapping", report, atSchema("1.7")), "m")
+
+			Expect(err).NotTo(HaveOccurred())
+			rep := resp.GetIngestionConversionReport()
+			Expect(rep.GetContentLoss()).To(Equal(crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED))
+			Expect(rep.GetMappingContentDropped()).To(BeTrue())
+			Expect(rep.GetUnreadableTableBodyRows()).To(Equal(int64(7)))
+			var causeCounts []string
+			for _, c := range rep.GetDroppedCauseCounts() {
+				causeCounts = append(causeCounts, fmt.Sprintf("%s=%d loss=%t", c.GetCause(), c.GetCount(), c.GetLoss()))
+			}
+			Expect(causeCounts).To(Equal([]string{"rejoin_header=1 loss=false", "unreadable=3 loss=true"}))
+			var entries []string
+			for _, e := range rep.GetDroppedEntries() {
+				body := "unset"
+				if e.BodyRowCount != nil {
+					body = fmt.Sprint(e.GetBodyRowCount())
+				}
+				entries = append(entries, e.GetType()+" "+e.GetCause()+" body="+body)
+			}
+			Expect(entries).To(Equal([]string{
+				"row unreadable body=unset", "row rejoin_header body=unset",
+				"table unreadable body=0", "table unreadable body=7"}))
+		})
+
+		It("returns no cause data for output below schema 1.7 and says its content loss is undetermined", func() {
+			resp, err := parseWith(reportService(), reportDoc("mapping", mappingReport), "m")
+
+			Expect(err).NotTo(HaveOccurred())
+			rep := resp.GetIngestionConversionReport()
+			Expect(rep.GetContentLoss()).To(Equal(crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNDETERMINED))
+			Expect(rep.GetDroppedCauseCounts()).To(BeEmpty())
+			Expect(rep.GetUnreadableTableBodyRows()).To(BeZero())
+			for _, e := range rep.GetDroppedEntries() {
+				Expect(e.GetCause()).To(BeEmpty())
+				Expect(e.BodyRowCount).To(BeNil())
+			}
+		})
+
+		It("logs the verdict word of a schema 1.7 import and neither its causes nor its reasons", func() {
+			report := droppedReport(droppedEntry("row", "4", canary, withCause("zzcausezz_unreadable")))
+
+			_, err := parseWith(reportService(), reportDoc("mapping", report, atSchema("1.7")), "m")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(logs.String()).To(ContainSubstring("content_loss=reported"))
+			Expect(logs.String()).NotTo(ContainSubstring("zzcausezz"))
+			Expect(logs.String()).NotTo(ContainSubstring("zzcanaryzz"))
+		})
+
 		It("logs the dropped total and the verdict, and never a reason", func() {
 			_, err := parseWith(reportService(), reportDoc("mapping", mappingReport), "m")
 
@@ -364,6 +479,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Expect(logs.String()).To(ContainSubstring("converted document imported by source IDs"))
 			Expect(logs.String()).To(ContainSubstring("dropped_total=4"))
 			Expect(logs.String()).To(ContainSubstring("mapping_content_dropped=true"))
+			Expect(logs.String()).To(ContainSubstring("content_loss=undetermined"))
 			Expect(logs.String()).NotTo(ContainSubstring("zzcanaryzz"))
 		})
 	})

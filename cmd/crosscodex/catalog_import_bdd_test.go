@@ -349,6 +349,189 @@ var _ = Describe("catalog import reporting", func() {
 		It("omits the report from JSON when the server sent none", func() {
 			Expect(runReport(nil, "--json")).NotTo(ContainSubstring("ingestion_conversion_report"))
 		})
+
+		Describe("the content-loss verdict and per-entry causes", func() {
+			const (
+				causeWarning = "Warning: the converter lost content it could not read or export (export_failed: 1, unreadable: 2). That content was not imported; compare the catalog with the document before relying on it.\n"
+				bareWarning  = "Warning: the converter lost content it could not read or export. That content was not imported; compare the catalog with the document before relying on it.\n"
+				oldWarning   = "Warning: the converter reported content the mapping could not read. That content was not imported; compare the catalog with the document before relying on it.\n"
+				note         = "Note: this import has no per-entry causes (the converter output or the server predates ingestion schema 1.7), so content the converter lost is only detected for --mapping imports. Upgrade the ingestion service.\n"
+			)
+			causeCounts := func() []*pb.IngestionDroppedCauseCount {
+				return []*pb.IngestionDroppedCauseCount{
+					{Cause: "unreadable", Count: 2, Loss: true},
+					{Cause: "rejoin_header", Count: 5, Loss: false},
+					{Cause: "export_failed", Count: 1, Loss: true},
+				}
+			}
+			verdictLines := func(out string) []string {
+				var lines []string
+				for _, l := range strings.Split(out, "\n") {
+					if strings.HasPrefix(l, "Warning:") || strings.HasPrefix(l, "Note:") {
+						lines = append(lines, l+"\n")
+					}
+				}
+				return lines
+			}
+
+			DescribeTable("prints exactly the verdict line the content_loss value selects",
+				func(loss pb.IngestionContentLoss, mappingDropped bool, counts []*pb.IngestionDroppedCauseCount, want ...string) {
+					out := runReport(&pb.IngestionConversionReport{
+						ContentLoss: loss, MappingContentDropped: mappingDropped, DroppedCauseCounts: counts,
+					})
+					if len(want) == 0 {
+						Expect(verdictLines(out)).To(BeEmpty())
+						return
+					}
+					Expect(verdictLines(out)).To(Equal(want))
+				},
+				Entry("reported lists the loss causes sorted, ignoring the others",
+					pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED, false, causeCounts(), causeWarning),
+				Entry("reported sorts loss causes by cause, not by the formatted line",
+					pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED, false,
+					[]*pb.IngestionDroppedCauseCount{{Cause: "a0", Count: 2, Loss: true}, {Cause: "a", Count: 1, Loss: true}},
+					"Warning: the converter lost content it could not read or export (a: 1, a0: 2). That content was not imported; compare the catalog with the document before relying on it.\n"),
+				Entry("reported with the legacy flag set still prints only the new warning",
+					pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED, true, causeCounts(), causeWarning),
+				Entry("reported with no loss cause omits the parenthetical",
+					pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED, true, []*pb.IngestionDroppedCauseCount{{Cause: "rejoin_header", Count: 5}}, bareWarning),
+				Entry("not reported prints no verdict line",
+					pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED, false, causeCounts()[1:2]),
+				Entry("not reported hides the legacy flag too",
+					pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED, true, nil),
+				Entry("undetermined with the legacy flag prints today's warning",
+					pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNDETERMINED, true, nil, oldWarning),
+				Entry("unspecified with the legacy flag prints today's warning",
+					pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNSPECIFIED, true, nil, oldWarning),
+				Entry("an unknown enum value with the legacy flag prints today's warning",
+					pb.IngestionContentLoss(99), true, nil, oldWarning),
+				Entry("undetermined without the flag prints the note",
+					pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNDETERMINED, false, nil, note),
+				Entry("unspecified without the flag prints the note",
+					pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNSPECIFIED, false, nil, note),
+				Entry("an unknown enum value without the flag prints the note",
+					pb.IngestionContentLoss(99), false, nil, note),
+			)
+
+			It("puts the dropped-whole rows line directly after the verdict line", func() {
+				out := runReport(&pb.IngestionConversionReport{
+					ContentLoss:             pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED,
+					DroppedCauseCounts:      causeCounts(),
+					UnreadableTableBodyRows: 14,
+					DroppedCounts:           []*pb.IngestionDroppedCount{{Type: "table", Count: 1}},
+				})
+				Expect(out).To(ContainSubstring(causeWarning +
+					"Rows in tables dropped whole: 14 (rows of the document, not controls)\n" +
+					"Left out during conversion:\n"))
+			})
+
+			It("puts the rows line where the verdict line would be when there is none", func() {
+				out := runReport(&pb.IngestionConversionReport{
+					ContentLoss:             pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED,
+					UnreadableTableBodyRows: 14,
+					DroppedCounts:           []*pb.IngestionDroppedCount{{Type: "table", Count: 1}},
+				})
+				Expect(out).To(ContainSubstring("Structure: from mapping m-1\n" +
+					"Rows in tables dropped whole: 14 (rows of the document, not controls)\n" +
+					"Left out during conversion:\n"))
+			})
+
+			It("prints no rows line when the total is 0", func() {
+				out := runReport(&pb.IngestionConversionReport{ContentLoss: pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED, DroppedCauseCounts: causeCounts()})
+				Expect(out).NotTo(ContainSubstring("Rows in tables dropped whole"))
+			})
+
+			It("prints a cause, and body rows when counted, on the entry line", func() {
+				one, zero, many := int32(1), int32(0), int32(14)
+				out := runReport(&pb.IngestionConversionReport{
+					ContentLoss:        pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED,
+					DroppedCauseCounts: causeCounts(),
+					DroppedCounts:      []*pb.IngestionDroppedCount{{Type: "table", Count: 3}, {Type: "row", Count: 1}, {Type: "paragraph", Count: 1}},
+					DroppedEntries: []*pb.IngestionDroppedEntry{
+						{Type: "table", Page: 2, Reason: "r2", Cause: "unreadable", BodyRowCount: &many},
+						{Type: "table", Page: 3, Reason: "r3", Cause: "unreadable", BodyRowCount: &one},
+						{Type: "table", Page: 4, Reason: "r4", Cause: "unreadable", BodyRowCount: &zero},
+						{Type: "row", Page: 5, Reason: "r5", Cause: "rejoin_header"},
+						{Type: "paragraph", Reason: "r6", Cause: "unreadable"},
+					},
+				})
+				Expect(out).To(ContainSubstring("    page 2 (unreadable, 14 body rows): r2\n"))
+				Expect(out).To(ContainSubstring("    page 3 (unreadable, 1 body row): r3\n"))
+				Expect(out).To(ContainSubstring("    page 4 (unreadable, 0 body rows): r4\n"))
+				Expect(out).To(ContainSubstring("    page 5 (rejoin_header): r5\n"))
+				Expect(out).To(ContainSubstring("    no page (unreadable): r6\n"))
+			})
+
+			It("escapes control sequences in a cause, in the summary and on the entry line", func() {
+				out := runReport(&pb.IngestionConversionReport{
+					ContentLoss:        pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED,
+					DroppedCauseCounts: []*pb.IngestionDroppedCauseCount{{Cause: "un\x1b[31mreadable", Count: 1, Loss: true}},
+					DroppedCounts:      []*pb.IngestionDroppedCount{{Type: "table", Count: 1}},
+					DroppedEntries:     []*pb.IngestionDroppedEntry{{Type: "table", Page: 1, Reason: "r", Cause: "un\x1b[31mreadable"}},
+				})
+				Expect(out).NotTo(ContainSubstring("\x1b"))
+				Expect(out).To(ContainSubstring(`(un\x1b[31mreadable: 1)`))
+				Expect(out).To(ContainSubstring(`page 1 (un\x1b[31mreadable): r`))
+			})
+
+			It("prints no verdict or rows line for an import with no conversion report", func() {
+				out := runReport(nil)
+				Expect(out).NotTo(ContainSubstring("Warning:"))
+				Expect(out).NotTo(ContainSubstring("Note:"))
+				Expect(out).NotTo(ContainSubstring("Rows in tables dropped whole"))
+			})
+
+			DescribeTable("names the verdict in JSON",
+				func(loss pb.IngestionContentLoss, want string) {
+					out := runReport(&pb.IngestionConversionReport{ContentLoss: loss}, "--json")
+					var got struct {
+						Report map[string]any `json:"ingestion_conversion_report"`
+					}
+					Expect(json.Unmarshal([]byte(out), &got)).To(Succeed())
+					Expect(got.Report).To(HaveKeyWithValue("content_loss", want))
+				},
+				Entry("reported", pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED, "reported"),
+				Entry("not reported", pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED, "not_reported"),
+				Entry("undetermined", pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNDETERMINED, "undetermined"),
+				Entry("unspecified as undetermined", pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNSPECIFIED, "undetermined"),
+				Entry("an unknown enum value as undetermined", pb.IngestionContentLoss(99), "undetermined"),
+			)
+
+			It("carries cause counts, the rows total and entry causes in JSON", func() {
+				zero := int32(0)
+				out := runReport(&pb.IngestionConversionReport{
+					ContentLoss:             pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED,
+					DroppedCauseCounts:      causeCounts()[:2],
+					UnreadableTableBodyRows: 14,
+					DroppedEntries: []*pb.IngestionDroppedEntry{
+						{Type: "table", Page: 2, Reason: "a", Cause: "unreadable", BodyRowCount: &zero},
+						{Type: "row", Page: 3, Reason: "b"},
+					},
+				}, "--json")
+				var got struct {
+					Report map[string]any `json:"ingestion_conversion_report"`
+				}
+				Expect(json.Unmarshal([]byte(out), &got)).To(Succeed())
+				Expect(got.Report).To(HaveKeyWithValue("dropped_cause_counts", ConsistOf(
+					map[string]any{"cause": "unreadable", "count": float64(2), "loss": true},
+					map[string]any{"cause": "rejoin_header", "count": float64(5), "loss": false})))
+				Expect(got.Report).To(HaveKeyWithValue("unreadable_table_body_rows", float64(14)))
+				Expect(got.Report).To(HaveKeyWithValue("dropped_entries", ConsistOf(
+					map[string]any{"type": "table", "page": float64(2), "reason": "a", "cause": "unreadable", "body_row_count": float64(0)},
+					map[string]any{"type": "row", "page": float64(3), "reason": "b"})))
+			})
+
+			It("emits an empty cause list and a zero rows total, never null, for a report without causes", func() {
+				out := runReport(&pb.IngestionConversionReport{}, "--json")
+				var got struct {
+					Report map[string]any `json:"ingestion_conversion_report"`
+				}
+				Expect(json.Unmarshal([]byte(out), &got)).To(Succeed())
+				Expect(got.Report).To(HaveKeyWithValue("dropped_cause_counts", BeEmpty()))
+				Expect(got.Report).To(HaveKeyWithValue("unreadable_table_body_rows", float64(0)))
+				Expect(out).NotTo(ContainSubstring("null"))
+			})
+		})
 	})
 
 	It("emits an empty array, not null, when nothing is textless", func() {
