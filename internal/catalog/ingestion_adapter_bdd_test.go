@@ -1686,7 +1686,7 @@ var _ = Describe("conversion report causes", func() {
 		Entry("a loss then a routine cause", "export_failed", "rejoin_header", catalog.ContentLossNotReported, false),
 	)
 
-	It("gives two schema 1.7 documents that whose table entries differ only in cause and body_row_count the same content hash", func() {
+	It("gives two schema 1.7 documents whose table entries differ only in cause and body_row_count the same content hash", func() {
 		first := doc17("mapping", droppedEntry("table", "1", "r", withCause("unreadable"), withBodyRowCount("3")))
 		second := doc17("mapping", droppedEntry("table", "1", "r", withCause("empty")))
 		a, err := catalog.AdaptIngestionOutput(first)
