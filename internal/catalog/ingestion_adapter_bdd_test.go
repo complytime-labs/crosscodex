@@ -1546,7 +1546,7 @@ var _ = Describe("conversion report causes", func() {
 
 	It("sums body rows over every unreadable table, not only the carried ones", func() {
 		meta, err := catalog.AdaptIngestionOutput(doc17("mapping",
-			tablesWithBodyRows("table", "unreadable", "2", 25)...))
+			tablesWithBodyRows("2", 25)...))
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.Conversion.UnreadableTableBodyRows).To(Equal(int64(50)))
@@ -1686,9 +1686,9 @@ var _ = Describe("conversion report causes", func() {
 		Entry("a loss then a routine cause", "export_failed", "rejoin_header", catalog.ContentLossNotReported, false),
 	)
 
-	It("gives two schema 1.7 documents that differ only in causes and body-row counts the same content hash", func() {
+	It("gives two schema 1.7 documents that whose table entries differ only in cause and body_row_count the same content hash", func() {
 		first := doc17("mapping", droppedEntry("table", "1", "r", withCause("unreadable"), withBodyRowCount("3")))
-		second := doc17("mapping", rowWithCause("rejoin_header"))
+		second := doc17("mapping", droppedEntry("table", "1", "r", withCause("empty")))
 		a, err := catalog.AdaptIngestionOutput(first)
 		Expect(err).NotTo(HaveOccurred())
 		b, err := catalog.AdaptIngestionOutput(second)
@@ -1722,11 +1722,11 @@ func distinctCausesReport(n int) string {
 	return droppedReport(entries...)
 }
 
-// tablesWithBodyRows is n entries of typ and cause that each state bodyRows body rows.
-func tablesWithBodyRows(typ, cause, bodyRows string, n int) []string {
+// tablesWithBodyRows is n unreadable table entries that each state bodyRows body rows.
+func tablesWithBodyRows(bodyRows string, n int) []string {
 	entries := make([]string, n)
 	for i := range entries {
-		entries[i] = droppedEntry(typ, "null", "table dropped", withCause(cause), withBodyRowCount(bodyRows))
+		entries[i] = droppedEntry("table", "null", "table dropped", withCause("unreadable"), withBodyRowCount(bodyRows))
 	}
 	return entries
 }

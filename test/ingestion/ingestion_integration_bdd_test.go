@@ -651,6 +651,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 					entry := droppedEntry{Type: e.GetType(), Page: e.GetPage(), Cause: e.GetCause(), BodyRowCount: e.BodyRowCount}
 					gotEntries = append(gotEntries, entry)
 				}
+				// Holds only while each dropped type has at most 20 entries: the server carries at most 20 per type.
 				Expect(gotEntries).To(ConsistOf(output.Metadata.Dropped))
 			},
 			Entry("NIST SP 800-53B, families PL and PM, whose PM-1 to PM-27 table the mapping drops",

@@ -307,7 +307,7 @@ var _ = Describe("catalog import attestation", func() {
 				Not(HaveKey("ingestion_structure_warnings")), Not(HaveKey("ingestion_mapping_content_dropped")))),
 	)
 
-	DescribeTable("signs the content-loss verdict, the cause tally and the body-row total without disturbing the four dropped keys",
+	DescribeTable("signs the content-loss verdict, the cause tally and the body-row total",
 		func(method string, report *pb.IngestionConversionReport, want types.GomegaMatcher) {
 			cat := &mockCatalog{parseFn: func(context.Context, *connect.Request[pb.ParseCatalogRequest]) (*connect.Response[pb.ParseCatalogResponse], error) {
 				return connect.NewResponse(&pb.ParseCatalogResponse{
@@ -375,7 +375,10 @@ var _ = Describe("catalog import attestation", func() {
 			And(HaveKeyWithValue("ingestion_dropped_total", "1"),
 				HaveKeyWithValue("ingestion_dropped_counts", "table=1"),
 				HaveKeyWithValue("ingestion_structure_warnings", "w"),
-				Not(HaveKey("ingestion_mapping_content_dropped")))),
+				Not(HaveKey("ingestion_mapping_content_dropped")),
+				HaveKeyWithValue("ingestion_content_loss", "not_reported"),
+				HaveKeyWithValue("ingestion_dropped_causes", "declared_drop=1"),
+				HaveKeyWithValue("ingestion_unreadable_table_body_rows", "0"))),
 		Entry("no report (OSCAL) signs none of the three keys", "", (*pb.IngestionConversionReport)(nil),
 			And(Not(HaveKey("ingestion_content_loss")), Not(HaveKey("ingestion_dropped_causes")),
 				Not(HaveKey("ingestion_unreadable_table_body_rows")))),

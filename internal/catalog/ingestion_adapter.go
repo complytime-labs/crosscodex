@@ -1103,7 +1103,7 @@ func decodeDroppedEntry(path string, raw json.RawMessage, minor int) (DroppedEnt
 	unreadableTable := entry.Type == "table" && entry.Cause == droppedCauseUnreadable
 	switch {
 	case unreadableTable && !hasRows:
-		return entry, conversionReportRule(path+".body_row_count", "is missing; schema 1.7 requires it on a table entry whose cause is unreadable")
+		return entry, conversionReportRule(path+".body_row_count", fmt.Sprintf("is missing; schema 1.%d requires it on a table entry whose cause is unreadable", droppedCauseMinor))
 	case !unreadableTable && hasRows:
 		return entry, conversionReportRule(path+".body_row_count", "is only allowed on a table entry whose cause is unreadable")
 	case hasRows:

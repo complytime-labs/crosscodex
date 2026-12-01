@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -393,7 +394,8 @@ const maxPrintedDroppedEntries = 3
 // printConversionReport lists what ingestion left out of a converted document,
 // by type with exact counts, plus the converter's warning codes. Entries are
 // parts of the converted document, not controls, so no line states how many
-// controls are missing. It prints nothing for a nil or empty report. Type,
+// controls are missing. It prints nothing for a nil report; an empty one
+// still prints the verdict Note an older server's report calls for. Type,
 // reason and warning codes come from the converter and are escaped.
 func printConversionReport(w io.Writer, r *pb.IngestionConversionReport) {
 	if r == nil {
@@ -401,15 +403,22 @@ func printConversionReport(w io.Writer, r *pb.IngestionConversionReport) {
 	}
 	switch contentLossName(r.GetContentLoss()) {
 	case "reported":
-		var lost []string
+		var lossCauses []*pb.IngestionDroppedCauseCount
 		for _, c := range r.GetDroppedCauseCounts() {
 			if c.GetLoss() {
-				lost = append(lost, fmt.Sprintf("%s: %d", terminalSafe(c.GetCause()), c.GetCount()))
+				lossCauses = append(lossCauses, c)
 			}
 		}
-		sort.Strings(lost)
+		// Sorted by cause, as the gateway orders them, not by the formatted line.
+		slices.SortFunc(lossCauses, func(a, b *pb.IngestionDroppedCauseCount) int {
+			return strings.Compare(a.GetCause(), b.GetCause())
+		})
 		detail := ""
-		if len(lost) > 0 {
+		if len(lossCauses) > 0 {
+			lost := make([]string, len(lossCauses))
+			for i, c := range lossCauses {
+				lost[i] = fmt.Sprintf("%s: %d", terminalSafe(c.GetCause()), c.GetCount())
+			}
 			detail = " (" + strings.Join(lost, ", ") + ")"
 		}
 		fmt.Fprintf(w, "Warning: the converter lost content it could not read or export%s. That content was not imported; compare the catalog with the document before relying on it.\n", detail)

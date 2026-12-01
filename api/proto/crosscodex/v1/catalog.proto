@@ -197,7 +197,9 @@ message IngestionConversionReport {
   // entry, which is also what a harmless rejoin looks like.
   bool mapping_content_dropped = 5;
   // Whether the converter left out content, for every structure method. This
-  // is the field to branch on. See IngestionContentLoss for each value.
+  // is the field to branch on. The verdict covers every dropped entry the
+  // converter reported, not only those carried in dropped_entries. See
+  // IngestionContentLoss for each value.
   IngestionContentLoss content_loss = 6;
   // Entries per cause, counting every entry the converter reported (not only
   // the ones carried in dropped_entries), sorted by cause. Empty below schema
@@ -216,9 +218,10 @@ message IngestionConversionReport {
 // Whether a conversion left out content, decided from the cause each dropped
 // entry states (schema 1.7 and later).
 enum IngestionContentLoss {
-  // No conversion report, or a server that predates this field. A report
-  // always carries one of the other three values; treat UNSPECIFIED as not
-  // determined, never as a statement that nothing was lost.
+  // No conversion report, or a report from a server that predates this field.
+  // A report from a server that has this field always carries one of the other
+  // three values; treat UNSPECIFIED as not determined, never as a statement
+  // that nothing was lost.
   INGESTION_CONTENT_LOSS_UNSPECIFIED = 0;
   // The output is below schema 1.7: its entries state no cause, so no verdict
   // exists. Re-convert with a current crosscodex-ingestion to get one.
@@ -246,7 +249,9 @@ message IngestionDroppedCauseCount {
   string cause = 1;
   int64 count = 2;
   // True when this server treats the cause as a loss of content: every cause
-  // except the routine ones it knows.
+  // except the five routine ones it knows (rejoin_header, page_furniture,
+  // declared_drop, empty, too_short). Rely on this bit rather than keeping a
+  // list of causes of your own.
   bool loss = 3;
 }
 
@@ -259,7 +264,8 @@ message IngestionDroppedEntry {
   // escape it before showing it. It is never logged by the server or signed
   // into an attestation.
   string reason = 3;
-  // Why the converter dropped the entry; empty below schema 1.7.
+  // Why the converter dropped the entry; empty below schema 1.7. Whether the
+  // cause is a loss is given by dropped_cause_counts[].loss.
   string cause = 4;
   // The body rows of a table dropped whole as unreadable: rows of the document,
   // not controls. Set only on such a table entry at schema 1.7 and later; 0 is
