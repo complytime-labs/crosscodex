@@ -1,0 +1,34 @@
+internal/catalog/ingestion_adapter_property_test.go
+  s_b5fc7429c0f84b::t_5ede3e54d52813 9-10,205-318
+  s_b5fc7429c0f84b::t_9e62463fa9e26f 319-321
+internal/catalog/catalog_fuzz_test.go
+  s_b5fc7429c0f84b::t_7af18c9898396f 63-65,81,83-92,115,176-180,184-191,193-202,206-207,217-231,249-267
+  s_b5fc7429c0f84b::t_bb81e2d084ef75 82
+internal/catalog/ingestion_parse_bdd_test.go
+  s_b5fc7429c0f84b::t_1b36e718a44cd4 360-394
+internal/catalog/ingestion_adapter.go
+  s_b5fc7429c0f84b::t_4e192e4cdc5349 43-46,97-99,118,120-121,123,174-216,225-227,229-235,244-246,253-255,257-265,622,902,906-916,932,942,949-958,962-971,981-983,989-990,995,998-1004,1006-1021,1030-1035,1037-1041,1046-1050,1065,1078,1082-1116,1136-1147,1149,1153,1157,1160-1162,1165-1171
+  s_b5fc7429c0f84b::t_bb81e2d084ef75 1228-1230
+internal/catalog/ingestion_adapter_bdd_test.go
+  s_b5fc7429c0f84b::t_538543f3a669fa 1706
+  s_b5fc7429c0f84b::t_dacce49f03f1b1 1374-1376,1386-1406,1408-1411,1413-1494,1496-1497,1499-1500,1502-1503,1506-1510,1512-1548,1550-1579,1581,1583,1585-1611,1613-1642,1644-1690,1692-1705,1708-1724,1727-1732
+  s_b5fc7429c0f84b::t_61cff0e26dcdcc 1073-1092,1099,1112-1126,1128-1133,1149-1150,1152-1155,1165
+  s_b5fc7429c0f84b::t_f4b847c57e76eb 1495,1498,1501,1504-1505,1511,1549,1580,1582,1584,1612,1643,1691,1707,1725-1726
+  s_b5fc7429c0f84b::t_4f5bd68aada849 1407,1412
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "918b091450fedbe5683085c9616b690e02636e25",
+  "prompts": {},
+  "sessions": {
+    "s_b5fc7429c0f84b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "80046786-aaf4-46da-b340-40020f7fc9af",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
