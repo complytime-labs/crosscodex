@@ -168,29 +168,70 @@ message TextlessControl {
 //   "section"   a section a mapping declares as dropped, its heading included,
 //               for example front matter (intended)
 // "section" and "furniture" are intended removals. Every other type can mean
-// that content was not read. See mapping_content_dropped for the signals
-// treated as a loss.
+// that content was not read. See content_loss for the signals treated as a
+// loss.
 // Any other type is carried as the converter named it; treat it as content that
 // was left out.
 message IngestionConversionReport {
   // Entries per type, counting every entry the converter reported, sorted by
   // type.
   repeated IngestionDroppedCount dropped_counts = 1;
-  // At most 20 entries per type, sorted by type and in converter order within a
-  // type. A noisy type cannot hide a rare one.
+  // At most 20 entries per type, sorted by type. Within a type, entries whose
+  // cause is a loss come before routine drops (see dropped_cause_counts), each
+  // group in converter order, so a noisy routine drop cannot hide a loss. A
+  // noisy type cannot hide a rare one.
   repeated IngestionDroppedEntry dropped_entries = 2;
   // True when dropped_entries holds fewer entries than dropped_counts counts.
   bool dropped_entries_truncated = 3;
   // Distinct warning codes from the converter's structuring step, sorted.
   repeated string structure_warnings = 4;
-  // The converter reported content that a mapping could not read. Derived from
-  // machine-readable signals only: structure method "mapping" together with the
-  // warning "mapping_rows_dropped", a dropped "table", or a dropped type this
-  // server does not know. False for every other structure method. False is not
-  // proof that nothing was lost: output from a converter that predates the
+  // The converter reported content that a mapping could not read. Covers
+  // imports through a mapping only: it is false for every other structure
+  // method, so it misses losses under those. Branch on content_loss instead.
+  // At schema 1.7 and later it equals (structure method is "mapping" AND
+  // content_loss is REPORTED). Below 1.7 it derives from machine-readable
+  // signals only: the warning "mapping_rows_dropped", a dropped "table", or a
+  // dropped type this server does not know. False is then not proof that
+  // nothing was lost: output from a converter that predates the
   // "mapping_rows_dropped" warning reports an unreadable row only as a "row"
   // entry, which is also what a harmless rejoin looks like.
   bool mapping_content_dropped = 5;
+  // Whether the converter left out content, for every structure method. This
+  // is the field to branch on. See IngestionContentLoss for each value.
+  IngestionContentLoss content_loss = 6;
+  // Entries per cause, counting every entry the converter reported (not only
+  // the ones carried in dropped_entries), sorted by cause. Empty below schema
+  // 1.7, which states no cause. At 1.7 and later the counts sum to the sum of
+  // dropped_counts.
+  repeated IngestionDroppedCauseCount dropped_cause_counts = 7;
+  // Body rows of every table dropped whole as unreadable, summed over every
+  // such entry, not only the carried ones. These are rows of the document, not
+  // controls: it says nothing about how many controls are missing. 0 has two
+  // meanings: the output is below schema 1.7, or no table was dropped whole or
+  // every one had a header and no body rows. content_loss tells them apart:
+  // UNDETERMINED is the former.
+  int64 unreadable_table_body_rows = 8;
+}
+
+// Whether a conversion left out content, decided from the cause each dropped
+// entry states (schema 1.7 and later).
+enum IngestionContentLoss {
+  // No conversion report, or a server that predates this field. A report
+  // always carries one of the other three values; treat UNSPECIFIED as not
+  // determined, never as a statement that nothing was lost.
+  INGESTION_CONTENT_LOSS_UNSPECIFIED = 0;
+  // The output is below schema 1.7: its entries state no cause, so no verdict
+  // exists. Re-convert with a current crosscodex-ingestion to get one.
+  INGESTION_CONTENT_LOSS_UNDETERMINED = 1;
+  // At schema 1.7 or later, every dropped entry has a routine cause and the
+  // converter did not warn that a mapping dropped rows. This is not proof that
+  // nothing needed was removed: "page_furniture" and "too_short" are the
+  // converter's heuristics and can remove content that mattered.
+  INGESTION_CONTENT_LOSS_NOT_REPORTED = 2;
+  // At schema 1.7 or later, some dropped entry has a cause that is not routine
+  // (this includes a cause this server does not know) or the converter warned
+  // "mapping_rows_dropped".
+  INGESTION_CONTENT_LOSS_REPORTED = 3;
 }
 
 message IngestionDroppedCount {
@@ -198,14 +239,33 @@ message IngestionDroppedCount {
   int64 count = 2;
 }
 
+// The number of dropped entries that state one cause (schema 1.7 and later).
+message IngestionDroppedCauseCount {
+  // The converter's cause, for example "unreadable" or "rejoin_header". A cause
+  // this server does not know is reported as given, with loss true.
+  string cause = 1;
+  int64 count = 2;
+  // True when this server treats the cause as a loss of content: every cause
+  // except the routine ones it knows.
+  bool loss = 3;
+}
+
 message IngestionDroppedEntry {
   string type = 1;
   // The page the entry came from; 0 when the converter gave no page.
   int32 page = 2;
   // The converter's own text, shaped by the untrusted source document: printable
-  // ASCII, 1 to 1024 bytes. A client must escape it before showing it. It is
-  // never logged by the server or signed into an attestation.
+  // ASCII, 1 to 256 bytes from schema 1.7 and 1 to 1024 below. A client must
+  // escape it before showing it. It is never logged by the server or signed
+  // into an attestation.
   string reason = 3;
+  // Why the converter dropped the entry; empty below schema 1.7.
+  string cause = 4;
+  // The body rows of a table dropped whole as unreadable: rows of the document,
+  // not controls. Set only on such a table entry at schema 1.7 and later; 0 is
+  // a table with a header and no body rows, unset means the entry is not such
+  // a table.
+  optional int32 body_row_count = 5;
 }
 
 message Catalog {

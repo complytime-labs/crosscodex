@@ -576,12 +576,27 @@ func conversionReportProto(r ConversionReport) *crosscodexv1.IngestionConversion
 		DroppedEntriesTruncated: r.EntriesTruncated,
 		StructureWarnings:       r.Warnings,
 		MappingContentDropped:   r.MappingContentDropped,
+		UnreadableTableBodyRows: r.UnreadableTableBodyRows,
+	}
+	switch r.ContentLoss {
+	case ContentLossUndetermined:
+		out.ContentLoss = crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNDETERMINED
+	case ContentLossNotReported:
+		out.ContentLoss = crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED
+	case ContentLossReported:
+		out.ContentLoss = crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED
+	default:
+		out.ContentLoss = crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_UNSPECIFIED
+	}
+	for _, c := range r.CauseCounts {
+		out.DroppedCauseCounts = append(out.DroppedCauseCounts, &crosscodexv1.IngestionDroppedCauseCount{Cause: c.Cause, Count: c.Count, Loss: c.Loss})
 	}
 	for _, typ := range slices.Sorted(maps.Keys(r.Counts)) {
 		out.DroppedCounts = append(out.DroppedCounts, &crosscodexv1.IngestionDroppedCount{Type: typ, Count: r.Counts[typ]})
 	}
 	for _, e := range r.Entries {
-		out.DroppedEntries = append(out.DroppedEntries, &crosscodexv1.IngestionDroppedEntry{Type: e.Type, Page: e.Page, Reason: e.Reason})
+		out.DroppedEntries = append(out.DroppedEntries, &crosscodexv1.IngestionDroppedEntry{
+			Type: e.Type, Page: e.Page, Reason: e.Reason, Cause: e.Cause, BodyRowCount: e.BodyRowCount})
 	}
 	return out
 }
