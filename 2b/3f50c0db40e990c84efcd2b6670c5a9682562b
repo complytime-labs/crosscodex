@@ -1,0 +1,19 @@
+.taskfiles/test/litellm_config.yaml.tmpl
+  s_19b862090d4d63::t_4af727b4739506 45-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2b3f50c0db40e990c84efcd2b6670c5a9682562b",
+  "prompts": {},
+  "sessions": {
+    "s_19b862090d4d63": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2418abdc-98d8-46d3-9cff-118670e8487e",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
