@@ -16,10 +16,17 @@ CrossCodex is in early development. All foundational, domain, and service packag
 
 ## Upgrading
 
+The compose pin moves to crosscodex-ingestion commit `c811a27c0d236d744d35e732a1903b804d22950c`, which no longer reports a table's repeated header row as lost content (crosscodex-ingestion#38). No proto, schema or config change; the output schema stays 1.7 and content hashes are unchanged.
+
+- **Fewer false warnings.** A header row the converter leaves in a table's body was reported with the cause `unreadable`, so a mapped import printed the `Warning:` line even when every control was read. It now has the routine cause `rejoin_header`. An import whose only such entries were header rows prints no `Warning:` line, and its `content_loss` is `not_reported`.
+- **SP 800-53B.** The full document still prints the warning, for the three IDs that are not read (IA-2(6), SC-45(1), SC-45(2)).
+- **Earlier imports.** A catalog imported at the earlier pin keeps the verdict in its attestation. Import the document again to get the new one.
+- **Compose pin.** The first `task deploy:local INGESTION=1` after upgrading rebuilds the ingestion image at the new pin.
+
 The compose pin moves to crosscodex-ingestion commit `13ff80b31aadca21feeee85a7bbb676626858340`, whose `nist-sp800-53b-pdf` mapping reads the PM-1 to PM-27 table of NIST SP 800-53B (crosscodex-ingestion#38). No proto, schema or config change; the output schema stays 1.7.
 
 - **Re-import.** SP 800-53B imported through `--mapping nist-sp800-53b-pdf` now has 31 more controls (PM-1 to PM-27 and their enhancements), with a title and privacy baseline but no `low`, `moderate` or `high` value. Its content hash therefore differs from an import made at the earlier pin, and the attestation records the mapping's new SHA-256. Import the document again to get the controls; a catalog imported earlier is not changed.
-- **Still reported as lost.** Three IDs of the full document stay unread (IA-2(6), SC-45(1), SC-45(2)) and are reported as `unreadable` rows. The import also reports header rows the converter repeats inside a table as `unreadable` rows, so the `Warning:` line still prints for this document; the listed entries say which rows.
+- **Still reported as lost.** Three IDs of the full document stay unread (IA-2(6), SC-45(1), SC-45(2)) and are reported as `unreadable` rows. At this pin the import also reported header rows the converter repeats inside a table as `unreadable` rows; the note above changes that.
 - **Refusal.** The mapping now expects the PM table as the converter reads it today. A document without that table, such as an excerpt of other families, is refused (`InvalidArgument`) and no catalog is created.
 - **Compose pin.** The first `task deploy:local INGESTION=1` after upgrading rebuilds the ingestion image at the new pin.
 
