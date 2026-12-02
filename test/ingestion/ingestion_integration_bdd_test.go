@@ -500,7 +500,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 		// ingestion commit pinned in deploy/compose.ingestion.yaml and change
 		// with that pin.
 		DescribeTable("imports a PDF through a document mapping under the publisher's own IDs",
-			func(pdfPath, mapping, oraclePath string, wantDropped, mayAddGroups bool,
+			func(pdfPath, mapping, oraclePath string, mayAddGroups bool,
 				wantVerdict pb.IngestionContentLoss, wantCauses map[string]int64, wantLossCauses []string, wantBodyRows int64) {
 				pdf, err := os.ReadFile(pdfPath)
 				Expect(err).NotTo(HaveOccurred())
@@ -609,16 +609,8 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 
 				report := resp.GetIngestionConversionReport()
 				Expect(report).NotTo(BeNil())
-				Expect(report.GetMappingContentDropped()).To(Equal(wantDropped))
-				if wantDropped {
-					counts := map[string]int64{}
-					for _, c := range report.GetDroppedCounts() {
-						counts[c.GetType()] = c.GetCount()
-					}
-					Expect(counts).To(HaveKeyWithValue("row", BeEquivalentTo(1)))
-					Expect(counts).NotTo(HaveKey("table"))
-					Expect(report.GetStructureWarnings()).To(ContainElement("mapping_rows_dropped"))
-				}
+				Expect(report.GetMappingContentDropped()).To(BeFalse())
+				Expect(report.GetStructureWarnings()).NotTo(ContainElement("mapping_rows_dropped"))
 
 				// The verdict and the cause counts come from the causes the
 				// converter stated, not from the entry types.
@@ -644,14 +636,14 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 				// Holds only while each dropped type has at most 20 entries: the server carries at most 20 per type.
 				Expect(gotEntries).To(ConsistOf(output.Metadata.Dropped))
 			},
-			Entry("NIST SP 800-53B, families PL and PM, read completely but for one leaked header row",
+			Entry("NIST SP 800-53B, families PL and PM, read completely",
 				"testdata/nist-sp800-53b-mapping-excerpt.pdf", "nist-sp800-53b-pdf", "testdata/nist-sp800-53b-mapping-excerpt.oracle.json",
-				true, true,
-				pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED,
-				map[string]int64{"page_furniture": 3, "unreadable": 1}, []string{"unreadable"}, int64(0)),
+				true,
+				pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED,
+				map[string]int64{"page_furniture": 3, "rejoin_header": 1}, []string{}, int64(0)),
 			Entry("OWASP ASVS 5.0.0, chapter V3, read completely",
 				"testdata/owasp-asvs-5.0.0-mapping-excerpt.pdf", "owasp-asvs-5.0.0-pdf", "testdata/owasp-asvs-5.0.0-mapping-excerpt.oracle.json",
-				false, false,
+				false,
 				pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED,
 				map[string]int64{"rejoin_header": 3}, []string{}, int64(0)),
 		)
