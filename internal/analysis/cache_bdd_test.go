@@ -977,11 +977,11 @@ var _ = Describe("Result reuse", func() {
 	})
 
 	Describe("Catalogs of stored results", func() {
-		It("stores a per-control task named by its control's Identifier under that control's catalog", func() {
+		It("stores a per-control task under its control's catalog without a catalog lookup", func() {
 			rig := newCacheRig()
 			stub := &analyzertest.CacheableStub[*pb.Control]{Stub: *newControlStub("artifacts"), Models: []analyzer.ModelUse{defaultUse}}
 			stub.GenerateWorkFunc = func(_ context.Context, c *pb.Control, _ analyzer.AnalyzerConfig) ([]analyzer.Task, error) {
-				payload, err := structpb.NewStruct(map[string]any{"control_id": c.GetIdentifier()})
+				payload, err := structpb.NewStruct(map[string]any{"control_id": c.GetControlId()})
 				Expect(err).NotTo(HaveOccurred())
 				return []analyzer.Task{{TaskID: "artifacts-" + c.GetControlId(), TaskType: "artifacts", Payload: payload}}, nil
 			}
@@ -1000,8 +1000,8 @@ var _ = Describe("Result reuse", func() {
 				{ControlId: "src-ac-1", Identifier: "AC-1", CatalogId: "cat-src"},
 				{ControlId: "tgt-pr-1", Identifier: "PR-1", CatalogId: "cat-tgt"},
 			}
-			// ControlCatalogs is keyed by ControlId: the Identifier-named
-			// tasks must not need it.
+			// No ControlCatalogs: a per-control task takes its catalog from the
+			// control it was generated from.
 			res, err := engine.Execute(rig.ctx, analysis.ExecutionRequest{JobID: "job-1", Controls: controls,
 				Cache: rig.settings(resultcache.ModeEnabled)})
 			Expect(err).NotTo(HaveOccurred())

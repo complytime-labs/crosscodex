@@ -315,12 +315,11 @@ func (e *Engine) planCache(ctx context.Context, name string, ra analyzer.Registe
 
 // taskCatalogs returns the catalogs of the controls a task's request
 // carries. A per-control task takes the catalog of the control it was
-// generated from (origin), which the analyzer may name by ControlId or by
-// Identifier (artifacts does); any other task looks its controls up by
-// ControlId in catalogs.
+// generated from (origin), which the analyzer names by ControlId; any other
+// task looks its controls up by ControlId in catalogs.
 func taskCatalogs(cr analyzer.CacheRequest, origin *pb.Control, catalogs map[string]string) (string, string, bool) {
 	if origin != nil && origin.GetCatalogId() != "" && cr.SourceControlID == cr.TargetControlID &&
-		(cr.SourceControlID == origin.GetControlId() || cr.SourceControlID == origin.GetIdentifier()) {
+		cr.SourceControlID == origin.GetControlId() {
 		return origin.GetCatalogId(), origin.GetCatalogId(), true
 	}
 	source, target := catalogs[cr.SourceControlID], catalogs[cr.TargetControlID]

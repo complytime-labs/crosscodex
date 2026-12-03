@@ -162,8 +162,8 @@ type e2eOptions struct {
 var critiqueRejectMarkers = [2]string{"Veto Source Marker", "Veto Target Marker"}
 
 // critiqueLLM is the deterministic LLM, except that relationship prompts get
-// an EQUIVALENT verdict and critique prompts naming both
-// critiqueRejectMarkers get a REJECT.
+// an EQUIVALENT verdict, critique prompts naming both critiqueRejectMarkers
+// get a REJECT, and artifacts prompts get one artifact.
 type critiqueLLM struct {
 	testspecs.DeterministicLLM
 }
@@ -176,6 +176,8 @@ func (c critiqueLLM) Complete(ctx context.Context, req *llmclient.CompletionRequ
 	switch req.PromptName {
 	case "relationship":
 		resp.Choices[0].Message.Content = "RELATIONSHIP: EQUIVALENT\nJUSTIFICATION: the same obligation\nSANITY_CHECK: PASS\nCONFIDENCE: HIGH"
+	case "artifacts":
+		resp.Choices[0].Message.Content = "ARTIFACT_NAME: Access control policy\nARTIFACT_TYPE: POLICY\nFREQUENCY: annual\nOWNER_ROLE: CISO\nDESCRIPTION: The policy that governs access."
 	case "critique":
 		var text strings.Builder
 		for _, m := range req.Messages {
@@ -822,6 +824,30 @@ var _ = Describe("Pipeline end-to-end with the critique stage", Ordered, func() 
 			Expect(r.Source.ID).To(HavePrefix(src+"/"), "edge source %s is not a source-catalog control", r.Source.ID)
 			Expect(r.Target.ID).To(HavePrefix(tgt+"/"), "edge target %s is not a target-catalog control", r.Target.ID)
 		}
+	})
+
+	It("links each extracted artifact to its control's graph node with a DEMANDS edge", func() {
+		catalogID := "cat-" + uuid.New().String()
+		env.seedCatalog(catalogID, "E2E Artifacts", []e2eControl{
+			{catalogID + "/section", "Access Control", "Access control family.", oscal.ClassSection, ""},
+			{catalogID + "/c1", "Account management", "Manage system accounts.", "SC", "section"},
+		})
+		// The graph keys a control by its ControlId, as the catalog projection does.
+		control := catalogID + "/c1"
+		Expect(env.graph.CreateNode(env.ctxA, env.tenantA, graphdb.Node{ID: control, Label: "Control", ValidFrom: time.Now().UTC()})).To(Succeed())
+
+		jobID := env.runJob(&pb.JobConfig{CatalogId: catalogID, TargetCatalogId: catalogID})
+
+		Eventually(func(g Gomega) {
+			rels, err := env.graph.QueryRelationships(env.ctxA, env.tenantA, graphdb.RelationshipQuery{
+				EdgeLabel:  "DEMANDS",
+				Properties: map[string]any{"job_id": jobID},
+			})
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(rels).To(HaveLen(1))
+			g.Expect(rels[0].Source.ID).To(Equal(control))
+			g.Expect(rels[0].Target.Label).To(Equal("Artifact"))
+		}, 30*time.Second, 250*time.Millisecond).Should(Succeed())
 	})
 })
 

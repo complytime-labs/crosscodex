@@ -32,7 +32,7 @@ var _ = Describe("artifacts result reuse", func() {
 		}
 		return artifacts.New(nil, prompts, cfg)
 	}
-	control := &pb.Control{Identifier: "AC-1", Statement: "Define access control policy.", Parts: map[string]string{"class": "compliance-requirement"}}
+	control := &pb.Control{ControlId: "cat-1/AC-1", Identifier: "AC-1", Statement: "Define access control policy.", Parts: map[string]string{"class": "compliance-requirement"}}
 
 	keysFor := func(a *artifacts.ArtifactsAnalyzer, control *pb.Control, jobID string) []string {
 		tasks, err := a.GenerateWork(testspecs.SetupTenantContext("test-tenant"), control,
@@ -71,7 +71,7 @@ var _ = Describe("artifacts result reuse", func() {
 				Expect(changed).NotTo(ContainElement(k))
 			}
 		},
-		Entry("the control text", newAnalyzer(), &pb.Control{Identifier: "AC-1", Statement: "A different statement.", Parts: map[string]string{"class": "compliance-requirement"}}),
+		Entry("the control text", newAnalyzer(), &pb.Control{ControlId: "cat-1/AC-1", Identifier: "AC-1", Statement: "A different statement.", Parts: map[string]string{"class": "compliance-requirement"}}),
 		Entry("the token limit", newAnalyzer(func(c *config.ArtifactsConfig) { c.MaxTokens = 501 }), control),
 		Entry("the temperature", newAnalyzer(func(c *config.ArtifactsConfig) { c.SamplingTemperature = 0.4 }), control),
 	)

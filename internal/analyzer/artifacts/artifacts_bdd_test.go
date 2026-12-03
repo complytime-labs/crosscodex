@@ -102,6 +102,7 @@ var _ = Describe("ArtifactsAnalyzer", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			control = &pb.Control{
+				ControlId:  "cat-1/AC-1",
 				Identifier: "AC-1",
 				Statement:  "The organization shall define access control policy.",
 				Parts:      map[string]string{"class": "compliance-requirement"},
@@ -144,13 +145,13 @@ var _ = Describe("ArtifactsAnalyzer", func() {
 				tasks, err := a.GenerateWork(ctx, control, analyzerCfg)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(tasks).To(HaveLen(1))
-				Expect(tasks[0].TaskID).To(Equal("artifacts-AC-1-skip"))
+				Expect(tasks[0].TaskID).To(Equal("artifacts-cat-1/AC-1-skip"))
 				Expect(tasks[0].TaskType).To(Equal("artifacts"))
 
 				payloadStruct, ok := tasks[0].Payload.(*structpb.Struct)
 				Expect(ok).To(BeTrue())
 				payload := payloadStruct.AsMap()
-				Expect(payload["control_id"]).To(Equal("AC-1"))
+				Expect(payload["control_id"]).To(Equal("cat-1/AC-1"))
 				Expect(payload["skipped"]).To(Equal("true"))
 			})
 		})
@@ -163,7 +164,7 @@ var _ = Describe("ArtifactsAnalyzer", func() {
 				tasks, err := a.GenerateWork(ctx, control, analyzerCfg)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(tasks).To(HaveLen(1))
-				Expect(tasks[0].TaskID).To(Equal("artifacts-AC-1-skip"))
+				Expect(tasks[0].TaskID).To(Equal("artifacts-cat-1/AC-1-skip"))
 				Expect(tasks[0].PreBuiltResult).To(BeTrue())
 			})
 		})
@@ -206,7 +207,7 @@ var _ = Describe("ArtifactsAnalyzer", func() {
 				tasks, err := a.GenerateWork(ctx, control, analyzerCfg)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(tasks).To(HaveLen(1))
-				Expect(tasks[0].TaskID).To(Equal("artifacts-AC-1-skip"))
+				Expect(tasks[0].TaskID).To(Equal("artifacts-cat-1/AC-1-skip"))
 				Expect(tasks[0].PreBuiltResult).To(BeTrue())
 			})
 		})
@@ -219,6 +220,7 @@ var _ = Describe("ArtifactsAnalyzer", func() {
 				reg, err := prompt.NewRegistry(config.PromptConfig{Layers: config.PromptLayerConfig{Enabled: true}})
 				Expect(err).NotTo(HaveOccurred())
 				c := &pb.Control{
+					ControlId:  "cat-1/AC-1",
 					Identifier: "AC-1",
 					Statement:  "The organization shall define access control policy.",
 					Parts:      map[string]string{"class": "compliance-requirement", "context": "Access Control"},
@@ -393,7 +395,7 @@ var _ = Describe("ArtifactsAnalyzer", func() {
 					Expect(ok).To(BeTrue())
 					payload := payloadStruct.AsMap()
 
-					Expect(payload["control_id"]).To(Equal("AC-1"))
+					Expect(payload["control_id"]).To(Equal("cat-1/AC-1"))
 					Expect(payload["model"]).To(Equal("model-a"))
 					Expect(payload["sample_index"]).To(Equal(float64(idx)))
 					Expect(payload["temperature"]).To(Equal(0.3))
@@ -436,9 +438,9 @@ var _ = Describe("ArtifactsAnalyzer", func() {
 				tasks, err := a.GenerateWork(ctx, control, analyzerCfg)
 				Expect(err).NotTo(HaveOccurred())
 
-				Expect(tasks[0].TaskID).To(Equal("artifacts-AC-1-model-a-s0"))
-				Expect(tasks[1].TaskID).To(Equal("artifacts-AC-1-model-a-s1"))
-				Expect(tasks[2].TaskID).To(Equal("artifacts-AC-1-model-a-s2"))
+				Expect(tasks[0].TaskID).To(Equal("artifacts-cat-1/AC-1-model-a-s0"))
+				Expect(tasks[1].TaskID).To(Equal("artifacts-cat-1/AC-1-model-a-s1"))
+				Expect(tasks[2].TaskID).To(Equal("artifacts-cat-1/AC-1-model-a-s2"))
 			})
 		})
 
