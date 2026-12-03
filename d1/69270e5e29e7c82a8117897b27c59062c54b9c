@@ -1,0 +1,19 @@
+.taskfiles/test/litellm_config.yaml.tmpl
+  s_ecd7f1258f2eaf::t_acc58e04d76451 45-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d169270e5e29e7c82a8117897b27c59062c54b9c",
+  "prompts": {},
+  "sessions": {
+    "s_ecd7f1258f2eaf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "92c1a0e9-3e32-47c2-8c30-e57085b0503a",
+        "model": "unknown"
+      },
+      "human_author": "Trevor Vaughan <peiriannydd@gmail.com>"
+    }
+  }
+}
