@@ -126,9 +126,9 @@ func (a *ArtifactsAnalyzer) GenerateWork(ctx context.Context, input *pb.Control,
 
 	// Skip sections, withdrawn controls and controls without statement text.
 	if !intanalyzer.Analysable(input) {
-		taskID := fmt.Sprintf("%s-%s-skip", analyzerName, input.GetIdentifier())
+		taskID := fmt.Sprintf("%s-%s-skip", analyzerName, input.GetControlId())
 		payload, _ := structpb.NewStruct(map[string]interface{}{
-			"control_id": input.GetIdentifier(),
+			"control_id": input.GetControlId(),
 			"skipped":    "true",
 		})
 		span.SetStatus(codes.Ok, "")
@@ -160,11 +160,13 @@ func (a *ArtifactsAnalyzer) GenerateWork(ctx context.Context, input *pb.Control,
 		"artifact_type_definitions": artifactTypeDefinitions,
 		"few_shot_examples":         fewShotStr,
 		"output_format":             outputFormat,
-		"control_id":                short(input.GetIdentifier()),
-		"framework":                 short(cfg.Parameters["framework"]),
-		"context":                   intanalyzer.PromptContext(input.GetParts()["context"], intanalyzer.MaxPromptContextBytes),
-		"title":                     short(input.GetTitle()),
-		"requirement_text":          intanalyzer.PromptText(input.GetStatement(), a.cfg.MaxTextChars),
+		// The prompt shows the publisher's identifier. Tasks and results name
+		// the control by ControlId, the ID of its graph node.
+		"control_id":       short(input.GetIdentifier()),
+		"framework":        short(cfg.Parameters["framework"]),
+		"context":          intanalyzer.PromptContext(input.GetParts()["context"], intanalyzer.MaxPromptContextBytes),
+		"title":            short(input.GetTitle()),
+		"requirement_text": intanalyzer.PromptText(input.GetStatement(), a.cfg.MaxTextChars),
 	}
 
 	systemMsg, err := prompt.SubstitutePlaceholders(spec.Templates.System, vars)
@@ -198,10 +200,10 @@ func (a *ArtifactsAnalyzer) GenerateWork(ctx context.Context, input *pb.Control,
 	for _, model := range a.cfg.Models {
 		for s := 0; s < a.cfg.SamplesPerModel; s++ {
 			taskID := fmt.Sprintf("%s-%s-%s-s%d",
-				analyzerName, input.GetIdentifier(), model, s)
+				analyzerName, input.GetControlId(), model, s)
 
 			payload, err := structpb.NewStruct(map[string]interface{}{
-				"control_id":     input.GetIdentifier(),
+				"control_id":     input.GetControlId(),
 				"model":          model,
 				"sample_index":   float64(s),
 				"temperature":    temperature,
@@ -227,7 +229,7 @@ func (a *ArtifactsAnalyzer) GenerateWork(ctx context.Context, input *pb.Control,
 
 	span.SetAttributes(
 		attribute.String("tenant.id", tenantID),
-		attribute.String("control.id", input.GetIdentifier()),
+		attribute.String("control.id", input.GetControlId()),
 		attribute.Int("task.count", len(tasks)),
 	)
 	span.SetStatus(codes.Ok, "")

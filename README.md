@@ -16,6 +16,12 @@ CrossCodex is in early development. All foundational, domain, and service packag
 
 ## Upgrading
 
+Extracted artifacts are now linked to their controls. Breaking for graphs that already hold artifacts; no proto, schema or config change.
+
+- **What was wrong.** The artifacts analyzer named a control by its bare identifier (`ac-2`), while the graph keys a control by `<catalog-id>/<identifier>`. Every `DEMANDS` edge from a control to an artifact was therefore skipped with a `skipped graph edge` warning, and the job still completed. `crosscodexd admin reconcile artifacts` and `admin adjudicate artifacts`, which read those edges, had nothing to work on.
+- **What changes.** Artifact results, task IDs and graph IDs now carry the control's full ID. An artifact node is `<catalog-id>/<identifier>__art_<n>` (was `<identifier>__art_<n>`), so two catalogs that share identifiers no longer share artifact nodes. The prompt still shows the model the publisher's identifier.
+- **What to do.** Start each analysis again (`crosscodex run start --source <catalog-id> --target <catalog-id>`) to get linked artifacts, then run `admin reconcile artifacts`. Artifact nodes written before this change have no `DEMANDS` edge and are not migrated; nothing reads them through a control.
+
 The compose pin moves to crosscodex-ingestion commit `c811a27c0d236d744d35e732a1903b804d22950c`, which no longer reports a table's repeated header row as lost content (crosscodex-ingestion#38). No proto, schema or config change; the output schema stays 1.7 and content hashes are unchanged.
 
 - **Fewer false warnings.** A header row the converter leaves in a table's body was reported with the cause `unreadable`, so a mapped import printed the `Warning:` line even when every control was read. It now has the routine cause `rejoin_header`. An import whose only such entries were header rows prints no `Warning:` line, and its `content_loss` is `not_reported`.
