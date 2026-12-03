@@ -1,0 +1,751 @@
+{
+  "IA-1": {
+    "title": "Policy and Procedures",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-2": {
+    "title": "Identification and Authentication (organizational Users)",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-2(1)": {
+    "title": "Multi-factor Authentication to Privileged Accounts",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-2(2)": {
+    "title": "Multi-factor Authentication to Non-privileged Accounts",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-2(3)": {
+    "title": "Local Access to Privileged Accounts",
+    "privacy_baseline": "W: Incorporated into IA-2(1)(2).",
+    "low": "W: Incorporated into IA-2(1)(2).",
+    "moderate": "W: Incorporated into IA-2(1)(2).",
+    "high": "W: Incorporated into IA-2(1)(2)."
+  },
+  "IA-2(4)": {
+    "title": "Local Access to Non-privileged Accounts",
+    "privacy_baseline": "W: Incorporated into IA-2(1)(2).",
+    "low": "W: Incorporated into IA-2(1)(2).",
+    "moderate": "W: Incorporated into IA-2(1)(2).",
+    "high": "W: Incorporated into IA-2(1)(2)."
+  },
+  "IA-2(5)": {
+    "title": "Individual Authentication with Group Authentication",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": "x"
+  },
+  "IA-2(6)": {
+    "title": "Access to Accounts — Separate Device",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-2(7)": {
+    "title": "Access to Non-privileged Accounts — Separate Device",
+    "privacy_baseline": "W: Incorporated into IA-2(6).",
+    "low": "W: Incorporated into IA-2(6).",
+    "moderate": "W: Incorporated into IA-2(6).",
+    "high": "W: Incorporated into IA-2(6)."
+  },
+  "IA-2(8)": {
+    "title": "Access to Accounts — Replay Resistant",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-2(9)": {
+    "title": "Network Access to Non-privileged Accounts — Replay Resistant",
+    "privacy_baseline": "W: Incorporated into IA-2(8).",
+    "low": "W: Incorporated into IA-2(8).",
+    "moderate": "W: Incorporated into IA-2(8).",
+    "high": "W: Incorporated into IA-2(8)."
+  },
+  "IA-2(10)": {
+    "title": "Single Sign-on",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-2(11)": {
+    "title": "Remote Access — Separate Device",
+    "privacy_baseline": "W: Incorporated into IA-2(6).",
+    "low": "W: Incorporated into IA-2(6).",
+    "moderate": "W: Incorporated into IA-2(6).",
+    "high": "W: Incorporated into IA-2(6)."
+  },
+  "IA-2(12)": {
+    "title": "Acceptance of PIV Credentials",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-2(13)": {
+    "title": "Out-of-band Authentication",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-3": {
+    "title": "Device Identification and Authentication",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-3(1)": {
+    "title": "Cryptographic Bidirectional Authentication",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-3(2)": {
+    "title": "Cryptographic Bidirectional Network Authentication",
+    "privacy_baseline": "W: Incorporated into IA-3(1).",
+    "low": "W: Incorporated into IA-3(1).",
+    "moderate": "W: Incorporated into IA-3(1).",
+    "high": "W: Incorporated into IA-3(1)."
+  },
+  "IA-3(3)": {
+    "title": "Dynamic Address Allocation",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-3(4)": {
+    "title": "Device Attestation",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-4": {
+    "title": "Identifier Management",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-4(1)": {
+    "title": "Prohibit Account Identifiers as Public Identifiers",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-4(2)": {
+    "title": "Supervisor Authorization",
+    "privacy_baseline": "W: Incorporated into IA-12(1).",
+    "low": "W: Incorporated into IA-12(1).",
+    "moderate": "W: Incorporated into IA-12(1).",
+    "high": "W: Incorporated into IA-12(1)."
+  },
+  "IA-4(3)": {
+    "title": "Multiple Forms of Certification",
+    "privacy_baseline": "W: Incorporated into IA-12(2)",
+    "low": "W: Incorporated into IA-12(2)",
+    "moderate": "W: Incorporated into IA-12(2)",
+    "high": "W: Incorporated into IA-12(2)"
+  },
+  "IA-4(4)": {
+    "title": "Identify User Status",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-4(5)": {
+    "title": "Dynamic Management",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-4(6)": {
+    "title": "Cross-organization Management",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-4(7)": {
+    "title": "In-person Registration",
+    "privacy_baseline": "W: Incorporated into IA-12(4)",
+    "low": "W: Incorporated into IA-12(4)",
+    "moderate": "W: Incorporated into IA-12(4)",
+    "high": "W: Incorporated into IA-12(4)"
+  },
+  "IA-4(8)": {
+    "title": "Pairwise Pseudonymous Identifiers",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-4(9)": {
+    "title": "Attribute Maintenance and Protection",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5": {
+    "title": "Authenticator Management",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-5(1)": {
+    "title": "Password-based Authentication",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-5(2)": {
+    "title": "Public Key-based Authentication",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-5(3)": {
+    "title": "In-person or Trusted External Party Registration",
+    "privacy_baseline": "W: Incorporated into IA-12(4)",
+    "low": "W: Incorporated into IA-12(4)",
+    "moderate": "W: Incorporated into IA-12(4)",
+    "high": "W: Incorporated into IA-12(4)"
+  },
+  "IA-5(4)": {
+    "title": "Automated Support for Password Strength Determination",
+    "privacy_baseline": "W: Incorporated into IA-5(1).",
+    "low": "W: Incorporated into IA-5(1).",
+    "moderate": "W: Incorporated into IA-5(1).",
+    "high": "W: Incorporated into IA-5(1)."
+  },
+  "IA-5(5)": {
+    "title": "Change Authenticators Prior to Delivery",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(6)": {
+    "title": "Protection of Authenticators",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-5(7)": {
+    "title": "No Embedded Unencrypted Static Authenticators",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(8)": {
+    "title": "Multiple System Accounts",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(9)": {
+    "title": "Federated Credential Management",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(10)": {
+    "title": "Dynamic Credential Binding",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(11)": {
+    "title": "Hardware Token-based Authentication",
+    "privacy_baseline": "W: Incorporated into IA-2(1) and IA-2(2).",
+    "low": "W: Incorporated into IA-2(1) and IA-2(2).",
+    "moderate": "W: Incorporated into IA-2(1) and IA-2(2).",
+    "high": "W: Incorporated into IA-2(1) and IA-2(2)."
+  },
+  "IA-5(12)": {
+    "title": "Biometric Authentication Performance",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(13)": {
+    "title": "Expiration of Cached Authenticators",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(14)": {
+    "title": "Managing Content of PKI Trust Stores",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(15)": {
+    "title": "GSA-approved Products and Services",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(16)": {
+    "title": "In-person or Trusted External Party Authenticator Issuance",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(17)": {
+    "title": "Presentation Attack Detection for Biometric Authenticators",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-5(18)": {
+    "title": "Password Managers",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-6": {
+    "title": "Authentication Feedback",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-7": {
+    "title": "Cryptographic Module Authentication",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-8": {
+    "title": "Identification and Authentication (non-organizational Users)",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-8(1)": {
+    "title": "Acceptance of PIV Credentials from Other Agencies",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-8(2)": {
+    "title": "Acceptance of External Authenticators",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-8(3)": {
+    "title": "Use of FICAM-approved Products",
+    "privacy_baseline": "W: Incorporated into IA-8(2).",
+    "low": "W: Incorporated into IA-8(2).",
+    "moderate": "W: Incorporated into IA-8(2).",
+    "high": "W: Incorporated into IA-8(2)."
+  },
+  "IA-8(4)": {
+    "title": "Use of Defined Profiles",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-8(5)": {
+    "title": "Acceptance of PIV-I Credentials",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-8(6)": {
+    "title": "Disassociability",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-9": {
+    "title": "Service Identification and Authentication",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-9(1)": {
+    "title": "Information Exchange",
+    "privacy_baseline": "W: Incorporated into IA-9.",
+    "low": "W: Incorporated into IA-9.",
+    "moderate": "W: Incorporated into IA-9.",
+    "high": "W: Incorporated into IA-9."
+  },
+  "IA-9(2)": {
+    "title": "Transmission of Decisions",
+    "privacy_baseline": "W: Incorporated into IA-9.",
+    "low": "W: Incorporated into IA-9.",
+    "moderate": "W: Incorporated into IA-9.",
+    "high": "W: Incorporated into IA-9."
+  },
+  "IA-10": {
+    "title": "Adaptive Authentication",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-11": {
+    "title": "Re-authentication",
+    "privacy_baseline": null,
+    "low": "x",
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-12": {
+    "title": "Identity Proofing",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-12(1)": {
+    "title": "Supervisor Authorization",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "IA-12(2)": {
+    "title": "Identity Evidence",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-12(3)": {
+    "title": "Identity Evidence Validation and Verification",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-12(4)": {
+    "title": "In-person Validation and Verification",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": "x"
+  },
+  "IA-12(5)": {
+    "title": "Address Confirmation",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": "x",
+    "high": "x"
+  },
+  "IA-12(6)": {
+    "title": "Accept Externally-proofed Identities",
+    "privacy_baseline": null,
+    "low": null,
+    "moderate": null,
+    "high": null
+  },
+  "PM-1": {
+    "title": "Information Security Program Plan",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-2": {
+    "title": "Information Security Program Leadership Role",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-3": {
+    "title": "Information Security and Privacy Resources",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-4": {
+    "title": "Plan of Action and Milestones Process",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-5": {
+    "title": "System Inventory",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-5(1)": {
+    "title": "Inventory of Personally Identifiable Information",
+    "privacy_baseline": "x  ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-6": {
+    "title": "Measures of Performance",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-7": {
+    "title": "Enterprise Architecture",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-7(1)": {
+    "title": "Offloading",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-8": {
+    "title": "Critical Infrastructure Plan",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-9": {
+    "title": "Risk Management Strategy",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-10": {
+    "title": "Authorization Process",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-11": {
+    "title": "Mission and Business Process Definition",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-12": {
+    "title": "Insider Threat Program",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-13": {
+    "title": "Security and Privacy Workforce",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-14": {
+    "title": "Testing, Training, and Monitoring",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-15": {
+    "title": "Security and Privacy Groups and Associations",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-16": {
+    "title": "Threat Awareness Program",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-16(1)": {
+    "title": "Automated Means for Sharing Threat Intelligence",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-17": {
+    "title": "Protecting Controlled Unclassified Information on External Systems",
+    "privacy_baseline": "x",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-18": {
+    "title": "Privacy Program Plan",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-19": {
+    "title": "Privacy Program Leadership Role",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-20": {
+    "title": "Dissemination of Privacy Program Information",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-20(1)": {
+    "title": "Privacy Policies on Websites, Applications, and Digital Services",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-21": {
+    "title": "Accounting of Disclosures",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-22": {
+    "title": "Personally Identifiable Information Quality Management",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-23": {
+    "title": "Data Governance Body",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-24": {
+    "title": "Data Integrity Board",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-25": {
+    "title": "Minimization of Personally Identifiable Information Used in Testing, Training, and Research",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-26": {
+    "title": "Complaint Management",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-27": {
+    "title": "Privacy Reporting",
+    "privacy_baseline": "x ",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-28": {
+    "title": "Risk Framing",
+    "privacy_baseline": "x",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-29": {
+    "title": "Risk Management Program Leadership Roles",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-30": {
+    "title": "Supply Chain Risk Management Strategy",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-30(1)": {
+    "title": "Suppliers of Critical or Mission-essential Items",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-31": {
+    "title": "Continuous Monitoring Strategy",
+    "privacy_baseline": "x",
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  },
+  "PM-32": {
+    "title": "Purposing",
+    "privacy_baseline": null,
+    "low": "N/A - Deployed organization-wide",
+    "moderate": "N/A - Deployed organization-wide",
+    "high": "N/A - Deployed organization-wide"
+  }
+}

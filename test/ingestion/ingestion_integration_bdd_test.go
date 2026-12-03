@@ -496,11 +496,12 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 		// The oracle is the publisher's own machine-readable release, keyed by
 		// the IDs the document prints (testdata/README.md), so the import is
 		// checked against the source and not against ingestion's output alone.
-		// The dropped entries, causes and verdict expected here hold for the
-		// ingestion commit pinned in deploy/compose.ingestion.yaml and change
-		// with that pin.
+		// lostIDs are oracle IDs the mapping is known not to read. They, the
+		// dropped entries, the causes and the verdict expected here hold for
+		// the ingestion commit pinned in deploy/compose.ingestion.yaml and
+		// change with that pin.
 		DescribeTable("imports a PDF through a document mapping under the publisher's own IDs",
-			func(pdfPath, mapping, oraclePath string, mayAddGroups bool,
+			func(pdfPath, mapping, oraclePath string, lostIDs []string, mayAddGroups bool,
 				wantVerdict pb.IngestionContentLoss, wantCauses map[string]int64, wantLossCauses []string, wantBodyRows int64) {
 				pdf, err := os.ReadFile(pdfPath)
 				Expect(err).NotTo(HaveOccurred())
@@ -511,6 +512,9 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 				}
 				Expect(json.Unmarshal(rawOracle, &oracle)).To(Succeed())
 				Expect(oracle).NotTo(BeEmpty())
+				for _, id := range lostIDs {
+					Expect(oracle).To(HaveKey(id), "lost ID %q is not an oracle key", id)
+				}
 
 				// Groups and controls come from the oracle alone: a key is a
 				// group when it is the parent of another key. The 53B oracle has
@@ -522,7 +526,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 					}
 				}
 				for id := range oracle {
-					if !slices.Contains(oracleGroups, id) {
+					if !slices.Contains(oracleGroups, id) && !slices.Contains(lostIDs, id) {
 						wantControlIDs = append(wantControlIDs, id)
 					}
 				}
@@ -609,8 +613,10 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 
 				report := resp.GetIngestionConversionReport()
 				Expect(report).NotTo(BeNil())
-				Expect(report.GetMappingContentDropped()).To(BeFalse())
-				Expect(report.GetStructureWarnings()).NotTo(ContainElement("mapping_rows_dropped"))
+				// A mapped import lost content exactly when an entry's cause says so.
+				lossReported := wantVerdict == pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED
+				Expect(report.GetMappingContentDropped()).To(Equal(lossReported))
+				Expect(slices.Contains(report.GetStructureWarnings(), "mapping_rows_dropped")).To(Equal(lossReported))
 
 				// The verdict and the cause counts come from the causes the
 				// converter stated, not from the entry types.
@@ -638,12 +644,17 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 			},
 			Entry("NIST SP 800-53B, families PL and PM, read completely",
 				"testdata/nist-sp800-53b-mapping-excerpt.pdf", "nist-sp800-53b-pdf", "testdata/nist-sp800-53b-mapping-excerpt.oracle.json",
-				true,
+				nil, true,
 				pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED,
 				map[string]int64{"page_furniture": 3, "rejoin_header": 1}, []string{}, int64(0)),
+			Entry("NIST SP 800-53B, families IA and PM, with one control the mapping cannot read",
+				"testdata/nist-sp800-53b-loss-excerpt.pdf", "nist-sp800-53b-pdf", "testdata/nist-sp800-53b-loss-excerpt.oracle.json",
+				[]string{"IA-2(6)"}, true,
+				pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED,
+				map[string]int64{"page_furniture": 4, "rejoin_header": 1, "unreadable": 1}, []string{"unreadable"}, int64(0)),
 			Entry("OWASP ASVS 5.0.0, chapter V3, read completely",
 				"testdata/owasp-asvs-5.0.0-mapping-excerpt.pdf", "owasp-asvs-5.0.0-pdf", "testdata/owasp-asvs-5.0.0-mapping-excerpt.oracle.json",
-				false,
+				nil, false,
 				pb.IngestionContentLoss_INGESTION_CONTENT_LOSS_NOT_REPORTED,
 				map[string]int64{"rejoin_header": 3}, []string{}, int64(0)),
 		)
