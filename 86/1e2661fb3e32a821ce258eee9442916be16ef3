@@ -1,0 +1,14 @@
+.taskfiles/test/litellm_config.yaml.tmpl
+  h_4db53f42b9be42 45-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "861e2661fb3e32a821ce258eee9442916be16ef3",
+  "prompts": {},
+  "humans": {
+    "h_4db53f42b9be42": {
+      "author": "Trevor Vaughan <peiriannydd@gmail.com>"
+    }
+  }
+}
