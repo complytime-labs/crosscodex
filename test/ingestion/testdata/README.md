@@ -16,7 +16,8 @@ crosscodex-ingestion structures it (schema 1.4 or later) and crosscodex imports 
 ## Document-mapping fixtures
 
 Two PDFs the suite imports through a document mapping, each with an oracle taken from the publisher's own
-machine-readable release. The suite checks that the import carries exactly the oracle's IDs. The four PDF and oracle files are
+machine-readable release. The suite checks that the import carries exactly the oracle's IDs, less the IDs an entry lists as known not to
+be read. The four PDF and oracle files in the table are
 copied unchanged from crosscodex-ingestion commit `c5c2b57051b760d318ffd5983bcdf87dccfa98d2`; its
 `tests/fixtures/documents/NOTICE` and `tests/fixtures/layout/PROVENANCE.md` say how they were made.
 
@@ -48,6 +49,32 @@ ASVS is licensed under the Creative Commons Attribution-ShareAlike 4.0 Internati
 nothing else changed) and the oracle is derived from the release. Both ASVS files are shared here under CC BY-SA
 4.0, not under this repository's Apache-2.0 licence.
 
+### `nist-sp800-53b-loss-excerpt.pdf` and its oracle
+
+Made for this repository (not copied), so the suite has one real document whose import loses content. The PDF is
+pages 42, 43, 51 and 52 (families IA and PM) of the SP 800-53B PDF named above, the copy committed in
+crosscodex-ingestion as `tests/fixtures/documents/nist-sp800-53b.pdf` (SHA-256
+`8a9dae903c2e4924d7b67c246faa32757d15f9731abb85922fad63f9ea0e02fa`), trimmed with qpdf 11.8.0 and otherwise
+unchanged:
+
+```sh
+qpdf --empty --pages nist-sp800-53b.pdf 42,43,51,52 -- nist-sp800-53b-loss-excerpt.pdf
+```
+
+qpdf writes a new document ID on each run, so a rebuilt excerpt has the same pages but another SHA-256. The oracle
+lists the 107 controls and enhancements of families IA and PM from NIST's baselines xlsx named above (SHA-256
+`0b6c2bfe0ffc9f3a7af9a5bad9375cf1b7ac5fb19402109a5bb41e3bba950335`), written by crosscodex-ingestion's
+`tests/fixtures/layout/capture/make_oracle.py sp800-53b <xlsx> <oracle> IA PM` at commit
+`c811a27c0d236d744d35e732a1903b804d22950c`. Both are US Government works (17 U.S.C. 105).
+
+| File | SHA-256 |
+| --- | --- |
+| `nist-sp800-53b-loss-excerpt.pdf` | `8be117ddefab0fbc450df6115c4b71c2dc8e15d44a0277638b4001cb1c1a0210` |
+| `nist-sp800-53b-loss-excerpt.oracle.json` | `31e00fa8c123a50317f120c43bd599a585777346996a2941098cfaa5b39dbabd` |
+
+The converter places the ID of IA-2(6) outside the ID column, so the mapping cannot read that row. The import
+carries the other 106 IDs, lists the row with the cause `unreadable`, and has the content-loss verdict `reported`.
+
 ### Expectations that follow the ingestion pin
 
 The dropped entries, causes and content-loss verdict the suite expects describe the ingestion commit pinned in
@@ -55,8 +82,8 @@ The dropped entries, causes and content-loss verdict the suite expects describe 
 `c811a27c0d236d744d35e732a1903b804d22950c` (schema 1.7), the `nist-sp800-53b-pdf` mapping reads all 54 oracle IDs
 of the SP 800-53B excerpt. What it leaves out is three `furniture` entries (cause `page_furniture`) and one `row`
 entry (cause `rejoin_header`): a second header row on page 1, which holds no control. Both causes are routine, so
-the import's content-loss verdict is `not_reported`. No document in this suite now loses content, so the
-`reported` verdict is covered only by the unit specs.
+the import's content-loss verdict is `not_reported`. The loss excerpt above leaves out the same kinds of entry (four `furniture`, one `rejoin_header` row) and one
+`unreadable` row, IA-2(6).
 
 Up to pin `ad7b65f463207459a6a4b0baa1b118eafe2972d2` the mapping dropped the PM-1 to PM-27 table whole, and a
 `nist-sp800-53b-mapping-excerpt.lost-ids.json` file here listed its 31 IDs. That file is removed. The captured
