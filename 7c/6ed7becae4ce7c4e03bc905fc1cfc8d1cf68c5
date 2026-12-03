@@ -1,0 +1,29 @@
+docs/dev/test-sources.md
+  s_19b862090d4d63::t_02c986a162d26d 86-87
+test/ingestion/testdata/README.md
+  s_19b862090d4d63::t_02c986a162d26d 19-20,52-77,85-86
+.gitattributes
+  s_19b862090d4d63::t_02c986a162d26d 3
+test/ingestion/testdata/nist-sp800-53b-loss-excerpt.oracle.json
+  s_19b862090d4d63::t_f62d1eae044c24 1-751
+test/ingestion/testdata/nist-sp800-53b-loss-excerpt.pdf
+  s_19b862090d4d63::t_bffae7ad3d8320 1-3
+test/ingestion/ingestion_integration_bdd_test.go
+  s_19b862090d4d63::t_02a7821dfa4cf0 499-502,504,515-517,529,616-619,647,650-654,657
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7c6ed7becae4ce7c4e03bc905fc1cfc8d1cf68c5",
+  "prompts": {},
+  "sessions": {
+    "s_19b862090d4d63": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2418abdc-98d8-46d3-9cff-118670e8487e",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
