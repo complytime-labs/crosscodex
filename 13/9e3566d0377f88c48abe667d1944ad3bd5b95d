@@ -1,0 +1,24 @@
+pkg/config/config_artifacts_bdd_test.go
+  s_19b862090d4d63::t_2d143f6dbfcca0 1-100
+pkg/config/defaults.go
+  s_19b862090d4d63::t_06a3d54860fbb6 175-182
+README.md
+  s_19b862090d4d63::t_e8a3a1a390f134 1019-1026
+  s_19b862090d4d63::t_1fefaaf38b59c2 19-22,611
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "139e3566d0377f88c48abe667d1944ad3bd5b95d",
+  "prompts": {},
+  "sessions": {
+    "s_19b862090d4d63": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2418abdc-98d8-46d3-9cff-118670e8487e",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
