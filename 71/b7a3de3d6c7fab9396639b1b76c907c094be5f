@@ -1,0 +1,21 @@
+internal/testspecs/deterministic_llm_test.go
+  s_7685c8f7a5effd::t_83cb6afc982fb6 207,214
+internal/testspecs/deterministic_llm.go
+  s_7685c8f7a5effd::t_174645e5e1e97a 142-144,146,148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "71b7a3de3d6c7fab9396639b1b76c907c094be5f",
+  "prompts": {},
+  "sessions": {
+    "s_7685c8f7a5effd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c56cdbfa-c2d8-4bde-9397-1eb3bdf76a81",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
