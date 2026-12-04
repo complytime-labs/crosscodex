@@ -174,7 +174,10 @@ analysis:
     veto: false
   artifacts:
     enabled: false
-    models: []
+    models:
+      - panel-1
+      - panel-2
+      - panel-3
     samples_per_model: 1
     sampling_temperature: 0.3
     max_tokens: 1000

@@ -16,9 +16,11 @@ CrossCodex is in early development. All foundational, domain, and service packag
 
 ## Upgrading
 
-The artifacts analyzer can be enabled with two keys. No proto, schema or behaviour change for a configuration that already sets every key.
+The artifacts analyzer can be enabled with one key, and the daemon now refuses to start when the LLM gateway lacks a model an enabled analyzer names. No proto or schema change.
 
-- **Config.** `analysis.artifacts` now has compiled defaults: `samples_per_model: 1`, `sampling_temperature: 0.3`, `max_tokens: 1000`, `max_text_chars: 1500`, `fuzzy_threshold: 0.6`. Before, `enabled: true` with `models` was refused at startup because those four numeric keys had no default and read as 0. `enabled` stays `false` and `models` stays empty, so nothing runs that did not run before. The keys are in the configuration reference.
+- **Config.** `analysis.artifacts` now has compiled defaults: `models: [panel-1, panel-2, panel-3]`, `samples_per_model: 1`, `sampling_temperature: 0.3`, `max_tokens: 1000`, `max_text_chars: 1500`, `fuzzy_threshold: 0.6`, so `analysis.artifacts.enabled: true` is enough. Before, enabling it was refused at startup unless all six other keys were set, because the numeric ones had no default and read as 0. `enabled` stays `false`, so nothing runs that did not run before. The keys are in the configuration reference.
+- **Startup check (behaviour change).** A daemon with the `pipeline` or `all` role reads the gateway's model list (`GET /v1/model/info`) at startup and refuses to start, naming each missing model, the analyzers that use it and the models the gateway serves, when the list lacks a model an enabled analyzer names. Before, it started and every job stopped at that analyzer's first call. If this stops a daemon that used to start, add the model to the gateway or change `analysis.<analyzer>.models` (`llm.default_model` and `llm.embedding_model` for classification and for embedding tasks that name no model).
+- **When the check does not apply.** A gateway that publishes no model list (Praxis by default), refuses the key, or fails the read does not stop startup: the daemon logs that it could not check and the per-job model probe still catches a missing model. A gateway entry containing `*` is treated as a wildcard route. Only the global `llm` settings are checked, not `llm.tenant_overrides`.
 
 Extracted artifacts are now linked to their controls. Breaking for graphs that already hold artifacts; no proto, schema or config change.
 
@@ -1017,8 +1019,8 @@ analysis:
     max_source_chars: 1500               # Max runes of source control text
     max_target_chars: 800                # Max runes of target control text
   artifacts:                             # Extracts the artifacts (policies, procedures, records, mechanisms, ...) each control demands, as Artifact nodes linked to the control by DEMANDS edges
-    enabled: false                       # Off unless true; needs models
-    models: []                           # Gateway aliases of the panel; required when enabled. One LLM call per analysable control, model and sample
+    enabled: false                       # Off unless true
+    models: ["panel-1", "panel-2", "panel-3"]  # Gateway aliases of the panel; must not be empty when enabled. One LLM call per analysable control, model and sample
     samples_per_model: 1                 # Votes per model per control; positive
     sampling_temperature: 0.3            # [0, 2]; ignored (0 is used) when samples_per_model is 1
     max_tokens: 1000                     # Max tokens per LLM reply; one reply lists all of a control's artifacts

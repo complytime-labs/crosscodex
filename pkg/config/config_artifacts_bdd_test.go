@@ -63,11 +63,13 @@ var _ = Describe("ArtifactsConfig", func() {
 			Expect(cfg.Analysis.Artifacts.Enabled).To(BeFalse())
 		})
 
-		It("fills every unset field from valid defaults once enabled with models", func() {
-			writeUserConfig("analysis:\n  artifacts:\n    enabled: true\n    models: [m1]\n")
+		It("fills every other field from valid defaults once enabled", func() {
+			writeUserConfig("analysis:\n  artifacts:\n    enabled: true\n")
 			cfg, err := config.NewLoader().Load(context.Background())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(cfg.Analysis.Artifacts).To(Equal(valid()))
+			want := valid()
+			want.Models = []string{"panel-1", "panel-2", "panel-3"}
+			Expect(cfg.Analysis.Artifacts).To(Equal(want))
 		})
 
 		It("loads overrides of the tuning fields", func() {
@@ -82,8 +84,8 @@ var _ = Describe("ArtifactsConfig", func() {
 			}))
 		})
 
-		It("fails to load an enabled block without models, naming only that field", func() {
-			writeUserConfig("analysis:\n  artifacts:\n    enabled: true\n")
+		It("fails to load an enabled block whose models are emptied, naming only that field", func() {
+			writeUserConfig("analysis:\n  artifacts:\n    enabled: true\n    models: []\n")
 			_, err := config.NewLoader().Load(context.Background())
 			Expect(err).To(MatchError(config.ErrInvalidConfig))
 			Expect(err.Error()).To(ContainSubstring("analysis.artifacts.models"))
