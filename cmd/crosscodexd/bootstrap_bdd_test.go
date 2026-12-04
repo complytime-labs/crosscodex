@@ -216,14 +216,14 @@ var _ = Describe("buildPipelineService object storage", func() {
 			Backend: "s3", Bucket: "crosscodex-objects", Endpoint: "http://127.0.0.1:1",
 		})
 
-		svc, err := buildPipelineService(cfg, fakeShared())
+		svc, err := buildPipelineService(context.Background(), cfg, fakeShared())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(svc).NotTo(BeNil())
 	})
 
 	DescribeTable("refuses an object storage setting it cannot start with",
 		func(objects config.ObjectStorageConfig, want string) {
-			svc, err := buildPipelineService(pipelineConfig(objects), fakeShared())
+			svc, err := buildPipelineService(context.Background(), pipelineConfig(objects), fakeShared())
 			Expect(svc).To(BeNil())
 			Expect(err).To(MatchError(want))
 		},
@@ -382,7 +382,7 @@ var _ = Describe("buildPipelineService attestation guards", func() {
 		cfg := &config.Config{}
 		cfg.Attestation = config.AttestationConfig{Enabled: true, ExpiryDuration: time.Hour}
 
-		svc, err := buildPipelineService(cfg, &sharedResources{})
+		svc, err := buildPipelineService(context.Background(), cfg, &sharedResources{})
 		Expect(svc).To(BeNil())
 		Expect(err).To(MatchError(config.ErrMissingRequired))
 		Expect(err.Error()).To(And(
@@ -398,7 +398,7 @@ var _ = Describe("buildPipelineService attestation guards", func() {
 			ExpiryDuration: time.Hour,
 		}
 
-		svc, err := buildPipelineService(cfg, &sharedResources{})
+		svc, err := buildPipelineService(context.Background(), cfg, &sharedResources{})
 		Expect(svc).To(BeNil())
 		Expect(err).To(MatchError(attestation.ErrKeyNotFound))
 		Expect(err.Error()).To(ContainSubstring(missing))
@@ -411,7 +411,7 @@ var _ = Describe("buildPipelineService attestation guards", func() {
 			Enabled: false, PrivateKeyPath: "/nonexistent/key.pem", PublicKeyPath: "/nonexistent/pub.pem",
 		}
 
-		_, err := buildPipelineService(cfg, &sharedResources{})
+		_, err := buildPipelineService(context.Background(), cfg, &sharedResources{})
 		Expect(err).To(MatchError("pipeline: tenants.default_tenant must be set"))
 		Expect(bytes.Count(logs.Bytes(), []byte("attestation is disabled"))).To(Equal(1))
 		Expect(logs.String()).To(ContainSubstring("reuse no cached LLM results"))
@@ -436,7 +436,7 @@ var _ = Describe("buildPipelineService attestation guards", func() {
 			TenantOverrides: map[string]config.AttestationOverride{"acme": {Enabled: &no}},
 		}
 
-		_, err = buildPipelineService(cfg, &sharedResources{})
+		_, err = buildPipelineService(context.Background(), cfg, &sharedResources{})
 		Expect(err).To(MatchError("pipeline: tenants.default_tenant must be set"))
 		Expect(logs.String()).To(And(ContainSubstring("attestation is disabled for a tenant"), ContainSubstring("tenant_id=acme"),
 			ContainSubstring("reuse no cached LLM results")))

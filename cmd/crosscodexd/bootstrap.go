@@ -33,6 +33,7 @@ import (
 	"github.com/complytime-labs/crosscodex/pkg/cleaning"
 	"github.com/complytime-labs/crosscodex/pkg/config"
 	dbpkg "github.com/complytime-labs/crosscodex/pkg/db"
+	"github.com/complytime-labs/crosscodex/pkg/llmclient"
 	"github.com/complytime-labs/crosscodex/pkg/natsbus"
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 	"github.com/complytime-labs/crosscodex/pkg/prompt"
@@ -226,7 +227,7 @@ func bootstrap(ctx context.Context, cfg *config.Config, opts ...ResourceOption) 
 			rt.close()
 			return nil, err
 		}
-		pipelineSvc, err := buildPipelineService(cfg, shared)
+		pipelineSvc, err := buildPipelineService(ctx, cfg, shared)
 		if err != nil {
 			rt.close()
 			return nil, err
@@ -908,7 +909,7 @@ func checkObjectStorage(objects config.ObjectStorageConfig) error {
 // attachPipeline (standalone pipeline role) and bootstrap's RoleAll case
 // (in-process, no separate listener), so this construction logic exists in
 // exactly one place.
-func buildPipelineService(cfg *config.Config, shared *sharedResources) (*pipeline.Service, error) {
+func buildPipelineService(ctx context.Context, cfg *config.Config, shared *sharedResources) (*pipeline.Service, error) {
 	attTracer, attMeter := telemetry.Instrumentation("pkg/attestation")
 	attestors, err := pipeline.NewAttestors(cfg.Attestation, cfg.TLS.FIPS.Enabled, attTracer, attMeter)
 	if err != nil {
@@ -946,6 +947,11 @@ func buildPipelineService(cfg *config.Config, shared *sharedResources) (*pipelin
 		tp, mp)
 	if err != nil {
 		return nil, fmt.Errorf("build analyzer registry: %w", err)
+	}
+	if models, ok := shared.llmClient.(llmclient.ModelCatalog); ok {
+		if err := checkGatewayModels(ctx, models, cfg.LLM, registry); err != nil {
+			return nil, fmt.Errorf("pipeline: %w", err)
+		}
 	}
 
 	dbReporter := pipeline.NewDBStageReporter(
@@ -1074,7 +1080,7 @@ func attachPipeline(ctx context.Context, cfg *config.Config, shared *sharedResou
 		return err
 	}
 
-	pipelineSvc, err := buildPipelineService(cfg, shared)
+	pipelineSvc, err := buildPipelineService(ctx, cfg, shared)
 	if err != nil {
 		return err
 	}

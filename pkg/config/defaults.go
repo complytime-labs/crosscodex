@@ -172,6 +172,17 @@ analysis:
     max_target_chars: 800
     allow_shared_panel_models: false
     veto: false
+  artifacts:
+    enabled: false
+    models:
+      - panel-1
+      - panel-2
+      - panel-3
+    samples_per_model: 1
+    sampling_temperature: 0.3
+    max_tokens: 1000
+    max_text_chars: 1500
+    fuzzy_threshold: 0.6
   candidates:
     min_embedding_coverage: 0.8
     embed_model: snowflake-arctic-embed2

@@ -139,11 +139,13 @@ func (d DeterministicLLM) Embed(_ context.Context, req *llmclient.EmbeddingReque
 	return &llmclient.EmbeddingResponse{Data: data, Model: req.Model, Deployment: "deterministic-" + req.Model}, nil
 }
 
-// ModelCatalog implements llmclient.ModelCatalog with an empty catalog. Complete
+// ModelCatalog implements llmclient.ModelCatalog with one wildcard route, because
+// this fake serves every alias. An empty catalog would read as a gateway serving
+// nothing, and the daemon's startup model check would refuse to start. Complete
 // names the upstream model in every reply, so the panel diversity check never
-// consults it; it exists because the daemon refuses a probe client without one.
+// consults the catalog; the daemon refuses a probe client without one.
 func (DeterministicLLM) ModelCatalog(context.Context) ([]llmclient.ModelDeployment, error) {
-	return nil, nil
+	return []llmclient.ModelDeployment{{Alias: "*"}}, nil
 }
 
 // Health returns nil.
