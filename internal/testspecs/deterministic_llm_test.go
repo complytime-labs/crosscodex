@@ -204,13 +204,13 @@ var _ = Describe("DeterministicLLM Property Specifications", Ordered, func() {
 })
 
 var _ = Describe("DeterministicLLM model identity", func() {
-	It("names a real upstream model, never the alias, and has an empty catalog the panel check never needs", func() {
+	It("names a real upstream model, never the alias, and publishes a wildcard catalog entry so the daemon's startup model check passes for any alias", func() {
 		det := testspecs.DeterministicLLM{EmbeddingDim: 4}
 		resp, err := det.Complete(context.Background(), &llmclient.CompletionRequest{Model: "panel-1", TenantID: "tenant-a", PromptName: "classify"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Model).NotTo(Equal("panel-1"))
 		catalog, err := det.ModelCatalog(context.Background())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(catalog).To(BeEmpty())
+		Expect(catalog).To(ConsistOf(llmclient.ModelDeployment{Alias: "*"}))
 	})
 })
