@@ -1,0 +1,47 @@
+internal/testspecs/fixtures.go
+  s_f81416f9e7e4f6::t_4c88575e3252c2 31,49
+test/grpc/Containerfile
+  s_f81416f9e7e4f6::t_48bc9f4d862a9e 38-39
+.devskim.json
+  s_f81416f9e7e4f6::t_c1d8c56e54d11f 19-25
+  s_f81416f9e7e4f6::t_4c88575e3252c2 1-18
+.trivyignore
+  s_f81416f9e7e4f6::t_4f2e4af904cc57 19
+test/ollama/Containerfile
+  s_f81416f9e7e4f6::t_6a81ccdd41967c 21
+deploy/litellm/Containerfile
+  s_f81416f9e7e4f6::t_0fff64373167b2 10-11
+.grype.yaml
+  s_f81416f9e7e4f6::t_edc2baa2a85fc3 7-8,11-12,15-16,19-20
+test/eval/crosswalk/subset.go
+  s_f81416f9e7e4f6::t_4c88575e3252c2 129
+pkg/oscal/mapping.go
+  s_f81416f9e7e4f6::t_4c88575e3252c2 199,227,245,278
+.secretlintignore
+  s_f81416f9e7e4f6::t_4f2e4af904cc57 18-24
+  s_f81416f9e7e4f6::t_230079aac496f3 25
+  s_f81416f9e7e4f6::t_b4800b1e09dcef 26-27
+.github/workflows/megalinter.yml
+  s_f81416f9e7e4f6::t_5d791abb7f7610 50
+cmd/crosscodexd/migrate.go
+  s_f81416f9e7e4f6::t_0b2223657dae5d 132
+README.md
+  s_f81416f9e7e4f6::t_b4800b1e09dcef 902-903,1118
+  s_f81416f9e7e4f6::t_fa06f7ddc65e0e 1119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "364922d5db61cb286a5d21e22191916ff4242c1b",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
