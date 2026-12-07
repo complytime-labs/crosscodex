@@ -1,0 +1,42 @@
+.devskim.json
+  s_f81416f9e7e4f6::t_4c88575e3252c2 1-18
+pkg/oscal/mapping.go
+  s_f81416f9e7e4f6::t_4c88575e3252c2 199,227,245,278
+.trivyignore
+  s_f81416f9e7e4f6::t_4f2e4af904cc57 19
+deploy/litellm/Containerfile
+  s_f81416f9e7e4f6::t_0fff64373167b2 10-11
+.secretlintignore
+  s_f81416f9e7e4f6::t_4f2e4af904cc57 18-24
+  s_f81416f9e7e4f6::t_b4800b1e09dcef 26-27
+  s_f81416f9e7e4f6::t_230079aac496f3 25
+README.md
+  s_f81416f9e7e4f6::t_b4800b1e09dcef 902-903,1118
+  s_f81416f9e7e4f6::t_4ff46ccd562092 1119
+internal/testspecs/fixtures.go
+  s_f81416f9e7e4f6::t_4c88575e3252c2 31,49
+test/eval/crosswalk/subset.go
+  s_f81416f9e7e4f6::t_4c88575e3252c2 129
+cmd/crosscodexd/migrate.go
+  s_f81416f9e7e4f6::t_b4800b1e09dcef 132
+test/grpc/Containerfile
+  s_f81416f9e7e4f6::t_48bc9f4d862a9e 38-39
+test/ollama/Containerfile
+  s_f81416f9e7e4f6::t_6a81ccdd41967c 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2d2a7d7f8ef15cccca280b361bc874581b172c3d",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
