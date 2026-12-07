@@ -1,0 +1,23 @@
+go.mod
+  s_f81416f9e7e4f6::t_a8fde40cd643ef 72,74-77,220-222,229,231,355,389,398-399
+  s_f81416f9e7e4f6::t_997326bbeb15b9 185
+go.sum
+  s_f81416f9e7e4f6::t_57c156458ab9f9 60-61,80-81,114-115,124,127,135-136,170-171,687-688,693-694,697-698,724-725,732-733,1179-1180,1326-1327,1420-1421,1426-1427
+  s_f81416f9e7e4f6::t_67bc917b04f63e 546-547
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7233878dece1515e8996128f1a7d2cee642172c9",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
