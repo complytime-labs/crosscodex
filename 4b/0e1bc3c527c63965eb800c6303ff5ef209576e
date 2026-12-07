@@ -1,0 +1,39 @@
+README.md
+  s_f81416f9e7e4f6::t_8338d3aad52c05 19-24,506-517,579
+api/proto/crosscodex/v1/catalog.proto
+  s_f81416f9e7e4f6::t_ab3020e1f07bd7 59-66
+api/proto/crosscodex/v1/gateway.proto
+  s_f81416f9e7e4f6::t_f8e218c6035987 474-480,635-641
+cmd/crosscodex/catalog.go
+  s_f81416f9e7e4f6::t_b2af48c1bff410 89-93,134,137-139,196,273
+cmd/crosscodex/catalog_import_bdd_test.go
+  s_f81416f9e7e4f6::t_a72fc5966c9ed5 691-739
+internal/catalog/catalog_bdd_test.go
+  s_f81416f9e7e4f6::t_4305cdee1757ad 927,1024
+internal/catalog/ingestion_parse_bdd_test.go
+  s_f81416f9e7e4f6::t_82b30af0accd40 70-72,96,111,508-605,825
+internal/catalog/service.go
+  s_f81416f9e7e4f6::t_59152503ee2764 249-254,397-403
+internal/catalog/versioning.go
+  s_f81416f9e7e4f6::t_41def1cc5cab92 17-18,24,30-33,79-115
+internal/catalog/versioning_bdd_test.go
+  s_f81416f9e7e4f6::t_e4e16abd163de3 71-102
+internal/gateway/gateway_bdd_test.go
+  s_f81416f9e7e4f6::t_e709b677948108 1002-1032
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4b0e1bc3c527c63965eb800c6303ff5ef209576e",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
