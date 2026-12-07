@@ -1,0 +1,24 @@
+.devskim.json
+  s_f81416f9e7e4f6::t_4c88575e3252c2 1-18
+  s_f81416f9e7e4f6::t_c1d8c56e54d11f 19-25
+.github/workflows/megalinter.yml
+  s_f81416f9e7e4f6::t_5d791abb7f7610 50
+.grype.yaml
+  s_f81416f9e7e4f6::t_edc2baa2a85fc3 7-8,11-12,15-16,19-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "46d689e60f2121e9aacc54ac9df3a514bc0e8a05",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
