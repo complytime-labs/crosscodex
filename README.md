@@ -1351,11 +1351,13 @@ Every layer enforces tenant isolation independently:
 
 ### Authentication Methods
 
-| Method                | Use Case                            | How It Works                            |
-|-----------------------|-------------------------------------|-----------------------------------------|
-| **X.509 (mTLS)**      | CLI, service-to-service, automation | Client certificate during TLS handshake |
-| **GSSAPI (Kerberos)** | Enterprise SSO, Active Directory    | Kerberos ticket via SPNEGO              |
-| **SAML**              | Web UI, browser SSO                 | SAML assertion from IdP                 |
+| Method                | Use Case                            | How It Works                            | Status                   |
+|-----------------------|-------------------------------------|-----------------------------------------|--------------------------|
+| **X.509 (mTLS)**      | CLI, service-to-service, automation | Client certificate during TLS handshake | Supported                |
+| **GSSAPI (Kerberos)** | Enterprise SSO, Active Directory    | Kerberos ticket via SPNEGO              | Planned, not implemented |
+| **SAML**              | Web UI, browser SSO                 | SAML assertion from IdP                 | Planned, not implemented |
+
+X.509 client certificates are the only way to sign in today. The GSSAPI and SAML authenticators refuse every request.
 
 ### FIPS 140 Support
 
