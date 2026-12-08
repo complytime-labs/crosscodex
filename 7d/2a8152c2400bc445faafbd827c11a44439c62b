@@ -1,0 +1,30 @@
+README.md
+  s_f81416f9e7e4f6::t_e7ee68048d8151 28
+  s_f81416f9e7e4f6::t_837bd34ec6d580 1208
+  s_f81416f9e7e4f6::t_ab725408cbf831 19-27,29-30,516,539-540,544-561,1153-1163,1203
+cmd/crosscodex/catalog_import_llm_bdd_test.go
+  s_f81416f9e7e4f6::t_73682a89d8d397 1-156
+cmd/crosscodex/catalog.go
+  s_f81416f9e7e4f6::t_99b4ec7fb616f6 217-220
+  s_f81416f9e7e4f6::t_4733f9a2aa48df 103-118,152-160,221-223,262,269-270,283,306-308,338-376,481-489,491,493-510,526-530,536-538,557-559
+  s_f81416f9e7e4f6::t_c06379369d1941 8,822-825,1116-1120,1163-1168
+  s_f81416f9e7e4f6::t_32a1856e0ccfd8 1169
+docs/dev/service-runtime.md
+  s_f81416f9e7e4f6::t_837bd34ec6d580 218,224,226,243-244,247
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7d2a8152c2400bc445faafbd827c11a44439c62b",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
