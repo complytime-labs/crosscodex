@@ -1,0 +1,129 @@
+pkg/llmextract/doc.go
+  s_6630157fbe6628::t_0562e20e19e875 1-52
+internal/catalog/ingestion_parse_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 213-232
+pkg/llmextract/extractor.go
+  s_6630157fbe6628::t_0562e20e19e875 1-421
+internal/gateway/service.go
+  s_6630157fbe6628::t_0562e20e19e875 14,40-42,88-98
+  s_6630157fbe6628::t_c4691830c20aa4 99-100
+pkg/llmextract/types.go
+  s_6630157fbe6628::t_0562e20e19e875 1-176
+internal/catalog/ingestion_adapter_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1733-1879
+pkg/prompt/defaults/structured_extract.yaml
+  s_6630157fbe6628::t_0562e20e19e875 1-33
+internal/catalog/llm_extraction_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-492
+cmd/crosscodex/catalog_import_llm_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-156
+pkg/llmextract/chunk.go
+  s_6630157fbe6628::t_0562e20e19e875 1-31
+cmd/crosscodexd/resources.go
+  s_6630157fbe6628::t_0562e20e19e875 41,59-63,66
+pkg/llmextract/recipe.go
+  s_6630157fbe6628::t_0562e20e19e875 1-45
+internal/gateway/backend/ingestion_client.go
+  s_6630157fbe6628::t_0562e20e19e875 178-180
+pkg/llmextract/chunk_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-51
+pkg/config/defaults.go
+  s_6630157fbe6628::t_0562e20e19e875 92-101
+pkg/llmextract/llmextract_fuzz_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-72
+cmd/crosscodexd/resources_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 32,46-56,58
+pkg/llmextract/llmextract_property_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-255
+README.md
+  s_6630157fbe6628::t_0562e20e19e875 19-30,516,539-540,544-561,1153-1163,1203,1208
+internal/gateway/backend/ingestion_client_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 490-506
+pkg/llmextract/parse_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-151
+pkg/llmextract/extract_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-458
+internal/catalog/service.go
+  s_6630157fbe6628::t_0562e20e19e875 22,60-62,71-72,260-264,357-358,382,412,592
+internal/gateway/document.go
+  s_6630157fbe6628::t_0562e20e19e875 49-55,87-93,125-130,134-140,164-165,257-284,314
+cmd/crosscodexd/bootstrap.go
+  s_6630157fbe6628::t_0562e20e19e875 37,190,420-429,461,465-487,987
+api/proto/crosscodex/v1/gateway.proto
+  s_6630157fbe6628::t_0562e20e19e875 508-514,540-546,553-556,676-677
+cmd/crosscodexd/llm_extraction_import_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-312
+internal/gateway/stream.go
+  s_6630157fbe6628::t_0562e20e19e875 76-81
+internal/catalog/catalog_fuzz_test.go
+  s_6630157fbe6628::t_0562e20e19e875 4,6,14,100-102,106-109,204-231,312-363
+internal/gateway/llm_extraction_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-157
+pkg/llmextract/prompt_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-95
+pkg/prompt/prompt_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1212,1215,1217
+internal/catalog/llm_extraction.go
+  s_6630157fbe6628::t_0562e20e19e875 1-540
+internal/catalog/ingestion_adapter.go
+  s_6630157fbe6628::t_0562e20e19e875 16,27-29,49-52,55-60,62,86-93,100-102,165-167,183-186,193,195-199,577-586,630-632,683-720,738-741,745-750,792-793,809-811
+cmd/crosscodexd/gateway_models.go
+  s_6630157fbe6628::t_0562e20e19e875 18-20,32-39,45,47-61,132-135
+internal/catalog/export_test.go
+  s_6630157fbe6628::t_0562e20e19e875 3-8,36-63
+pkg/config/helpers_test.go
+  s_6630157fbe6628::t_0562e20e19e875 44-47
+pkg/llmextract/parse.go
+  s_6630157fbe6628::t_0562e20e19e875 1-256
+pkg/config/llm_extraction.go
+  s_6630157fbe6628::t_0562e20e19e875 1-232
+docs/dev/telemetry.md
+  s_6630157fbe6628::t_0562e20e19e875 189-192
+pkg/llmextract/recipe_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-73
+api/proto/crosscodex/v1/ingestion.proto
+  s_6630157fbe6628::t_0562e20e19e875 38-55
+docs/dev/service-runtime.md
+  s_6630157fbe6628::t_0562e20e19e875 218,224,226,243-244,247
+internal/catalog/structuring.go
+  s_6630157fbe6628::t_0562e20e19e875 13,39-41,57-59,64-67,80,83-84,86,90,95-107,141,149,159
+pkg/config/types.go
+  s_6630157fbe6628::t_0562e20e19e875 385-388,396-398
+internal/catalog/ingestion_adapter_property_test.go
+  s_6630157fbe6628::t_0562e20e19e875 346-395
+pkg/llmextract/llmextract_suite_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-18
+pkg/llmextract/telemetry_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-97
+cmd/crosscodexd/gateway_models_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 60,68,70,81,91,103,111,123,133-156,163
+pkg/llmextract/check_item_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-39
+cmd/crosscodex/catalog.go
+  s_6630157fbe6628::t_0562e20e19e875 8,103-118,152-160,217-223,262,269-270,283,306-308,338-376,481-489,491,493-510,526-530,536-538,557-559,822-825,1116-1120,1163-1168
+  s_6630157fbe6628::t_821a876a52d3e3 1169
+pkg/config/config_property_test.go
+  s_6630157fbe6628::t_0562e20e19e875 562-636
+api/proto/crosscodex/v1/catalog.proto
+  s_6630157fbe6628::t_0562e20e19e875 86-166,198-202,215-217
+pkg/config/llm_extraction_bdd_test.go
+  s_6630157fbe6628::t_0562e20e19e875 1-181
+pkg/config/validate.go
+  s_6630157fbe6628::t_0562e20e19e875 319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6298ffa0378b5b80f799a8bea01222cb4de08c26",
+  "prompts": {},
+  "sessions": {
+    "s_6630157fbe6628": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7f42e904-6c00-4d4d-aead-dd66710e4845",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
