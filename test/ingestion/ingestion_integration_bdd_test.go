@@ -582,7 +582,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 				}
 				stored := s.readObject(s3, tenantID+"/"+resp.GetDocumentId())
 				Expect(json.Unmarshal(stored, &output)).To(Succeed())
-				Expect(output.SchemaVersion).To(Equal("1.7"), "the pinned ingestion states a cause per dropped entry from schema 1.7")
+				Expect(output.SchemaVersion).To(Equal("1.8"), "the pinned ingestion writes output schema 1.8")
 				Expect(output.Metadata.StructureMethod).To(Equal("mapping"))
 				Expect(output.Metadata.Source.Mapping.ID).To(Equal(mapping))
 				Expect(os.WriteFile(filepath.Join(outDir, strings.TrimSuffix(filepath.Base(pdfPath), ".pdf")+".structured.json"), stored, 0o600)).To(Succeed())
@@ -689,8 +689,30 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 			_, err = submit(gw, pdf, "nist-sp800-53b-pdf", fixtureCatalogName)
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "error: %v", err)
 			Expect(err.Error()).To(And(
-				ContainSubstring(`the file may not fit mapping "nist-sp800-53b-pdf"`),
-				ContainSubstring("import it with the mapping that fits it"),
+				ContainSubstring(`the file's layout does not fit mapping "nist-sp800-53b-pdf"`),
+				ContainSubstring("import it with the mapping that fits"),
+			))
+
+			Expect(listCatalogIDs(gw)).To(ConsistOf(before))
+		})
+
+		It("refuses a text document without structure when the import refuses LLM extraction and creates no catalog", func() {
+			before := listCatalogIDs(gw)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+			defer cancel()
+			_, err := gw.SubmitDocument(ctx, connect.NewRequest(&pb.SubmitDocumentRequest{
+				Source: &pb.SubmitDocumentRequest_Content{Content: []byte(
+					"Access policy\n\nThe organisation shall review every user account once a quarter.\n\n" +
+						"The organisation shall require multi-factor authentication for remote access.\n")},
+				Metadata:          &pb.ContentMetadata{MimeType: "text/plain"},
+				CatalogName:       fixtureCatalogName,
+				LlmExtractionMode: pb.LlmExtractionMode_LLM_EXTRACTION_MODE_REFUSE,
+			}))
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "error: %v", err)
+			Expect(err.Error()).To(And(
+				ContainSubstring("no controls were found"),
+				ContainSubstring("--no-llm-extraction"),
 			))
 
 			Expect(listCatalogIDs(gw)).To(ConsistOf(before))

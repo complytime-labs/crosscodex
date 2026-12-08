@@ -345,13 +345,13 @@ var _ = Describe("IngestionClient", func() {
 			Expect(store.Objects()).To(BeEmpty())
 			Expect(outcomes()).To(Equal(map[string]int64{"rejected": 1}))
 		},
-		Entry("INVALID_ARGUMENT without a mapping: InvalidArgument, naming a damaged or unaccepted file or a missing --mapping",
+		Entry("INVALID_ARGUMENT with no reason, without a mapping: InvalidArgument, naming a damaged or unaccepted file or a missing --mapping",
 			pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "", connect.CodeInvalidArgument, "as invalid input",
 			"the file may be damaged or in a format the service does not accept, or it is a JSON, CSV or XLSX structured source, which must be imported with --mapping <id>"),
-		Entry("INVALID_ARGUMENT without a mapping: also names a document in which no controls were found",
+		Entry("INVALID_ARGUMENT with no reason, without a mapping: also names a document in which no controls were found",
 			pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "", connect.CodeInvalidArgument, "as invalid input",
 			"or no controls were found in a document, which needs a document mapping, named with --mapping the same way (crosscodex-ingestion README \"Document mappings\")"),
-		Entry("INVALID_ARGUMENT with a mapping: InvalidArgument, naming a mapping misfit, malformed file or structured limit",
+		Entry("INVALID_ARGUMENT with no reason, with a mapping: InvalidArgument, naming a mapping misfit, malformed file or structured limit",
 			pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "owasp-asvs-5.0.0-json", connect.CodeInvalidArgument, "as invalid input",
 			`the file may not fit mapping "owasp-asvs-5.0.0-json" (its format or layout), be malformed, or exceed the service's limits for structured sources`),
 		Entry("RESOURCE_EXHAUSTED without a mapping: ResourceExhausted, told to split, raise the limits or retry",
@@ -361,6 +361,137 @@ var _ = Describe("IngestionClient", func() {
 			pb.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "owasp-asvs-5.0.0-json", connect.CodeResourceExhausted, "for exceeding a conversion limit",
 			"Split the document and import the parts, or ask an operator to raise the ingestion service's limits; if the service was busy, a later retry may succeed"),
 	)
+
+	Describe("ingestion's machine-readable reason", func() {
+		const mapping = "owasp-asvs-5.0.0-json"
+		genericAdvice := "the file may be damaged or in a format the service does not accept, or it is a JSON, CSV or XLSX structured source"
+		newLoggingClient := func(rpc crosscodexv1connect.IngestionServiceClient, logs *bytes.Buffer) *IngestionClient {
+			c, err := NewIngestionClient(rpc, store, local, cfg,
+				WithIngestionClientTelemetry(tp.TracerProvider().Tracer("test"), tp.MeterProvider().Meter("test")),
+				WithIngestionClientLogger(slog.New(slog.NewTextHandler(logs, nil))))
+			Expect(err).NotTo(HaveOccurred())
+			return c
+		}
+
+		DescribeTable("a FAILED job's reason selects the advice, never ingestion's text",
+			func(details map[string]string, mapping, advice string) {
+				var logs bytes.Buffer
+				fake.document = func(int) *pb.Document {
+					return &pb.Document{DocumentId: "doc-1", ConversionStatus: pb.JobStatus_JOB_STATUS_FAILED,
+						Error: &pb.Error{Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: ingestionSecret, Details: details}}
+				}
+				rpc, _ := serveIngestion(fake)
+				req := contentReq([]byte("{}"))
+				req.Msg.Mapping = mapping
+
+				_, err := newLoggingClient(rpc, &logs).ConvertDocument(tenantCtx(), req)
+				Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+				Expect(err).To(MatchError(ContainSubstring(`the ingestion service rejected document "doc-1" as invalid input: ` + advice)))
+				Expect(err).To(MatchError(ContainSubstring("error reference")))
+				Expect(err.Error()).NotTo(ContainSubstring(ingestionSecret), "ingestion's text is not returned (CWE-209)")
+				Expect(logs.String()).To(ContainSubstring(ingestionSecret))
+				Expect(outcomes()).To(Equal(map[string]int64{"rejected": 1}))
+			},
+			Entry("unsupported_format", map[string]string{"reason": "unsupported_format"}, "",
+				"the file's detected type is not one the service accepts (PDF, DOCX, HTML or plain text; JSON, CSV or XLSX only with --mapping <id>)"),
+			Entry("unreadable_document", map[string]string{"reason": "unreadable_document"}, "",
+				"the file is damaged or could not be parsed; export it again from its source and import that"),
+			Entry("source_url_refused", map[string]string{"reason": "source_url_refused"}, "",
+				"the source URL is not one the service may fetch, or it did not return the document; upload the file instead"),
+			Entry("hash_mismatch", map[string]string{"reason": "hash_mismatch"}, "",
+				"the content does not match its declared SHA-256; send the file again"),
+			Entry("mapping_unknown", map[string]string{"reason": "mapping_unknown"}, mapping,
+				fmt.Sprintf("mapping %q is not registered on the ingestion server; ask an operator for the registered IDs", mapping)),
+			Entry("mapping_format_mismatch", map[string]string{"reason": "mapping_format_mismatch"}, mapping,
+				fmt.Sprintf("mapping %q reads a different file type than this file; pick the mapping for this file type", mapping)),
+			Entry("mapping_no_fit", map[string]string{"reason": "mapping_no_fit"}, mapping,
+				fmt.Sprintf("the file's layout does not fit mapping %q; check that it is the document the mapping was written for, or import it with the mapping that fits", mapping)),
+			Entry("a mapping reason with an empty mapping", map[string]string{"reason": "mapping_unknown"}, "",
+				`mapping "" is not registered on the ingestion server; ask an operator for the registered IDs`),
+			Entry("structured_source_invalid", map[string]string{"reason": "structured_source_invalid"}, "",
+				"the structured source is malformed or exceeds the service's limits for structured sources"),
+			Entry("structured_needs_mapping", map[string]string{"reason": "structured_needs_mapping"}, "",
+				"JSON, CSV and XLSX sources must be imported with --mapping <id> (API field ingestion_mapping); ask an operator for the registered IDs"),
+			Entry("repeated_ids", map[string]string{"reason": "repeated_ids"}, "",
+				"the controls guessed from the document repeat an identifier; import it with a document mapping (--mapping <id>)"),
+			Entry("no_structure", map[string]string{"reason": "no_structure"}, "",
+				"no controls were found: the document has no headings, tables or numbered lines the service recognises, and LLM extraction was not used for this import (catalog.llm_extraction.enabled is false for this tenant, or the import asked to refuse it). Ask an operator to enable it, import without --no-llm-extraction, or import with a document mapping (--mapping <id>)"),
+			Entry("no_content", map[string]string{"reason": "no_content"}, "",
+				"the document contains no text (a scanned image without OCR text converts to nothing)"),
+			Entry("an absent reason gets the generic advice", nil, "", genericAdvice),
+			Entry("an unknown reason gets the generic advice, not echoed", map[string]string{"reason": "future_reason_xyz"}, "", genericAdvice),
+			Entry("an unknown reason with a mapping gets the mapping advice", map[string]string{"reason": "future_reason_xyz"}, mapping,
+				fmt.Sprintf("the file may not fit mapping %q", mapping)),
+		)
+
+		It("never prints an unknown reason", func() {
+			fake.document = func(int) *pb.Document {
+				return &pb.Document{DocumentId: "doc-1", ConversionStatus: pb.JobStatus_JOB_STATUS_FAILED,
+					Error: &pb.Error{Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: ingestionSecret,
+						Details: map[string]string{"reason": "future_reason_xyz"}}}
+			}
+			rpc, _ := serveIngestion(fake)
+			_, err := newClient(rpc, local).ConvertDocument(tenantCtx(), contentReq([]byte("{}")))
+			Expect(err.Error()).NotTo(ContainSubstring("future_reason_xyz"))
+		})
+
+		Describe("on the ConvertDocument call itself (x-error-reason trailer)", func() {
+			trailerErr := func(reason string) error {
+				err := connect.NewError(connect.CodeInvalidArgument, errors.New(ingestionSecret))
+				if reason != "" {
+					err.Meta().Set("x-error-reason", reason)
+				}
+				return err
+			}
+			convert := func(mapping string) (string, error) {
+				var logs bytes.Buffer
+				rpc, _ := serveIngestion(fake)
+				req := contentReq([]byte("{}"))
+				req.Msg.Mapping = mapping
+				_, err := newLoggingClient(rpc, &logs).ConvertDocument(tenantCtx(), req)
+				return logs.String(), err
+			}
+
+			DescribeTable("a known reason returns InvalidArgument with the table's advice",
+				func(mapping, advice string) {
+					fake.convertErr = trailerErr("hash_mismatch")
+					logs, err := convert(mapping)
+					Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+					Expect(err).To(MatchError(ContainSubstring("the ingestion service refused the request as invalid: " + advice)))
+					Expect(err).To(MatchError(MatchRegexp(`error reference [0-9a-f]{32}`)))
+					Expect(err.Error()).NotTo(ContainSubstring(ingestionSecret), "ingestion's text is not returned (CWE-209)")
+					Expect(logs).To(ContainSubstring(ingestionSecret))
+					Expect(outcomes()).To(Equal(map[string]int64{"rejected": 1}))
+				},
+				Entry("without a mapping", "", "the content does not match its declared SHA-256; send the file again"),
+				Entry("with a mapping", mapping, "the content does not match its declared SHA-256; send the file again"),
+			)
+
+			It("formats a mapping reason with the request's mapping", func() {
+				fake.convertErr = trailerErr("mapping_unknown")
+				_, err := convert(mapping)
+				Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+				Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf("mapping %q is not registered on the ingestion server", mapping))))
+			})
+
+			DescribeTable("an absent or unknown reason keeps today's behaviour",
+				func(reason, mapping string, want connect.Code) {
+					fake.convertErr = trailerErr(reason)
+					_, err := convert(mapping)
+					Expect(connect.CodeOf(err)).To(Equal(want))
+					Expect(err.Error()).NotTo(ContainSubstring("future_reason_xyz"))
+					if want == connect.CodeInvalidArgument {
+						Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf("the ingestion service refused the request (mapping %q) as invalid", mapping))))
+						Expect(err.Error()).NotTo(ContainSubstring(ingestionSecret))
+					}
+				},
+				Entry("absent reason with a mapping: the mapping message", "", mapping, connect.CodeInvalidArgument),
+				Entry("unknown reason with a mapping: the mapping message", "future_reason_xyz", mapping, connect.CodeInvalidArgument),
+				Entry("absent reason without a mapping: Internal", "", "", connect.CodeInternal),
+				Entry("unknown reason without a mapping: Internal", "future_reason_xyz", "", connect.CodeInternal),
+			)
+		})
+	})
 
 	It("gives up after convert_timeout when ingestion never completes", func() {
 		cfg.ConvertTimeout = 100 * time.Millisecond
