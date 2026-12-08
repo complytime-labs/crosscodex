@@ -58,6 +58,15 @@ docs(readme): update build instructions
 - Follow table-driven test patterns used in the existing codebase.
 - Never commit test fixtures that contain credentials or secrets.
 
+## Dependency Updates
+
+- **GitHub Actions** are updated by Dependabot.
+- **Go modules** are updated by the `Go dependency updates` workflow (`.github/workflows/deps-update.yml`), weekly or on demand from the Actions tab. Dependabot cannot do it: resolving `go.mod` needs the generated protobuf packages, which are not committed.
+  - The workflow runs `task dev:deps:update` and keeps one pull request open from the `deps/go-modules` branch. It rebuilds that branch from `main` on every run, so do not push to it.
+  - It starts `CI` on the branch itself, because a pull request opened with the workflow token does not start workflows. Close and reopen the pull request to run the others.
+  - It needs the repository setting **Settings > Actions > General > Allow GitHub Actions to create and approve pull requests**.
+- To update by hand, run `task dev:deps:update` on a branch.
+
 ## Code Style
 
 - Follow existing patterns in the codebase. Read surrounding code before editing.

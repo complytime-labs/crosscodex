@@ -1,9 +1,9 @@
 version: 2
 updates:
-  - package-ecosystem: gomod
-    directory: /
-    schedule:
-      interval: weekly
+  # Go modules are updated by .github/workflows/deps-update.yml: Dependabot
+  # cannot resolve go.mod without the gitignored generated protobuf packages.
+  # For the same reason its security updates open no Go pull requests; the
+  # alerts still appear, and the weekly workflow picks up the fixed versions.
   - package-ecosystem: github-actions
     directory: /
     schedule:
