@@ -1,0 +1,30 @@
+internal/gateway/backend/ingestion_client_bdd_test.go
+  s_6630157fbe6628::t_7acc9c9b8bd773 348,351,354,365-494
+  s_6630157fbe6628::t_58dea837c8d758 495
+internal/gateway/backend/ingestion_client.go
+  s_6630157fbe6628::t_7acc9c9b8bd773 8-9,38-75,84-88,227-251,288,291-294,296-308,328
+README.md
+  s_6630157fbe6628::t_7acc9c9b8bd773 19
+deploy/compose.ingestion.yaml
+  s_6630157fbe6628::t_7acc9c9b8bd773 33,35
+test/ingestion/ingestion_integration_bdd_test.go
+  s_6630157fbe6628::t_7acc9c9b8bd773 585,692-715
+test/ingestion/testdata/README.md
+  s_6630157fbe6628::t_7acc9c9b8bd773 82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "82bd13e07b63b2eb115dca2d47846ab5a377e4f0",
+  "prompts": {},
+  "sessions": {
+    "s_6630157fbe6628": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7f42e904-6c00-4d4d-aead-dd66710e4845",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
