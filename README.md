@@ -621,7 +621,7 @@ The task builds the CLI and prints how to call it with the stack's client certif
   catalog list
 ```
 
-The stack has its own database, so import the catalogs into it with `catalog import` using the same flags. The commands below take those flags too. `task deploy:local:down` stops the stack and keeps its data; `task deploy:local:down VOLUMES=1` also drops the data, key volumes and PKI.
+The stack has its own database, so import the catalogs into it with `catalog import` using the same flags. The commands below take those flags too. `task deploy:local:down` stops the stack and keeps its data; `task deploy:local:down VOLUMES=1` also drops the data, key volumes and PKI. To restart only the daemon under Podman, run `podman stop` and then `podman start` on the `crosscodexd` container, or run `task deploy:local` again; `podman restart` refuses with `dependencies ... are not started`, because the `migrate` container the daemon depends on runs once and exits.
 
 An analysis maps the controls of a source catalog onto a target catalog (a crosswalk, for example CSF 2.0 onto SP 800-53):
 
