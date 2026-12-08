@@ -1,0 +1,41 @@
+pkg/llmextract/extract_bdd_test.go
+  s_f81416f9e7e4f6::t_f508ca2adbf59e 388,405
+internal/catalog/llm_extraction.go
+  s_f81416f9e7e4f6::t_7c42d6718f5d07 15,167-174,176-194,207,210-215,230-231,234-235,241,244,247,251-274,329-334,396,412,451,457
+internal/catalog/catalog_fuzz_test.go
+  s_f81416f9e7e4f6::t_8fdde380ddca94 319
+pkg/llmextract/extractor.go
+  s_f81416f9e7e4f6::t_df5ece9ec48747 230,248-269
+  s_f81416f9e7e4f6::t_b292ae1d5eec7b 270-271
+docs/dev/service-runtime.md
+  s_f81416f9e7e4f6::t_2b0be706582e78 243
+pkg/llmextract/types.go
+  s_f81416f9e7e4f6::t_df5ece9ec48747 48-54
+pkg/llmextract/llmextract_property_test.go
+  s_f81416f9e7e4f6::t_2b0be706582e78 8
+  s_f81416f9e7e4f6::t_457e67cdca5ed2 212-217
+  s_f81416f9e7e4f6::t_f508ca2adbf59e 236-241
+internal/catalog/llm_extraction_bdd_test.go
+  s_f81416f9e7e4f6::t_0ff342b6ac4529 377-399,402-415,448-474
+  s_f81416f9e7e4f6::t_4d2e98ddc3cada 475
+pkg/llmextract/check_item_bdd_test.go
+  s_f81416f9e7e4f6::t_f508ca2adbf59e 1-39
+internal/catalog/export_test.go
+  s_f81416f9e7e4f6::t_7c42d6718f5d07 38-40,42-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "176ccaa598937c135de5e906c9611cbc05b89180",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
