@@ -1,0 +1,33 @@
+pkg/llmextract/extractor.go
+  s_f81416f9e7e4f6::t_0285cec0f05100 49-52
+  s_f81416f9e7e4f6::t_359b753eaaebbc 150-152,301
+pkg/llmextract/types.go
+  s_f81416f9e7e4f6::t_359b753eaaebbc 108-113
+pkg/llmextract/extract_bdd_test.go
+  s_f81416f9e7e4f6::t_b006b6103fde7b 30,164,301-302
+  s_f81416f9e7e4f6::t_0285cec0f05100 218,235,271
+internal/catalog/llm_extraction.go
+  s_f81416f9e7e4f6::t_359b753eaaebbc 328-330
+pkg/llmextract/llmextract_property_test.go
+  s_f81416f9e7e4f6::t_0285cec0f05100 172,230
+pkg/llmextract/prompt_bdd_test.go
+  s_f81416f9e7e4f6::t_0285cec0f05100 80
+internal/catalog/llm_extraction_bdd_test.go
+  s_f81416f9e7e4f6::t_b4c5bff998a7ee 165-166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2ffccc1352824b072dbb8f2cf406e7f1498e44a9",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
