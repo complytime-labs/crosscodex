@@ -30,9 +30,9 @@ services:
     # repository pinned to a commit; the tag repeats the commit so a rebuild
     # of another commit is a different image. Building it downloads the
     # Docling models (several GB) and takes a while the first time.
-    image: crosscodex-ingestion:c811a27c0d236d744d35e732a1903b804d22950c
+    image: crosscodex-ingestion:99f20593def75628143b3b8d1b40030791fd92d3
     build:
-      context: https://github.com/complytime-labs/crosscodex-ingestion.git#c811a27c0d236d744d35e732a1903b804d22950c
+      context: https://github.com/complytime-labs/crosscodex-ingestion.git#99f20593def75628143b3b8d1b40030791fd92d3
     restart: unless-stopped
     user: "65532:65532"
     group_add: ["10001"]
