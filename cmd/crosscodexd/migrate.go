@@ -129,7 +129,7 @@ func roleDSNs(cfg *config.Config) ([]roleDSN, error) {
 		// The url.Parse error is dropped: it quotes the DSN, password included.
 		u, err := url.Parse(e.dsn)
 		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-			return nil, fmt.Errorf("%s must be a postgres:// URL so crosscodexd migrate can read its role; write it as postgres://%s:<password>@<host>:<port>/<database>", e.field, e.role)
+			return nil, fmt.Errorf("%s must be a postgres:// URL so crosscodexd migrate can read its role; write it as postgres://%s:<password>@<host>:<port>/<database>", e.field, e.role) // secretlint-disable-line @secretlint/secretlint-rule-database-connection-string -- placeholder URL in an error message
 		}
 		if u.Query().Has("password") {
 			return nil, fmt.Errorf("%s carries a password query parameter, which crosscodexd migrate cannot use to set %s's password; put the password in the URL userinfo (postgres://role:password@host/...)", e.field, e.role)

@@ -47,7 +47,7 @@ jobs:
         with:
           validate-all-codebase: ${{ github.event_name == 'schedule' }}
           github-comment: "true"
-          extra-env-var: "GOTOOLCHAIN"
+          extra-env-vars: "GOTOOLCHAIN"
         env:
           # Allow Go toolchain auto-upgrade when go.mod requires newer version
           # MegaLinter ships with Go 1.26.3; go.mod requires a newer patch for security fixes

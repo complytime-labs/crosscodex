@@ -265,14 +265,20 @@ func (s *stack) gateway() crosscodexv1connect.GatewayServiceClient {
 	return crosscodexv1connect.NewGatewayServiceClient(httpClient, "https://localhost:"+gatewayPort)
 }
 
-// submit imports content as a document; mapping is the ingestion mapping ID,
-// or "" to let ingestion structure the document from its layout.
-func submit(gw crosscodexv1connect.GatewayServiceClient, content []byte, mapping string) (*pb.SubmitDocumentResponse, error) {
+// fixtureCatalogName names the catalogs these specs import: a converted PDF
+// carries no title, and an import that would store a nameless catalog is
+// refused.
+const fixtureCatalogName = "Ingestion end-to-end fixture"
+
+// submit imports content as a document named name; mapping is the ingestion
+// mapping ID, or "" to let ingestion structure the document from its layout.
+func submit(gw crosscodexv1connect.GatewayServiceClient, content []byte, mapping, name string) (*pb.SubmitDocumentResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	resp, err := gw.SubmitDocument(ctx, connect.NewRequest(&pb.SubmitDocumentRequest{
 		Source:           &pb.SubmitDocumentRequest_Content{Content: content},
 		CatalogFormat:    pb.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED,
+		CatalogName:      name,
 		IngestionMapping: mapping,
 	}))
 	if err != nil {
@@ -342,7 +348,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 			// The real PDF padded past the limit: only its size is wrong.
 			oversize := make([]byte, maxDocumentBytes+1)
 			copy(oversize, pdf)
-			_, err = submit(gw, oversize, "")
+			_, err = submit(gw, oversize, "", fixtureCatalogName)
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeResourceExhausted), "error: %v", err)
 			Expect(err.Error()).To(And(
 				ContainSubstring(fmt.Sprintf("document is %d bytes, more than ingestion.max_document_bytes (%d)", len(oversize), maxDocumentBytes)),
@@ -353,11 +359,26 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 			Expect(listCatalogIDs(gw)).To(BeEmpty(), "the refused document created a catalog")
 		})
 
+		It("refuses a PDF that has no title when no catalog name is given and stores nothing", func() {
+			pdf, err := os.ReadFile(fixturePDF)
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = submit(gw, pdf, "", "")
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "error: %v", err)
+			Expect(err.Error()).To(And(
+				ContainSubstring("the catalog would have no name"),
+				ContainSubstring("--name"),
+			))
+
+			Expect(s.storedKeys(s3)).To(BeEmpty(), "the refused document left objects in storage")
+			Expect(listCatalogIDs(gw)).To(BeEmpty(), "the refused document created a catalog")
+		})
+
 		It("imports a real PDF into a catalog of titled controls with ingestion provenance", func() {
 			pdf, err := os.ReadFile(fixturePDF)
 			Expect(err).NotTo(HaveOccurred())
 
-			resp, err := submit(gw, pdf, "")
+			resp, err := submit(gw, pdf, "", fixtureCatalogName)
 			Expect(err).NotTo(HaveOccurred())
 			docID, catalogID := resp.GetDocumentId(), resp.GetCatalogId()
 			Expect(docID).To(HavePrefix("documents/"))
@@ -532,7 +553,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 				}
 				Expect(wantControlIDs).NotTo(BeEmpty())
 
-				resp, err := submit(gw, pdf, mapping)
+				resp, err := submit(gw, pdf, mapping, fixtureCatalogName)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.GetIngestionStructureMethod()).To(Equal("mapping"))
 				catalogID := resp.GetCatalogId()
@@ -665,7 +686,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 			before := listCatalogIDs(gw)
 
 			// A mapping written for another publisher's document.
-			_, err = submit(gw, pdf, "nist-sp800-53b-pdf")
+			_, err = submit(gw, pdf, "nist-sp800-53b-pdf", fixtureCatalogName)
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "error: %v", err)
 			Expect(err.Error()).To(And(
 				ContainSubstring(`the file may not fit mapping "nist-sp800-53b-pdf"`),

@@ -18,4 +18,4 @@ RUN ollama serve & \
     (kill %1 2>/dev/null; wait 2>/dev/null; true)
 
 HEALTHCHECK --interval=5s --timeout=5s --retries=30 --start-period=10s \
-    CMD bash -c 'echo > /dev/tcp/localhost/11434'
+    CMD ["bash", "-c", "echo > /dev/tcp/localhost/11434"]

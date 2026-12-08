@@ -126,7 +126,7 @@ func Subset(src *Catalog, controls []string) (*oscalTypes.Catalog, error) {
 		out.Controls = &top
 	}
 	sorted := slices.Sorted(slices.Values(controls))
-	out.UUID = uuid.NewSHA1(uuid.NameSpaceOID, []byte(src.Doc.UUID+"\n"+strings.Join(slices.Compact(sorted), "\n"))).String()
+	out.UUID = uuid.NewSHA1(uuid.NameSpaceOID, []byte(src.Doc.UUID+"\n"+strings.Join(slices.Compact(sorted), "\n"))).String() // DevSkim: ignore DS126858 -- UUIDv5 name hash, not a security digest
 	out.Metadata.Title += subsetTitleSuffix
 	return &out, nil
 }

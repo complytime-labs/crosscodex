@@ -68,6 +68,38 @@ var _ = Describe("Document slug and version label validation", func() {
 		Entry("a greater-than sign", "v1>"),
 		Entry("a backtick", "v`1`"),
 	)
+
+	DescribeTable("ValidateCatalogName accepts",
+		func(name string) {
+			Expect(catalog.ValidateCatalogName(name)).To(Succeed())
+		},
+		Entry("not supplied (empty)", ""),
+		Entry("a title with punctuation", "NIST SP 800-171 Rev. 3 (excerpt)"),
+		Entry("exactly 200 bytes", strings.Repeat("a", 200)),
+		Entry("multi-byte characters within 200 bytes", strings.Repeat("é", 100)),
+	)
+
+	DescribeTable("ValidateCatalogName rejects",
+		func(name string, wantHint string) {
+			err := catalog.ValidateCatalogName(name)
+			Expect(err).To(MatchError(catalog.ErrInvalidCatalogName))
+			Expect(err).To(MatchError(ContainSubstring(wantHint)))
+		},
+		Entry("201 bytes", strings.Repeat("a", 201), "200 bytes"),
+		Entry("101 two-byte characters", strings.Repeat("é", 101), "200 bytes"),
+		Entry("only whitespace", " \t ", "blank"),
+		Entry("a newline", "A\nB", "control character"),
+		Entry("a tab", "A\tB", "control character"),
+		Entry("a NUL byte", "A\x00", "control character"),
+		Entry("invalid UTF-8", "A\xff", "UTF-8"),
+		Entry("a bidi override", "A\u202eB", "format character"),
+		Entry("a zero-width space", "A\u200bB", "format character"),
+		Entry("a line separator", "A\u2028B", "format character"),
+		Entry("a paragraph separator", "A\u2029B", "format character"),
+		Entry("a less-than sign", "<b>A", "markup"),
+		Entry("a greater-than sign", "A>", "markup"),
+		Entry("a backtick", "A`B`", "markup"),
+	)
 })
 
 var _ = Describe("Version label resolution", func() {

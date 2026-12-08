@@ -1,0 +1,103 @@
+name: Go dependency updates
+
+# Dependabot cannot update this module: go.mod resolution needs the generated
+# protobuf packages (api/gen, internal/testgrpc/gen), which are gitignored and
+# which Dependabot cannot generate. This workflow generates them first, runs
+# `task dev:deps:update`, and keeps one pull request open with the result.
+
+on:
+  schedule:
+    # Mondays at 05:41 UTC, after the weekly full MegaLinter scan.
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update Go modules
+    # The update branch is rebuilt from the checked-out ref, so only main may run this.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write # push the update branch
+      pull-requests: write # open or refresh the pull request
+      actions: write # start CI on the update branch
+
+    env:
+      # Owned by this workflow: rebuilt from main and force-pushed on every run.
+      BRANCH: deps/go-modules
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/go-setup
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Update modules
+        run: task dev:deps:update
+
+      - name: Detect changes
+        id: diff
+        run: |
+          if git diff --quiet -- go.mod go.sum; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push the update branch
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${BRANCH}"
+          git commit -m "chore(deps): update Go modules" -- go.mod go.sum
+          git push --force \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "HEAD:refs/heads/${BRANCH}"
+
+      - name: Open or refresh the pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body="${RUNNER_TEMP}/pr-body.md"
+          {
+            echo "Weekly \`task dev:deps:update\` run by the \`Go dependency updates\` workflow."
+            echo
+            echo "A pull request opened with the workflow token does not start"
+            echo "workflows by itself. This run started \`CI\` on the branch, and its"
+            echo "checks appear below. Close and reopen the pull request to run the"
+            echo "remaining workflows."
+            echo
+            echo "Changed requirements in \`go.mod\`:"
+            echo
+            echo '```diff'
+            git diff --unified=0 HEAD~1 -- go.mod | sed -n '/^[+-][^+-]/p'
+            echo '```'
+          } > "${body}"
+
+          if [ -z "$(gh pr list --head "${BRANCH}" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head "${BRANCH}" \
+              --title "chore(deps): update Go modules" --body-file "${body}"
+          else
+            gh pr edit "${BRANCH}" --body-file "${body}"
+          fi
+
+      - name: Start CI on the update branch
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref "${BRANCH}"

@@ -67,6 +67,9 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 	const (
 		tenantID = "tenant-1"
 		docID    = "documents/d-1/structured.json"
+		// fixtureCatalogName names catalogs whose fixture has no title; a
+		// nameless import is refused, so specs not about naming supply one.
+		fixtureCatalogName = "Fixture Catalog"
 	)
 	var (
 		ms  *mockStore
@@ -90,6 +93,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			TenantContext: &crosscodexv1.TenantContext{TenantId: tenantID},
 			DocumentId:    docID,
 			Format:        format,
+			CatalogName:   fixtureCatalogName,
 		}))
 		if err != nil {
 			return nil, err
@@ -104,6 +108,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			TenantContext:    &crosscodexv1.TenantContext{TenantId: tenantID},
 			DocumentId:       docID,
 			IngestionMapping: mapping,
+			CatalogName:      fixtureCatalogName,
 		}))
 		if err != nil {
 			return nil, err
@@ -500,6 +505,104 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 		}
 	})
 
+	Context("when the import would store a catalog with no name", func() {
+		namelessDoc := func(title any) []byte {
+			return withCatalogMeta(ingestionDoc("1.3",
+				withRole(heading("e-1", 1, nil, "Encoding"), "V1", "group", "Encoding", nil, nil),
+				withRole(map[string]any{"element_id": "e-4", "content": "Verify one.", "parent_id": "e-1"},
+					"V1.1", "control", nil, "Verify that one thing holds.", nil),
+			), title, nil)
+		}
+		realPDF := func() []byte {
+			data, _ := readIngestionFixture("nist-sp800-171r3-excerpt-1.4.json")
+			return data
+		}
+		parseNamedErr := func(data []byte, name string) (*crosscodexv1.ParseCatalogResponse, error) {
+			GinkgoHelper()
+			Expect(stg.Put(context.Background(), docID, bytes.NewReader(data))).To(Succeed())
+			resp, err := newService(catalog.WithBus(&natsbustest.Fake{})).ParseCatalog(context.Background(),
+				connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
+					TenantContext: &crosscodexv1.TenantContext{TenantId: tenantID},
+					DocumentId:    docID,
+					CatalogName:   name,
+				}))
+			if err != nil {
+				return nil, err
+			}
+			return resp.Msg, nil
+		}
+
+		DescribeTable("refuses it as invalid, says how to fix it and stores nothing",
+			func(data []byte) {
+				seed()
+				cats, ctrls, conts := snapshot()
+				bus := &natsbustest.Fake{}
+
+				Expect(stg.Put(context.Background(), docID, bytes.NewReader(data))).To(Succeed())
+				_, err := newService(catalog.WithBus(bus)).ParseCatalog(context.Background(),
+					connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
+						TenantContext: &crosscodexv1.TenantContext{TenantId: tenantID},
+						DocumentId:    docID,
+					}))
+
+				Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+				Expect(err).To(MatchError(And(
+					ContainSubstring("has no title"), ContainSubstring("no catalog name was given"),
+					ContainSubstring("crosscodex catalog import --name"), ContainSubstring("catalog_name"),
+					ContainSubstring("Nothing was stored"))))
+				expectUnchanged(cats, ctrls, conts)
+				Expect(bus.Published()).To(BeEmpty())
+			},
+			Entry("a real PDF conversion without a title", realPDF()),
+			Entry("output whose title is null", namelessDoc(nil)),
+		)
+
+		It("stores the catalog under the request's name when the output has no title", func() {
+			resp, err := parseNamedErr(realPDF(), "NIST SP 800-171r3 (excerpt)")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ms.catalogRecords[resp.CatalogId].Name).To(Equal("NIST SP 800-171r3 (excerpt)"))
+		})
+
+		It("updates the stored name when the same content is imported again under another name", func() {
+			data := realPDF()
+			_, err := parseNamedErr(data, "")
+			Expect(err).To(HaveOccurred())
+
+			first, err := parseNamedErr(data, "First Name")
+			Expect(err).NotTo(HaveOccurred())
+			second, err := parseNamedErr(data, "Second Name")
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(second.CatalogId).To(Equal(first.CatalogId))
+			Expect(ms.catalogRecords).To(HaveLen(1))
+			Expect(ms.catalogRecords[first.CatalogId].Name).To(Equal("Second Name"))
+		})
+	})
+
+	DescribeTable("refuses an unusable catalog_name before reading the document, naming the fix and storing nothing",
+		func(name string) {
+			seed()
+			cats, ctrls, conts := snapshot()
+			data, _ := readIngestionFixture("nist-sp800-171r3-excerpt-1.4.json")
+			Expect(stg.Put(context.Background(), docID, bytes.NewReader(data))).To(Succeed())
+
+			_, err := newService().ParseCatalog(context.Background(), connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
+				TenantContext: &crosscodexv1.TenantContext{TenantId: tenantID},
+				DocumentId:    docID,
+				CatalogName:   name,
+			}))
+
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+			Expect(err).To(MatchError(catalog.ErrInvalidCatalogName))
+			expectUnchanged(cats, ctrls, conts)
+		},
+		Entry("a newline", "Name\nInjected: yes"),
+		Entry("markup", "<b>Name</b>"),
+		Entry("only whitespace", "   "),
+		Entry("more than 200 bytes", strings.Repeat("a", 201)),
+	)
+
 	Context("when the output names its own controls and groups (schema 1.3 roles)", func() {
 		asvsDoc := func() []byte {
 			return withCatalogMeta(ingestionDoc("1.3",
@@ -719,6 +822,7 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 				DocumentId:       documentID,
 				IngestionMapping: mapping,
 				DocumentSlug:     slug,
+				CatalogName:      fixtureCatalogName,
 			}))
 			if err != nil {
 				return nil, err

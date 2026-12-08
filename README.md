@@ -16,6 +16,12 @@ CrossCodex is in early development. All foundational, domain, and service packag
 
 ## Upgrading
 
+An import that would store a catalog with no name is now refused. Behaviour change for PDF, DOCX and text documents; no schema or config change, and the proto change is comments only.
+
+- **What changes.** A document whose converted output has no `metadata.title`, imported without a name, used to be stored with an empty name, so analysis prompts said `Framework: ` with nothing, `run status` printed a blank catalog name and crosswalk exports showed the raw catalog ID. It is now refused (`InvalidArgument`) and nothing is stored: `the document has no title and no catalog name was given, so the catalog would have no name. Import it again with a name (crosscodex catalog import --name "<name>" <file>, API field catalog_name). Nothing was stored`. OSCAL imports always have a title and are unaffected.
+- **New flag.** `crosscodex catalog import --name <text>` (API field `catalog_name`) names the catalog and overrides the document's own title. It is at most 200 bytes, not blank, and without control characters or `<`, `>` and `` ` ``; the CLI checks this before uploading.
+- **Catalogs already stored without a name.** Import the same document again with `--name`. When the converter output is the same, the catalog keeps its ID and its stored name is replaced by the new one (the name is overwritten on every re-import, also when the content is unchanged). Under `--document` the version and label are not changed. If the conversion differs, the import creates a new catalog with a new ID instead. Jobs that already ran keep the name they recorded; start them again to use the new one.
+
 The artifacts analyzer can be enabled with one key, and the daemon now refuses to start when the LLM gateway lacks a model an enabled analyzer names. No proto or schema change.
 
 - **Config.** `analysis.artifacts` now has compiled defaults: `models: [panel-1, panel-2, panel-3]`, `samples_per_model: 1`, `sampling_temperature: 0.3`, `max_tokens: 1000`, `max_text_chars: 1500`, `fuzzy_threshold: 0.6`, so `analysis.artifacts.enabled: true` is enough. Before, enabling it was refused at startup unless all six other keys were set, because the numeric ones had no default and read as 0. `enabled` stays `false`, so nothing runs that did not run before. The keys are in the configuration reference.
@@ -491,11 +497,23 @@ Without `--yes` the command refuses and lists the `<slug>@<label>` versions it w
 
 #### Import a document (PDF, HTML, DOCX)
 
-With the ingestion service configured (`ingestion.address`, see [Document ingestion](#document-ingestion)), `catalog import` also takes a PDF, HTML, DOCX or text document; no flag is needed. The CLI sends a file that is OSCAL JSON as OSCAL and lets the server detect the format of any other file (or of every file, with `--raw`). The document is converted by [crosscodex-ingestion](https://github.com/complytime-labs/crosscodex-ingestion) (Docling), which also structures it into controls (crosscodex does not):
+With the ingestion service configured (`ingestion.address`, see [Document ingestion](#document-ingestion)), `catalog import` also takes a PDF, HTML, DOCX or text document; no flag is needed. The CLI sends a file that is OSCAL JSON as OSCAL and lets the server detect the format of any other file (or of every file, with `--raw`). It also sends the file's extension as the content type (`.pdf`, `.docx`, `.html`, `.htm`, `.xhtml`, `.txt`, `.json`, `.csv`, `.xlsx`): the server reads PDF, DOCX and most HTML from the bytes, but recognises plain text, and XHTML that opens with an XML declaration (EUR-Lex pages, for example), only by that type, so name such a file `.txt`, `.html` or `.xhtml`. An API client sets `content_metadata.mime_type` for the same effect. The document is converted by [crosscodex-ingestion](https://github.com/complytime-labs/crosscodex-ingestion) (Docling), which also structures it into controls (crosscodex does not):
 
 ```sh
 crosscodex catalog import --document sp800-171 --version-label "Rev 3" nist-sp800-171r3.pdf
 ```
+
+A document with no title needs `--name`. Converted output carries a title (`metadata.title`) only when the converter finds one; a PDF, DOCX or text document often has none, and a catalog with no name would show as a blank in prompts, `run status` and crosswalk exports, so the import is refused (`InvalidArgument`) and nothing is stored:
+
+```text
+the document has no title and no catalog name was given, so the catalog would have no name. Import it again with a name (crosscodex catalog import --name "<name>" <file>, API field catalog_name). Nothing was stored
+```
+
+```sh
+crosscodex catalog import --name "NIST SP 800-171 Rev. 3" nist-sp800-171r3.pdf
+```
+
+`--name` (at most 200 bytes) also overrides a title the document has.
 
 Conversion can take minutes for a long PDF. The import fails and no catalog is stored when:
 
@@ -558,7 +576,7 @@ A mapping ID is 1-128 lowercase letters and digits separated by single `.` or `-
 
 - one control per `role: control` element, under the source's ID, with its title, text and properties;
 - one group (container) per `role: group` element, with the hierarchy taken from `parent_id`;
-- the catalog name is `metadata.title` unless the API request names one (the CLI sets none), and the catalog version is `metadata.source.catalog_version`.
+- the catalog name is `metadata.title` unless the request names one (`--name`, API field `catalog_name`), and the catalog version is `metadata.source.catalog_version`.
 
 With ingestion schema 1.4 the import also prints `Structure: from mapping <id>` and the output's `metadata.structure_method` is `mapping`. The mapping is the authority. Output without roles is refused (`FailedPrecondition`, see [Import a document](#import-a-document-pdf-html-docx)). Output that breaks the role contract (an id without role, an unknown role, a group without children, a group without a title, a group under a control, a blank title or id) is refused as an internal error and nothing is stored.
 
@@ -899,6 +917,8 @@ Values merge in ascending priority (last wins):
 
 ### Key Configuration Examples
 
+<!-- secretlint-disable @secretlint/secretlint-rule-database-connection-string -- the sample's database DSN comments are documentation examples with a placeholder password -->
+
 ```yaml
 # LLM Gateway
 llm:
@@ -1112,6 +1132,8 @@ synthesis:
     contested_warn: 0.20                  # Contested pairs warning threshold
     actionable_warn: 0.30                 # Actionable coverage warning threshold
 ```
+
+<!-- secretlint-enable @secretlint/secretlint-rule-database-connection-string -->
 
 #### Task retries
 
@@ -1351,11 +1373,13 @@ Every layer enforces tenant isolation independently:
 
 ### Authentication Methods
 
-| Method                | Use Case                            | How It Works                            |
-|-----------------------|-------------------------------------|-----------------------------------------|
-| **X.509 (mTLS)**      | CLI, service-to-service, automation | Client certificate during TLS handshake |
-| **GSSAPI (Kerberos)** | Enterprise SSO, Active Directory    | Kerberos ticket via SPNEGO              |
-| **SAML**              | Web UI, browser SSO                 | SAML assertion from IdP                 |
+| Method                | Use Case                            | How It Works                            | Status                   |
+|-----------------------|-------------------------------------|-----------------------------------------|--------------------------|
+| **X.509 (mTLS)**      | CLI, service-to-service, automation | Client certificate during TLS handshake | Supported                |
+| **GSSAPI (Kerberos)** | Enterprise SSO, Active Directory    | Kerberos ticket via SPNEGO              | Planned, not implemented |
+| **SAML**              | Web UI, browser SSO                 | SAML assertion from IdP                 | Planned, not implemented |
+
+X.509 client certificates are the only way to sign in today. The GSSAPI and SAML authenticators refuse every request.
 
 ### FIPS 140 Support
 

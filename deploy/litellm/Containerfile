@@ -7,5 +7,6 @@ RUN apk add --no-cache stunnel=5.74-r0
 COPY stunnel.conf /etc/stunnel/stunnel.conf
 
 # stunnel runs as non-root; certs are mounted read-only at /certs.
-USER nobody
+# 65534 is Alpine's nobody; numeric so the runtime needn't resolve it.
+USER 65534:65534
 ENTRYPOINT ["stunnel", "/etc/stunnel/stunnel.conf"]
