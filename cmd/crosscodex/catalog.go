@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -23,6 +24,22 @@ import (
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 	"github.com/spf13/cobra"
 )
+
+// importMIMETypes is the content type catalog import declares for a file, by
+// its lower-cased extension. The ingestion service identifies PDF, DOCX and
+// most HTML from the bytes and uses the declared type for what the bytes do
+// not settle: plain text, and XHTML that opens with an XML declaration.
+var importMIMETypes = map[string]string{
+	".pdf":   "application/pdf",
+	".html":  "text/html",
+	".htm":   "text/html",
+	".xhtml": "application/xhtml+xml",
+	".txt":   "text/plain",
+	".docx":  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".json":  "application/json",
+	".csv":   "text/csv",
+	".xlsx":  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
 
 func newCatalogCmd(state *cliState) *cobra.Command {
 	catalogCmd := &cobra.Command{
@@ -63,6 +80,11 @@ Supported formats:
 A file that is OSCAL JSON is sent as OSCAL; any other file lets the server
 detect the format. With --raw or --mapping the server detects the format of
 every file, OSCAL JSON included.
+
+The file's extension is sent as its content type (.pdf, .docx, .html, .htm,
+.xhtml, .txt, .json, .csv, .xlsx). The server reads PDF, DOCX and most HTML
+from the bytes, but recognises plain text, and XHTML that opens with an XML
+declaration, only by that type: name such a file .txt, .html or .xhtml.
 
 With --document the catalog is stored as a version of that document. Import
 the next edition of the same document under the same slug and it becomes the
@@ -158,6 +180,7 @@ for scripts to check); the exit code stays 0.`,
 				Payload: &pb.StreamDocumentChunk_Metadata{
 					Metadata: &pb.StreamDocumentMetadata{
 						CatalogFormat:    catalogFormat,
+						ContentMetadata:  &pb.ContentMetadata{MimeType: importMIMETypes[strings.ToLower(filepath.Ext(filePath))]},
 						DocumentSlug:     documentSlug,
 						VersionLabel:     versionLabel,
 						IngestionMapping: mapping,

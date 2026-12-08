@@ -626,6 +626,10 @@ message StreamDocumentChunk {
 message StreamDocumentMetadata {
   CatalogFormat catalog_format = 1;
   string catalog_name = 2;
+  // Optional. mime_type is passed to the ingestion service, which uses it
+  // when the bytes do not settle the format: plain text (text/plain) and XHTML
+  // that opens with an XML declaration (text/html or application/xhtml+xml)
+  // are refused with INVALID_ARGUMENT without it.
   ContentMetadata content_metadata = 5;
   // Optional. Imports the catalog as a version of the named document (for
   // example "nist-800-53"): 1-63 characters of a-z, 0-9 and '-', starting with

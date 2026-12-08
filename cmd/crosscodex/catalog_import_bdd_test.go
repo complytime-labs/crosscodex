@@ -543,13 +543,19 @@ var _ = Describe("catalog import reporting", func() {
 // serveCatalogCmd starts gw and returns a runner for `catalog` CLI args
 // against it; an import is given a file holding content as its argument.
 func serveCatalogCmd(gw *importGateway, content []byte) func(args ...string) (string, error) {
+	return serveCatalogCmdFile(gw, "cat.json", content)
+}
+
+// serveCatalogCmdFile is serveCatalogCmd with the imported file's name chosen
+// by the spec.
+func serveCatalogCmdFile(gw *importGateway, name string, content []byte) func(args ...string) (string, error) {
 	path, handler := crosscodexv1connect.NewGatewayServiceHandler(gw)
 	mux := http.NewServeMux()
 	mux.Handle(path, handler)
 	srv := httptest.NewServer(mux)
 	DeferCleanup(srv.Close)
 
-	file := filepath.Join(GinkgoT().TempDir(), "cat.json")
+	file := filepath.Join(GinkgoT().TempDir(), name)
 	Expect(os.WriteFile(file, content, 0o600)).To(Succeed())
 
 	return func(args ...string) (string, error) {
@@ -595,6 +601,43 @@ var _ = Describe("catalog import format hint", func() {
 		Expect(out).To(ContainSubstring("ingestion.address"))
 		Expect(out).NotTo(ContainSubstring("Only OSCAL JSON is accepted"))
 	})
+})
+
+var _ = Describe("catalog import content type", func() {
+	resp := &pb.SubmitDocumentResponse{DocumentId: "d", CatalogId: "c"}
+
+	// The ingestion service recognises PDF, DOCX and most HTML from the bytes,
+	// but plain text and XHTML only from the declared type.
+	DescribeTable("declares the type the file's extension names",
+		func(name, want string) {
+			gw := &importGateway{resp: resp}
+			_, err := serveCatalogCmdFile(gw, name, []byte("1.1 The system shall log sign-ins.\n"))("import", "--plain")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(gw.metadata.GetContentMetadata().GetMimeType()).To(Equal(want))
+		},
+		Entry("plain text", "policy.txt", "text/plain"),
+		Entry("HTML", "policy.html", "text/html"),
+		Entry("HTML, short extension", "policy.htm", "text/html"),
+		Entry("XHTML", "policy.xhtml", "application/xhtml+xml"),
+		Entry("PDF", "policy.pdf", "application/pdf"),
+		Entry("DOCX", "policy.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+		Entry("JSON", "source.json", "application/json"),
+		Entry("CSV", "source.csv", "text/csv"),
+		Entry("XLSX", "source.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+		Entry("an upper-case extension", "POLICY.TXT", "text/plain"),
+		Entry("only the last extension counts", "policy.html.txt", "text/plain"),
+	)
+
+	DescribeTable("declares no type for a file whose extension names none",
+		func(name string) {
+			gw := &importGateway{resp: resp}
+			_, err := serveCatalogCmdFile(gw, name, []byte("1.1 The system shall log sign-ins.\n"))("import", "--plain")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(gw.metadata.GetContentMetadata().GetMimeType()).To(BeEmpty())
+		},
+		Entry("no extension", "policy"),
+		Entry("an unknown extension", "policy.bin"),
+	)
 })
 
 var _ = Describe("catalog import of a structured source", func() {

@@ -491,7 +491,7 @@ Without `--yes` the command refuses and lists the `<slug>@<label>` versions it w
 
 #### Import a document (PDF, HTML, DOCX)
 
-With the ingestion service configured (`ingestion.address`, see [Document ingestion](#document-ingestion)), `catalog import` also takes a PDF, HTML, DOCX or text document; no flag is needed. The CLI sends a file that is OSCAL JSON as OSCAL and lets the server detect the format of any other file (or of every file, with `--raw`). The document is converted by [crosscodex-ingestion](https://github.com/complytime-labs/crosscodex-ingestion) (Docling), which also structures it into controls (crosscodex does not):
+With the ingestion service configured (`ingestion.address`, see [Document ingestion](#document-ingestion)), `catalog import` also takes a PDF, HTML, DOCX or text document; no flag is needed. The CLI sends a file that is OSCAL JSON as OSCAL and lets the server detect the format of any other file (or of every file, with `--raw`). It also sends the file's extension as the content type (`.pdf`, `.docx`, `.html`, `.htm`, `.xhtml`, `.txt`, `.json`, `.csv`, `.xlsx`): the server reads PDF, DOCX and most HTML from the bytes, but recognises plain text, and XHTML that opens with an XML declaration (EUR-Lex pages, for example), only by that type, so name such a file `.txt`, `.html` or `.xhtml`. An API client sets `content_metadata.mime_type` for the same effect. The document is converted by [crosscodex-ingestion](https://github.com/complytime-labs/crosscodex-ingestion) (Docling), which also structures it into controls (crosscodex does not):
 
 ```sh
 crosscodex catalog import --document sp800-171 --version-label "Rev 3" nist-sp800-171r3.pdf
