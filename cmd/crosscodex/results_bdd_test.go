@@ -147,6 +147,21 @@ var _ = Describe("Results mappings via ListJobMappings", func() {
 		Entry("export", "export"),
 	)
 
+	DescribeTable("says how to tell an empty result from a job that could not map",
+		func(want string, args ...string) {
+			out, _, err := execute(newCmd(), append([]string{"summary", "job-1"}, args...)...)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).To(And(
+				ContainSubstring("Total mappings: 0"),
+				ContainSubstring("Either the job found no relationship"),
+				ContainSubstring(`"crosscodex run status job-1"`),
+				ContainSubstring(want),
+			))
+		},
+		Entry("synthesized stage", `"crosscodex results summary job-1 --include-non-viable"`),
+		Entry("analyzer stage", `"crosscodex results candidates job-1"`, "--stage", "analyzer"),
+	)
+
 	It("selects the analyzer stage", func() {
 		_, _, err := execute(newCmd(), "summary", "job-1", "--stage", "analyzer")
 		Expect(err).NotTo(HaveOccurred())
@@ -635,14 +650,6 @@ var _ = Describe("Results mappings via ListJobMappings", func() {
 		sub := strings.Index(stdout, "RELATIONSHIP_TYPE_SUBSET_OF")
 		Expect(eq).To(BeNumerically(">=", 0))
 		Expect(eq).To(BeNumerically("<", sub))
-	})
-
-	It("says where to see which analyzers ran when a summary has no mappings", func() {
-		fake.pages = []*pb.ListJobMappingsResponse{mappingsPage("")}
-		out, _, err := execute(newCmd(), "summary", "job-1")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(out).To(ContainSubstring("Total mappings: 0"))
-		Expect(out).To(ContainSubstring(`see which analyzers the job ran with "crosscodex run status job-1"`))
 	})
 
 	It("gives no analyzer hint when a summary has mappings", func() {
