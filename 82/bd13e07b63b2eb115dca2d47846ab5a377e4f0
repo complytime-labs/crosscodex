@@ -1,16 +1,22 @@
 internal/gateway/backend/ingestion_client_bdd_test.go
   s_6630157fbe6628::t_7acc9c9b8bd773 348,351,354,365-494
   s_6630157fbe6628::t_58dea837c8d758 495
+  s_f81416f9e7e4f6::t_1b80ba20039715 348,351,354,365-495
 internal/gateway/backend/ingestion_client.go
   s_6630157fbe6628::t_7acc9c9b8bd773 8-9,38-75,84-88,227-251,288,291-294,296-308,328
+  s_f81416f9e7e4f6::t_8eb852917b462e 8-9,38-75,84-88,227-251,288,291-294,296-308,328
 README.md
   s_6630157fbe6628::t_7acc9c9b8bd773 19
+  s_f81416f9e7e4f6::t_4928d74805ee6e 19
 deploy/compose.ingestion.yaml
   s_6630157fbe6628::t_7acc9c9b8bd773 33,35
+  s_f81416f9e7e4f6::t_96e8a9c137bf6b 33,35
 test/ingestion/ingestion_integration_bdd_test.go
   s_6630157fbe6628::t_7acc9c9b8bd773 585,692-715
+  s_f81416f9e7e4f6::t_63c443cd6152ce 585,692-715
 test/ingestion/testdata/README.md
   s_6630157fbe6628::t_7acc9c9b8bd773 82
+  s_f81416f9e7e4f6::t_4928d74805ee6e 82
 ---
 {
   "schema_version": "authorship/3.0.0",
@@ -23,6 +29,14 @@ test/ingestion/testdata/README.md
         "tool": "claude",
         "id": "7f42e904-6c00-4d4d-aead-dd66710e4845",
         "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    },
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
       },
       "human_author": "LLM (riotbox) <llm@riotbox>"
     }
