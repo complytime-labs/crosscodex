@@ -1,0 +1,49 @@
+docs/dev/telemetry.md
+  s_f81416f9e7e4f6::t_8094649bf6f5ff 189-191
+pkg/llmextract/chunk.go
+  s_f81416f9e7e4f6::t_419e7ad0b361cb 1-31
+pkg/llmextract/chunk_bdd_test.go
+  s_f81416f9e7e4f6::t_3987ca5ec2fc90 1-51
+pkg/llmextract/doc.go
+  s_f81416f9e7e4f6::t_20a35a0cffea16 1-52
+pkg/llmextract/extract_bdd_test.go
+  s_f81416f9e7e4f6::t_9a01dd28a7f382 1-452
+pkg/llmextract/extractor.go
+  s_f81416f9e7e4f6::t_af5765cde4207d 1-390
+pkg/llmextract/llmextract_fuzz_test.go
+  s_f81416f9e7e4f6::t_0451a4a67c6e03 1-72
+pkg/llmextract/llmextract_property_test.go
+  s_f81416f9e7e4f6::t_1b3af3859db800 1-243
+pkg/llmextract/llmextract_suite_test.go
+  s_f81416f9e7e4f6::t_df88a21392b9df 1-18
+pkg/llmextract/parse.go
+  s_f81416f9e7e4f6::t_6f58b257b96c3b 1-256
+pkg/llmextract/parse_bdd_test.go
+  s_f81416f9e7e4f6::t_82804be8294b2f 1-151
+pkg/llmextract/prompt_bdd_test.go
+  s_f81416f9e7e4f6::t_bf4726ec3ae894 1-95
+pkg/llmextract/recipe.go
+  s_f81416f9e7e4f6::t_0f043ebaa0da95 1-45
+pkg/llmextract/recipe_bdd_test.go
+  s_f81416f9e7e4f6::t_5032adf35b748d 1-73
+pkg/llmextract/telemetry_bdd_test.go
+  s_f81416f9e7e4f6::t_bd9fe0c6639112 1-97
+pkg/llmextract/types.go
+  s_f81416f9e7e4f6::t_ca2480362f02b3 1-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "84bd04ab4a66d239d5ccc4600ac1108215c55a75",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
