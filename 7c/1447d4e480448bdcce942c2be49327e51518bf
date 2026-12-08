@@ -1,0 +1,21 @@
+pkg/prompt/defaults/structured_extract.yaml
+  s_f81416f9e7e4f6::t_9dc61f8044b2ce 1-33
+pkg/prompt/prompt_bdd_test.go
+  s_f81416f9e7e4f6::t_1575fde3edf0f7 1212,1215,1217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7c1447d4e480448bdcce942c2be49327e51518bf",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
