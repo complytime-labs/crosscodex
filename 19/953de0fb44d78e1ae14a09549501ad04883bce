@@ -1,0 +1,31 @@
+pkg/config/config_property_test.go
+  s_f81416f9e7e4f6::t_5771dff7cad4f5 562-636
+pkg/config/defaults.go
+  s_f81416f9e7e4f6::t_38573747da2de1 92-101
+pkg/config/helpers_test.go
+  s_f81416f9e7e4f6::t_941558f289f75c 44-47
+pkg/config/llm_extraction.go
+  s_f81416f9e7e4f6::t_dad6705f86a525 1-228
+pkg/config/llm_extraction_bdd_test.go
+  s_f81416f9e7e4f6::t_d0297970e15937 1-181
+pkg/config/types.go
+  s_f81416f9e7e4f6::t_3c3d902e87c8d3 385-388,396-398
+pkg/config/validate.go
+  s_f81416f9e7e4f6::t_0d591ab8ff67a8 319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "19953de0fb44d78e1ae14a09549501ad04883bce",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

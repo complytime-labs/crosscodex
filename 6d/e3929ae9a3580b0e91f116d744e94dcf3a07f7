@@ -1,0 +1,73 @@
+internal/catalog/catalog_fuzz_test.go
+  s_f81416f9e7e4f6::t_aa5d7cedf36847 4,14,312-362
+  s_f81416f9e7e4f6::t_e405bb64293c81 363
+internal/catalog/llm_extraction.go
+  s_f81416f9e7e4f6::t_5c727ede3d8fb8 1-11,13-382,385-386,391-392,394-401,407-445,450-455,457-470
+  s_f81416f9e7e4f6::t_b139e7dc21bc67 12,383-384,387-390,393,402-406,446-449,456
+internal/gateway/backend/ingestion_client.go
+  s_f81416f9e7e4f6::t_461740dc9d8e69 220-222
+cmd/crosscodexd/resources.go
+  s_f81416f9e7e4f6::t_80228340e934a2 41,59-63,66
+internal/catalog/ingestion_parse_bdd_test.go
+  s_f81416f9e7e4f6::t_98fbe8fa185dee 213,225-226,230
+internal/gateway/llm_extraction_bdd_test.go
+  s_f81416f9e7e4f6::t_c7c3e792f8521f 1-157
+internal/catalog/ingestion_adapter_bdd_test.go
+  s_f81416f9e7e4f6::t_76641cedf529e2 1861-1872
+cmd/crosscodexd/gateway_models.go
+  s_f81416f9e7e4f6::t_80228340e934a2 18-20,32-39,45,47-61,132-135
+cmd/crosscodexd/gateway_models_bdd_test.go
+  s_f81416f9e7e4f6::t_d6108fd18ac95a 60,68,70,81,91,103,111,123,133,163
+  s_f81416f9e7e4f6::t_f72cbbbbad261b 135,137-156
+  s_f81416f9e7e4f6::t_f662feada112c6 134,136
+pkg/config/llm_extraction.go
+  s_f81416f9e7e4f6::t_7eb331102718d5 36-37
+internal/gateway/stream.go
+  s_f81416f9e7e4f6::t_461740dc9d8e69 76-81
+internal/catalog/ingestion_adapter.go
+  s_f81416f9e7e4f6::t_152c508e3cbe74 100-102,738-741,745-750
+internal/catalog/structuring.go
+  s_f81416f9e7e4f6::t_dd81c50a6b9bd3 13,39-41,58-59,64-67,80,83-84,86,90,95-107,141,149,159
+internal/gateway/document.go
+  s_f81416f9e7e4f6::t_174e7f1dddb32e 49
+  s_f81416f9e7e4f6::t_461740dc9d8e69 50-55,87-93,125-130,134-140,164-165,257-284,314
+cmd/crosscodexd/resources_bdd_test.go
+  s_f81416f9e7e4f6::t_d6108fd18ac95a 32,58
+  s_f81416f9e7e4f6::t_f72cbbbbad261b 46-56
+internal/catalog/export_test.go
+  s_f81416f9e7e4f6::t_98fbe8fa185dee 3-8,36-58
+cmd/crosscodexd/llm_extraction_import_bdd_test.go
+  s_f81416f9e7e4f6::t_8d2ab6449397a9 1-312
+docs/dev/telemetry.md
+  s_f81416f9e7e4f6::t_7eb331102718d5 192
+internal/catalog/service.go
+  s_f81416f9e7e4f6::t_b139e7dc21bc67 22,60-62,71-72,260-264,357-358,382,412,592
+internal/catalog/llm_extraction_bdd_test.go
+  s_f81416f9e7e4f6::t_174e7f1dddb32e 369-371
+  s_f81416f9e7e4f6::t_46975329069461 414
+  s_f81416f9e7e4f6::t_f3c26e1418e5dd 1-368,372-413,415-419
+internal/gateway/service.go
+  s_f81416f9e7e4f6::t_461740dc9d8e69 14,40-42,88-98
+  s_f81416f9e7e4f6::t_c19c376e7e4ad8 99-100
+cmd/crosscodexd/bootstrap.go
+  s_f81416f9e7e4f6::t_d6108fd18ac95a 37
+  s_f81416f9e7e4f6::t_80228340e934a2 190,420-429,461,465-487,987
+internal/gateway/backend/ingestion_client_bdd_test.go
+  s_f81416f9e7e4f6::t_81c2deb30bdace 621-637
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6de3929ae9a3580b0e91f116d744e94dcf3a07f7",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

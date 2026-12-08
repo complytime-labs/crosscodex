@@ -1,0 +1,21 @@
+internal/gateway/backend/ingestion_client.go
+  s_f81416f9e7e4f6::t_8eb852917b462e 8-9,38-75,84-88,224-248,285,288-291,293-305,325
+internal/gateway/backend/ingestion_client_bdd_test.go
+  s_f81416f9e7e4f6::t_1b80ba20039715 348,351,354,365-495
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d68272760204f60808c74edb6aa3db30d9c9af4e",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

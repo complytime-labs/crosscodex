@@ -1,0 +1,28 @@
+README.md
+  s_f81416f9e7e4f6::t_4e4b5b5d66c1a2 19-22
+  s_f81416f9e7e4f6::t_d4b61e84eee3cd 624
+deploy/compose.ingestion.yaml
+  s_f81416f9e7e4f6::t_4e64a97a405f36 33,35
+test/ingestion/testdata/README.md
+  s_f81416f9e7e4f6::t_62b01d8b5f0c81 82
+docs/dev/design-principles.md
+  s_f81416f9e7e4f6::t_49b25f4315c877 61,149
+pkg/promptsafe/promptsafe_property_test.go
+  s_f81416f9e7e4f6::t_050923d3e7219d 1-109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "161343dab455429fd09f35c9b0ad4b02d900c770",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
