@@ -89,6 +89,16 @@ observability:
     interval: 30s
 catalog:
   requirement_part_names: [statement]
+  llm_extraction:
+    enabled: true
+    model: default
+    chunk_chars: 4000
+    max_chunks: 48
+    max_controls_per_chunk: 200
+    max_tokens: 4096
+    temperature: 0.0
+    concurrency: 1
+    timeout: 10m
 attestation:
   enabled: true
   private_key_path: ""

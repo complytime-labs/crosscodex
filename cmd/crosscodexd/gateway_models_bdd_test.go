@@ -57,7 +57,7 @@ var _ = Describe("Startup check of the gateway's models", func() {
 			"artifacts": completion("panel-1", "panel-2"),
 			"critique":  completion("panel-1"),
 		})
-		Expect(checkGatewayModels(context.Background(), serving("panel-1", "panel-2", "other"), llm, reg)).To(Succeed())
+		Expect(checkGatewayModels(context.Background(), serving("panel-1", "panel-2", "other"), llm, reg, config.LLMExtractionConfig{})).To(Succeed())
 	})
 
 	It("resolves an analyzer's empty alias to the configured default and embedding models", func() {
@@ -65,9 +65,9 @@ var _ = Describe("Startup check of the gateway's models", func() {
 			"classify":  completion(""),
 			"embedding": {{Alias: "", Kind: analyzer.ModelEmbedding}},
 		})
-		Expect(checkGatewayModels(context.Background(), serving("default", "embed"), llm, reg)).To(Succeed())
+		Expect(checkGatewayModels(context.Background(), serving("default", "embed"), llm, reg, config.LLMExtractionConfig{})).To(Succeed())
 
-		err := checkGatewayModels(context.Background(), serving("default"), llm, reg)
+		err := checkGatewayModels(context.Background(), serving("default"), llm, reg, config.LLMExtractionConfig{})
 		Expect(err).To(MatchError(errGatewayModelMissing))
 		Expect(err.Error()).To(ContainSubstring(`"embed" (embedding)`))
 		Expect(err.Error()).NotTo(ContainSubstring(`"default" (`))
@@ -78,7 +78,7 @@ var _ = Describe("Startup check of the gateway's models", func() {
 			"artifacts": completion("panel-1", "panel-2"),
 			"critique":  completion("panel-2", "panel-3"),
 		})
-		err := checkGatewayModels(context.Background(), serving("panel-1", "small"), llm, reg)
+		err := checkGatewayModels(context.Background(), serving("panel-1", "small"), llm, reg, config.LLMExtractionConfig{})
 		Expect(err).To(MatchError(errGatewayModelMissing))
 		Expect(err.Error()).To(ContainSubstring(`"panel-2" (artifacts, critique), "panel-3" (critique)`))
 		Expect(err.Error()).To(ContainSubstring("crosscodexd refuses to start"))
@@ -88,7 +88,7 @@ var _ = Describe("Startup check of the gateway's models", func() {
 
 	It("keeps the gateway URL's password and query out of the error", func() {
 		reg := registryOf(map[string][]analyzer.ModelUse{"artifacts": completion("panel-1")})
-		err := checkGatewayModels(context.Background(), serving("small"), llm, reg)
+		err := checkGatewayModels(context.Background(), serving("small"), llm, reg, config.LLMExtractionConfig{})
 		Expect(err).To(MatchError(errGatewayModelMissing))
 		Expect(err.Error()).To(ContainSubstring("llm-gateway:4000/base"))
 		Expect(err.Error()).NotTo(ContainSubstring("s3cret"))
@@ -100,7 +100,7 @@ var _ = Describe("Startup check of the gateway's models", func() {
 			served[i] = fmt.Sprintf("model-%02d", i)
 		}
 		reg := registryOf(map[string][]analyzer.ModelUse{"artifacts": completion("panel-1")})
-		err := checkGatewayModels(context.Background(), serving(served...), llm, reg)
+		err := checkGatewayModels(context.Background(), serving(served...), llm, reg, config.LLMExtractionConfig{})
 		Expect(err).To(MatchError(errGatewayModelMissing))
 		Expect(err.Error()).To(ContainSubstring(`"model-19" and 5 more`))
 		Expect(err.Error()).NotTo(ContainSubstring("model-20"))
@@ -108,7 +108,7 @@ var _ = Describe("Startup check of the gateway's models", func() {
 
 	It("accepts a model that a wildcard route of the gateway covers", func() {
 		reg := registryOf(map[string][]analyzer.ModelUse{"artifacts": completion("openai/gpt-x", "panel-1")})
-		err := checkGatewayModels(context.Background(), serving("openai/*"), llm, reg)
+		err := checkGatewayModels(context.Background(), serving("openai/*"), llm, reg, config.LLMExtractionConfig{})
 		Expect(err).To(MatchError(errGatewayModelMissing))
 		Expect(err.Error()).To(ContainSubstring(`"panel-1" (artifacts)`))
 		Expect(err.Error()).NotTo(ContainSubstring(`"openai/gpt-x" (`))
@@ -120,7 +120,7 @@ var _ = Describe("Startup check of the gateway's models", func() {
 				return nil, catalogErr
 			}}
 			reg := registryOf(map[string][]analyzer.ModelUse{"artifacts": completion("panel-1")})
-			Expect(checkGatewayModels(context.Background(), gateway, llm, reg)).To(Succeed())
+			Expect(checkGatewayModels(context.Background(), gateway, llm, reg, config.LLMExtractionConfig{})).To(Succeed())
 		},
 		Entry("the gateway publishes none", llmclient.ErrModelCatalogUnsupported),
 		Entry("the key may not read it", llmclient.ErrAuthentication),
@@ -130,14 +130,37 @@ var _ = Describe("Startup check of the gateway's models", func() {
 
 	It("does not read the model list when no analyzer names a model", func() {
 		gateway := serving()
-		Expect(checkGatewayModels(context.Background(), gateway, llm, registryOf(nil))).To(Succeed())
+		Expect(checkGatewayModels(context.Background(), gateway, llm, registryOf(nil), config.LLMExtractionConfig{})).To(Succeed())
+		Expect(gateway.ModelCatalogCalls()).To(BeZero())
+	})
+
+	It("refuses to start when the gateway lacks the LLM extraction model of the global settings or of a tenant it is enabled for", func() {
+		on := true
+		extraction := config.LLMExtractionConfig{Enabled: true, Model: "extract", TenantOverrides: map[string]config.LLMExtractionOverride{
+			"tenant-a": {Model: func() *string { m := "extract-a"; return &m }()},
+			"tenant-b": {Model: func() *string { m := "extract-b"; return &m }(), Enabled: new(bool)},
+			"tenant-c": {Enabled: &on},
+		}}
+		Expect(checkGatewayModels(context.Background(), serving("extract", "extract-a"), llm, nil, extraction)).To(Succeed())
+
+		err := checkGatewayModels(context.Background(), serving("extract"), llm, nil, extraction)
+
+		Expect(err).To(MatchError(errGatewayModelMissing))
+		Expect(err.Error()).To(ContainSubstring(`"extract-a" (catalog.llm_extraction)`))
+		Expect(err.Error()).NotTo(ContainSubstring(`"extract-b"`))
+		Expect(err.Error()).To(ContainSubstring("catalog.llm_extraction.model"))
+	})
+
+	It("does not read the model list for a role with no analyzers when LLM extraction is disabled", func() {
+		gateway := serving()
+		Expect(checkGatewayModels(context.Background(), gateway, llm, nil, config.LLMExtractionConfig{Model: "extract"})).To(Succeed())
 		Expect(gateway.ModelCatalogCalls()).To(BeZero())
 	})
 
 	It("skips a model whose default is not configured", func() {
 		reg := registryOf(map[string][]analyzer.ModelUse{"classify": completion("")})
 		gateway := serving("small")
-		Expect(checkGatewayModels(context.Background(), gateway, config.LLMConfig{GatewayURL: gatewayURL}, reg)).To(Succeed())
+		Expect(checkGatewayModels(context.Background(), gateway, config.LLMConfig{GatewayURL: gatewayURL}, reg, config.LLMExtractionConfig{})).To(Succeed())
 		Expect(gateway.ModelCatalogCalls()).To(BeZero())
 	})
 })

@@ -29,7 +29,7 @@ func reachableLLMGatewayURL() string {
 var _ = Describe("resourcesForRole", func() {
 	DescribeTable("declares exactly the shared resources each role needs",
 		func(role string, want requiredResources) {
-			Expect(resourcesForRole(role)).To(Equal(want))
+			Expect(resourcesForRole(role, config.LLMExtractionConfig{})).To(Equal(want))
 		},
 		Entry("graph needs db, graph, and nats but not llm",
 			config.RoleGraph, requiredResources{db: true, graph: true, nats: true}),
@@ -43,8 +43,19 @@ var _ = Describe("resourcesForRole", func() {
 			config.RoleAll, requiredResources{db: true, graph: true, nats: true, llm: true}),
 	)
 
+	DescribeTable("gives the gateway role the LLM exactly when LLM extraction is enabled for some tenant, so startup probes the LLM gateway",
+		func(extraction config.LLMExtractionConfig, wantLLM bool) {
+			Expect(resourcesForRole(config.RoleGateway, extraction)).To(Equal(requiredResources{db: true, nats: true, llm: wantLLM}))
+		},
+		Entry("enabled globally", config.LLMExtractionConfig{Enabled: true}, true),
+		Entry("enabled for one tenant only", config.LLMExtractionConfig{
+			TenantOverrides: map[string]config.LLMExtractionOverride{"tenant-a": {Enabled: func() *bool { on := true; return &on }()}}}, true),
+		Entry("disabled for every tenant", config.LLMExtractionConfig{
+			TenantOverrides: map[string]config.LLMExtractionOverride{"tenant-a": {Enabled: new(bool)}}}, false),
+	)
+
 	It("declares nothing for an unrecognized role", func() {
-		Expect(resourcesForRole("unrecognized")).To(Equal(requiredResources{}))
+		Expect(resourcesForRole("unrecognized", config.LLMExtractionConfig{})).To(Equal(requiredResources{}))
 	})
 })
 

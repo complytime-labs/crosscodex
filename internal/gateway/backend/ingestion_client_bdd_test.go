@@ -487,6 +487,23 @@ var _ = Describe("IngestionClient", func() {
 			Entry("no mapping for a document", ""),
 		)
 
+		DescribeTable("sends the request's allow_unstructured to ingestion unchanged",
+			func(allow bool) {
+				Expect(store.Put(tenantCtx(), outputKey, strings.NewReader("{}"))).To(Succeed())
+				fake.document = completed("file://" + root + "/" + callerTenant + "/" + outputKey)
+				req := contentReq([]byte("text"))
+				req.Msg.AllowUnstructured = allow
+				rpc, _ := serveIngestion(fake)
+				_, err := newClient(rpc, local).ConvertDocument(tenantCtx(), req)
+				Expect(err).NotTo(HaveOccurred())
+				converts, _ := fake.recorded()
+				Expect(converts).To(HaveLen(1))
+				Expect(converts[0].GetAllowUnstructured()).To(Equal(allow))
+			},
+			Entry("allowed, for an import whose catalog service extracts", true),
+			Entry("not allowed", false),
+		)
+
 		It("reports ingestion refusing a mapped request as InvalidArgument with its own advice, logging ingestion's text", func() {
 			var logs bytes.Buffer
 			fake.convertErr = connect.NewError(connect.CodeInvalidArgument, errors.New(ingestionSecret))

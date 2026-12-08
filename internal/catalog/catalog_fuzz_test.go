@@ -1,7 +1,9 @@
 package catalog_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/complytime-labs/crosscodex/internal/catalog"
+	"github.com/complytime-labs/crosscodex/pkg/llmextract"
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 )
 
@@ -94,9 +97,16 @@ func FuzzAdaptIngestionOutput(f *testing.F) {
 	f.Add(conversionReportSeed("1.07", `{"dropped":[{"type":"row","page":3,"reason":"r","cause":"rejoin_header"}]}`))
 	f.Add(conversionReportSeed("1.7", `{"dropped":[{"type":"row","page":1,"reason":"`+strings.Repeat("a", 257)+`","cause":"rejoin_header"}]}`))
 	f.Add(deepControlChain(50))
+	f.Add([]byte(`{"schema_version":"1.8","metadata":{"dropped":[],"title":null,"structure_method":"none","structure":{"warnings":["no_structure_found"]}},"elements":[{"element_id":"e-1","type":"heading","content":"Policy","level":1,"parent_id":null},{"element_id":"e-2","type":"table","content":"| a |\n|---|\n| 1 |","level":null,"parent_id":"e-1"}]}`))
+	f.Add([]byte(`{"schema_version":"1.7","metadata":{"dropped":[],"structure_method":"none"},"elements":[{"element_id":"e-1","type":"paragraph","content":"x"}]}`))
+	f.Add([]byte(`{"schema_version":"1.8","metadata":{"dropped":[],"structure_method":"none"},"elements":[{"element_id":"e-1","type":"paragraph","content":"C","id":"C1","role":"control","title":null,"text":"C"}]}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		meta, err := catalog.AdaptIngestionOutput(data)
+		if errors.Is(err, catalog.ErrUnstructuredIngestionOutput) {
+			checkUnstructured(t, data, meta)
+			return
+		}
 		if err != nil {
 			return
 		}
@@ -191,6 +201,34 @@ func conversionReportSeed(version, report string) []byte {
 // cause pattern, body_row_count is present exactly on (table, unreadable),
 // the verdict is decided and the cause counts sum to the type counts. Below
 // 1.7 no entry has a cause and the verdict is undetermined.
+// checkUnstructured asserts what AdaptIngestionOutput guarantees with
+// ErrUnstructuredIngestionOutput: the method none, a stable content hash, no
+// source items, and at least one element, each with a unique ref and
+// non-blank content.
+func checkUnstructured(t *testing.T, data []byte, meta catalog.IngestionMeta) {
+	t.Helper()
+	if meta.StructureMethod != "none" || meta.SourceItems != nil {
+		t.Fatalf("unstructured output has method %q and %d source items, want none and nil", meta.StructureMethod, len(meta.SourceItems))
+	}
+	if !contentHashPattern.MatchString(meta.ContentHash) {
+		t.Fatalf("unstructured output has content hash %q, want 64 lowercase hex", meta.ContentHash)
+	}
+	if again, err := catalog.AdaptIngestionOutput(data); !errors.Is(err, catalog.ErrUnstructuredIngestionOutput) || again.ContentHash != meta.ContentHash {
+		t.Fatalf("unstructured content hash is not stable across decodes: %q then %q (err %v)", meta.ContentHash, again.ContentHash, err)
+	}
+	if len(meta.Elements) == 0 {
+		t.Fatalf("unstructured output has no elements")
+	}
+	refs := make(map[string]bool, len(meta.Elements))
+	for i, e := range meta.Elements {
+		if refs[e.Ref] || e.Ref == "" || strings.TrimSpace(e.Content) == "" {
+			t.Fatalf("element %d has a blank or repeated ref or blank content", i)
+		}
+		refs[e.Ref] = true
+	}
+	checkConversionReport(t, meta)
+}
+
 func checkConversionReport(t *testing.T, meta catalog.IngestionMeta) {
 	t.Helper()
 	r := meta.Conversion
@@ -270,4 +308,56 @@ func checkConversionReport(t *testing.T, meta catalog.IngestionMeta) {
 	if want := meta.StructureMethod == "mapping" && r.ContentLoss == catalog.ContentLossReported; r.MappingContentDropped != want {
 		t.Fatalf("MappingContentDropped = %v with method %q and verdict %s", r.MappingContentDropped, meta.StructureMethod, r.ContentLoss)
 	}
+}
+
+// FuzzDecodeExtractionRecord feeds arbitrary bytes to the check a stored LLM
+// extraction must pass before an import reuses it. An accepted record must
+// cite only the fuzz elements, in order, with text that is theirs.
+func FuzzDecodeExtractionRecord(f *testing.F) {
+	const recipe = "0000000000000000000000000000000000000000000000000000000000000000"
+	elements := []llmextract.Element{{Ref: "p-1", Content: "AC-1 Policy"}, {Ref: "p-2", Content: "Shall hold."}, {Ref: "p-3", Content: "Note."}}
+	valid := `{"format":"crosscodex.llm-extraction-record.v1","recipe_hash":"` + recipe + `","ingestion_content_hash":"h","prompt_name":"structured-extract","prompt_version":"2.0.0","prompt_template_sha256":"t","model":"m","model_revision":"","temperature":0,"max_tokens":1,"chunk_chars":1000,"max_controls_per_chunk":1,"observed":[],"items":[{"id":"AC-1","title":"Policy","text":"AC-1 Policy\nShall hold.","refs":["p-1","p-2"]}],"items_sha256":"","report":{"chunks":1,"calls":1,"controls":1,"unassigned_elements":1,"chunks_without_controls":0,"rejected":null}}`
+	sealed, err := catalog.ExportSealExtractionRecord([]byte(valid))
+	if err != nil {
+		f.Fatalf("seal seed: %v", err)
+	}
+	f.Add(sealed)
+	f.Add([]byte(valid))
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`null`))
+	f.Add(append(append([]byte{}, sealed...), []byte(` {}`)...))
+	f.Add(bytes.Replace(sealed, []byte(`"refs":["p-1","p-2"]`), []byte(`"refs":["p-2","p-1"]`), 1))
+	f.Add(bytes.Replace(sealed, []byte(`"refs":["p-1","p-2"]`), []byte(`"refs":["p-1","p-3"]`), 1))
+	f.Add([]byte(`{"format":"crosscodex.llm-extraction-record.v1","items":[{"id":"x","refs":["../../etc/passwd"]}]}`))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if err := catalog.ExportDecodeExtractionRecord(data, recipe, elements); err != nil {
+			return
+		}
+		var rec struct {
+			Items []struct {
+				Text string   `json:"text"`
+				Refs []string `json:"refs"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(data, &rec); err != nil {
+			t.Fatalf("accepted record does not decode: %v", err)
+		}
+		next := 0
+		for i, item := range rec.Items {
+			var texts []string
+			for _, ref := range item.Refs {
+				for k := next; k < len(elements); k++ {
+					if elements[k].Ref == ref {
+						texts = append(texts, elements[k].Content)
+						next = k + 1
+						break
+					}
+				}
+			}
+			if len(texts) != len(item.Refs) || item.Text != strings.Join(texts, "\n") {
+				t.Fatalf("accepted item %d whose text is not its cited elements' in order", i)
+			}
+		}
+	})
 }

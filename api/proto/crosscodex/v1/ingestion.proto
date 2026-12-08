@@ -35,6 +35,24 @@ message ConvertDocumentRequest {
   // leave empty to use the fallback. Same field number and meaning as
   // crosscodex-ingestion's ConvertDocumentRequest.mapping.
   string mapping = 5;
+  // What to do with a PDF, DOCX, HTML or TXT document in which the fallback
+  // structurer finds no headings, tables or numbered lines (ingestion schema
+  // 1.8 and later).
+  //   false (default): the conversion fails with ERROR_CODE_INVALID_ARGUMENT
+  //     and Error.details["reason"] = "no_structure". Nothing is stored.
+  //   true: the conversion succeeds. The output has
+  //     metadata.structure_method "none": its elements are the converted
+  //     layout (headings, paragraphs, list items, tables) in document order,
+  //     none with a role or id, and metadata.structure.warnings contains
+  //     "no_structure_found". The caller must find the controls itself; the
+  //     ingestion service never does. A document that converts to no text at
+  //     all still fails (reason "no_content"), as does one whose guessed
+  //     controls repeat an ID (reason "repeated_ids").
+  // Ignored when `mapping` is set: a mapping that does not fit the document
+  // still fails (reason "mapping_no_fit"). It does not apply to JSON, CSV or
+  // XLSX input, which needs a mapping. Same field number and meaning as
+  // crosscodex-ingestion's ConvertDocumentRequest.allow_unstructured.
+  bool allow_unstructured = 6;
 }
 
 message ConvertDocumentResponse {

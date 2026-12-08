@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -99,6 +100,22 @@ example "Rev 5"); without it the label is the OSCAL metadata version, else the
 import date and a short content hash. Content already stored under another
 document cannot be moved to this one.
 
+A document in which ingestion finds no headings, tables or numbered lines
+is handed to an LLM when the server enables it (catalog.llm_extraction):
+the model picks which paragraphs form each control, and each control's
+text is the document's own paragraphs, never model-written. It costs one
+LLM call per chunk of the document's text (catalog.llm_extraction.chunk_chars),
+and a document needing more than catalog.llm_extraction.max_chunks calls is
+refused before any call. The result is best effort: the "Structure:" line
+says so, counts the controls, chunks and calls, and names the paragraphs
+no control holds; review the controls before analysis. A re-import of the
+same converted document with the same prompt, model and settings reuses
+the stored extraction and makes no call. --no-llm-extraction refuses such
+a document instead; --re-extract asks the model again and replaces the
+stored extraction (a different answer gives a different catalog). The
+content hash of such a catalog covers the extraction, so 'catalog
+content-hash' cannot compute it from the converted output.
+
 A converted document also prints what the conversion left out: a
 "Left out during conversion:" list with each type's count and up to 3 of its
 entries, and a "Conversion warnings:" line. The entries are parts of the
@@ -132,6 +149,15 @@ for scripts to check); the exit code stays 0.`,
 			versionLabel, _ := cmd.Flags().GetString("version-label")
 			mapping, _ := cmd.Flags().GetString("mapping")
 			catalogName, _ := cmd.Flags().GetString("name")
+			noExtraction, _ := cmd.Flags().GetBool("no-llm-extraction")
+			reExtract, _ := cmd.Flags().GetBool("re-extract")
+			extractionMode := pb.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED
+			switch {
+			case noExtraction:
+				extractionMode = pb.LlmExtractionMode_LLM_EXTRACTION_MODE_REFUSE
+			case reExtract:
+				extractionMode = pb.LlmExtractionMode_LLM_EXTRACTION_MODE_REEXTRACT
+			}
 
 			// The server validates again; checking here fails before the upload.
 			if err := catalog.ValidateCatalogName(catalogName); err != nil {
@@ -188,12 +214,13 @@ for scripts to check); the exit code stays 0.`,
 			if err := stream.Send(&pb.StreamDocumentChunk{
 				Payload: &pb.StreamDocumentChunk_Metadata{
 					Metadata: &pb.StreamDocumentMetadata{
-						CatalogFormat:    catalogFormat,
-						ContentMetadata:  &pb.ContentMetadata{MimeType: importMIMETypes[strings.ToLower(filepath.Ext(filePath))]},
-						DocumentSlug:     documentSlug,
-						VersionLabel:     versionLabel,
-						IngestionMapping: mapping,
-						CatalogName:      catalogName,
+						CatalogFormat:     catalogFormat,
+						ContentMetadata:   &pb.ContentMetadata{MimeType: importMIMETypes[strings.ToLower(filepath.Ext(filePath))]},
+						DocumentSlug:      documentSlug,
+						VersionLabel:      versionLabel,
+						IngestionMapping:  mapping,
+						CatalogName:       catalogName,
+						LlmExtractionMode: extractionMode,
 					},
 				},
 			}); err != nil {
@@ -232,14 +259,15 @@ for scripts to check); the exit code stays 0.`,
 			changes := toChangeReportResult(resp.Msg.GetChangeReport())
 			structureMethod := terminalSafe(resp.Msg.GetIngestionStructureMethod())
 			conversionReport := resp.Msg.GetIngestionConversionReport()
+			extraction := resp.Msg.GetLlmExtraction()
 			return emit(cmd,
 				func(w io.Writer, color bool) {
 					fmt.Fprintf(w, "Catalog imported\n")
 					fmt.Fprintf(w, "Catalog ID: %s\n", catalogID)
 					fmt.Fprintf(w, "Document ID: %s\n", resp.Msg.GetDocumentId())
 					printVersionOutcome(w, version, superseded, changes)
-					printStructureMethod(w, structureMethod, mapping)
-					printConversionReport(w, conversionReport)
+					printStructureMethod(w, structureMethod, mapping, extraction, catalogID)
+					printConversionReport(w, conversionReport, extraction.GetUnassignedElements())
 					printTextlessControls(w, textless)
 					fmt.Fprintf(w, "Next: crosscodex run start --source %s --target <catalog-id>\n", catalogID)
 				},
@@ -252,6 +280,7 @@ for scripts to check); the exit code stays 0.`,
 					ChangeReport:        changes,
 					StructureMethod:     resp.Msg.GetIngestionStructureMethod(),
 					ConversionReport:    toConversionReportResult(conversionReport),
+					LLMExtraction:       toLLMExtractionResult(extraction),
 				},
 			)
 		},
@@ -274,6 +303,9 @@ for scripts to check); the exit code stays 0.`,
 	cmd.Flags().String("document", "", "Store the catalog as a version of this document (slug: a-z, 0-9 and '-', e.g. nist-800-53); re-import under the same slug to supersede the current version")
 	cmd.Flags().String("mapping", "", "Read a structured JSON, CSV or XLSX source, or a document, through this mapping, the ID of a mapping registered on the ingestion server (e.g. owasp-asvs-5.0.0-json)")
 	cmd.Flags().String("version-label", "", "Name this version, e.g. \"Rev 5\" (needs --document; default: the OSCAL metadata version, else import date and content hash)")
+	cmd.Flags().Bool("no-llm-extraction", false, "Refuse a document with no headings, tables or numbered lines instead of having an LLM extract its controls (one LLM call per chunk of text, best effort)")
+	cmd.Flags().Bool("re-extract", false, "Have the LLM extract a structureless document's controls again, one call per chunk of text, even when an earlier import's extraction could be reused; the best-effort answer may differ and then makes a new catalog")
+	cmd.MarkFlagsMutuallyExclusive("no-llm-extraction", "re-extract")
 
 	return cmd
 }
@@ -303,6 +335,45 @@ type catalogImportResult struct {
 	// ConversionReport is what the conversion left out. Present for every
 	// converted document, omitted for OSCAL and Gemara imports.
 	ConversionReport *conversionReportResult `json:"ingestion_conversion_report,omitempty"`
+	// LLMExtraction says how an LLM found the controls of a document with no
+	// structure (ingestion_structure_method "none"); omitted otherwise.
+	LLMExtraction *llmExtractionResult `json:"llm_extraction,omitempty"`
+}
+
+// llmExtractionResult mirrors pb.LlmExtractionReport. The lists and the
+// rejected map are never null.
+type llmExtractionResult struct {
+	Model                 string           `json:"model"`
+	ModelRevision         string           `json:"model_revision"`
+	PromptName            string           `json:"prompt_name"`
+	PromptVersion         string           `json:"prompt_version"`
+	PromptTemplateSHA256  string           `json:"prompt_template_sha256"`
+	RecipeHash            string           `json:"recipe_hash"`
+	IngestionContentHash  string           `json:"ingestion_content_hash"`
+	Chunks                int32            `json:"chunks"`
+	Calls                 int32            `json:"calls"`
+	Controls              int32            `json:"controls"`
+	UnassignedElements    int32            `json:"unassigned_elements"`
+	ChunksWithoutControls int32            `json:"chunks_without_controls"`
+	Rejected              map[string]int32 `json:"rejected"`
+	Reused                bool             `json:"reused"`
+	ObservedModels        []string         `json:"observed_models"`
+	ObservedDeployments   []string         `json:"observed_deployments"`
+}
+
+func toLLMExtractionResult(r *pb.LlmExtractionReport) *llmExtractionResult {
+	if r == nil {
+		return nil
+	}
+	out := &llmExtractionResult{
+		Model: r.GetModel(), ModelRevision: r.GetModelRevision(), PromptName: r.GetPromptName(), PromptVersion: r.GetPromptVersion(),
+		PromptTemplateSHA256: r.GetPromptTemplateSha256(), RecipeHash: r.GetRecipeHash(), IngestionContentHash: r.GetIngestionContentHash(),
+		Chunks: r.GetChunks(), Calls: r.GetCalls(), Controls: r.GetControls(), UnassignedElements: r.GetUnassignedElements(),
+		ChunksWithoutControls: r.GetChunksWithoutControls(), Rejected: map[string]int32{}, Reused: r.GetReused(),
+		ObservedModels: append([]string{}, r.GetObservedModels()...), ObservedDeployments: append([]string{}, r.GetObservedDeployments()...),
+	}
+	maps.Copy(out.Rejected, r.GetRejected())
+	return out
 }
 
 // conversionReportResult mirrors pb.IngestionConversionReport. The lists are
@@ -407,15 +478,36 @@ func toChangeReportResult(r *pb.ChangeReport) *changeReportResult {
 }
 
 // printStructureMethod tells the user whether the controls came from a mapping
-// they named or from ingestion's guess at the document's layout, so a guess is
-// never mistaken for the document's own IDs. It prints nothing for OSCAL and
-// Gemara imports, which report no method. method must already be terminalSafe.
-func printStructureMethod(w io.Writer, method, mapping string) {
-	switch method {
-	case "":
+// they named, from ingestion's guess at the document's layout, or from an LLM
+// (method "none" with an extraction report), so neither a guess nor an
+// extraction is mistaken for the document's own IDs. It prints nothing for
+// OSCAL and Gemara imports, which report no method. method must already be
+// terminalSafe; the report's strings come from the server and are escaped
+// here.
+func printStructureMethod(w io.Writer, method, mapping string, extraction *pb.LlmExtractionReport, catalogID string) {
+	switch {
+	case method == "":
 		return
-	case "mapping":
+	case method == "mapping":
 		fmt.Fprintf(w, "Structure: from mapping %s\n", terminalSafe(mapping))
+	case method == "none" && extraction != nil:
+		reused := ""
+		if extraction.GetReused() {
+			reused = ", reused from an earlier import"
+		}
+		fmt.Fprintf(w, "Structure: extracted by LLM (model %s, prompt %s@%s), best effort: controls %d, chunks %d, LLM calls %d%s; "+
+			"paragraphs in no control %d. Review the controls before analysis (crosscodex catalog controls %s); "+
+			"for the document's own IDs import it with --mapping <id>\n",
+			terminalSafe(extraction.GetModel()), terminalSafe(extraction.GetPromptName()), terminalSafe(extraction.GetPromptVersion()),
+			extraction.GetControls(), extraction.GetChunks(), extraction.GetCalls(), reused,
+			extraction.GetUnassignedElements(), terminalSafe(catalogID))
+		if rejected := extraction.GetRejected(); len(rejected) > 0 {
+			parts := make([]string, 0, len(rejected))
+			for _, reason := range slices.Sorted(maps.Keys(rejected)) {
+				parts = append(parts, fmt.Sprintf("%s %d", terminalSafe(reason), rejected[reason]))
+			}
+			fmt.Fprintf(w, "Model answers dropped or repaired: %s\n", strings.Join(parts, ", "))
+		}
 	default:
 		fmt.Fprintf(w, "Structure: guessed by ingestion (%s); for the document's own IDs, import it with --mapping <id>, a document mapping registered on the ingestion server\n", method)
 	}
@@ -431,12 +523,19 @@ const maxPrintedDroppedEntries = 3
 // controls are missing. It prints nothing for a nil report; an empty one
 // still prints the verdict Note an older server's report calls for. Type,
 // reason and warning codes come from the converter and are escaped.
-func printConversionReport(w io.Writer, r *pb.IngestionConversionReport) {
+// unassigned is the number of paragraphs an LLM extraction put in no
+// control: it makes the verdict "reported" on its own, so it gets its own
+// warning, and the converter's warning is printed only when the converter
+// itself lost content.
+func printConversionReport(w io.Writer, r *pb.IngestionConversionReport, unassigned int32) {
 	if r == nil {
 		return
 	}
 	switch contentLossName(r.GetContentLoss()) {
 	case "reported":
+		if unassigned > 0 {
+			fmt.Fprintf(w, "Warning: document text is in no extracted control (paragraphs: %d). That text was not imported; compare the catalog with the document before relying on it.\n", unassigned)
+		}
 		var lossCauses []*pb.IngestionDroppedCauseCount
 		for _, c := range r.GetDroppedCauseCounts() {
 			if c.GetLoss() {
@@ -455,7 +554,9 @@ func printConversionReport(w io.Writer, r *pb.IngestionConversionReport) {
 			}
 			detail = " (" + strings.Join(lost, ", ") + ")"
 		}
-		fmt.Fprintf(w, "Warning: the converter lost content it could not read or export%s. That content was not imported; compare the catalog with the document before relying on it.\n", detail)
+		if len(lossCauses) > 0 || unassigned == 0 {
+			fmt.Fprintf(w, "Warning: the converter lost content it could not read or export%s. That content was not imported; compare the catalog with the document before relying on it.\n", detail)
+		}
 	case "undetermined":
 		if r.GetMappingContentDropped() {
 			fmt.Fprintln(w, "Warning: the converter reported content the mapping could not read. That content was not imported; compare the catalog with the document before relying on it.")
@@ -717,6 +818,10 @@ func newCatalogInspectCmd(state *cliState) *cobra.Command {
 					fmt.Fprintf(w, "Controls: %d\n", cat.GetControlCount())
 					if hash := cat.GetProvenance().GetLineageMetadata()["content_hash"]; hash != "" {
 						fmt.Fprintf(w, "Content SHA-256: %s\n", terminalSafe(hash))
+					}
+					if lineage := cat.GetProvenance().GetLineageMetadata(); lineage["extractor_name"] == catalog.LLMExtractorName {
+						fmt.Fprintf(w, "Structure: extracted by LLM (prompt version %s), best effort; the import's llm_extraction report and ingest attestation name the model and recipe hash\n",
+							terminalSafe(lineage["extractor_version"]))
 					}
 					if version := catalogversion.OfCatalog(cat); version != "" {
 						fmt.Fprintf(w, "Document version: %s\n", terminalSafe(version))
@@ -1008,6 +1113,11 @@ func catalogToJSON(cat *pb.Catalog) map[string]any {
 		// (recompute with `crosscodex catalog content-hash`); "" when none was
 		// recorded.
 		"content_hash": cat.GetProvenance().GetLineageMetadata()["content_hash"],
+		// Who structured the catalog: crosscodex-ingestion (at its output's
+		// schema version), crosscodex-llm-extract (at its prompt version) for
+		// controls an LLM extracted, or "" when none was recorded.
+		"extractor_name":    cat.GetProvenance().GetLineageMetadata()["extractor_name"],
+		"extractor_version": cat.GetProvenance().GetLineageMetadata()["extractor_version"],
 	}
 	// Document fields appear only for a catalog under a document, so
 	// unversioned catalogs keep their previous JSON shape.
@@ -1049,6 +1159,13 @@ content_hash byproduct instead.
 With --json the keys are path, kind ("ingestion" or "bytes") and
 content_hash. Malformed ingestion output exits with the adapter's error;
 re-run the conversion.
+
+Converted output with no structure (structure_method none), whose
+catalog's controls an LLM extracted, exits with an error instead of a
+hash: that catalog's content_hash covers the extraction (its recipe hash
+and the extracted controls), which the file alone cannot reproduce. Read it
+with 'catalog inspect'; the error names the file's own content hash, which
+the import reported as llm_extraction.ingestion_content_hash.
 
 This command runs locally and does not require a running daemon.`,
 		RunE: func(cmd *cobra.Command, args []string) error {

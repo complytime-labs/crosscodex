@@ -34,6 +34,7 @@ import (
 	"github.com/complytime-labs/crosscodex/pkg/config"
 	dbpkg "github.com/complytime-labs/crosscodex/pkg/db"
 	"github.com/complytime-labs/crosscodex/pkg/llmclient"
+	"github.com/complytime-labs/crosscodex/pkg/llmextract"
 	"github.com/complytime-labs/crosscodex/pkg/natsbus"
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 	"github.com/complytime-labs/crosscodex/pkg/prompt"
@@ -186,7 +187,7 @@ func (rt *runtime) stop(ctx context.Context) error {
 // bootstrap resolves cfg.Role (already canonicalized by config.validate)
 // and constructs exactly the services that role needs.
 func bootstrap(ctx context.Context, cfg *config.Config, opts ...ResourceOption) (*runtime, error) {
-	need := resourcesForRole(cfg.Role)
+	need := resourcesForRole(cfg.Role, cfg.Catalog.LLMExtraction)
 	shared, err := buildSharedResources(ctx, cfg, need, opts...)
 	if err != nil {
 		return nil, err
@@ -416,6 +417,16 @@ func buildIngestGateway(ctx context.Context, role string, cfg *config.Config, sh
 	if retire != nil {
 		catalogOpts = append(catalogOpts, catalog.WithRetention(*retire))
 	}
+	var extractionOpts []gateway.ServiceOption
+	if shared.llmClient != nil && cfg.Catalog.LLMExtraction.EnabledForAny() {
+		extractor, err := newControlExtractor(ctx, cfg, shared.llmClient)
+		if err != nil {
+			return nil, fmt.Errorf("%s role: %w", role, err)
+		}
+		catalogOpts = append(catalogOpts, catalog.WithControlExtractor(extractor),
+			catalog.WithLLMExtraction(cfg.Catalog.LLMExtraction, cfg.LLM.ModelRevisions))
+		extractionOpts = append(extractionOpts, gateway.WithLLMExtraction(cfg.Catalog.LLMExtraction))
+	}
 	catalogSvc := catalog.NewService(catalogOpts...)
 	ingestionTracer, ingestionMeter := telemetry.Instrumentation("internal/gateway/backend")
 	ingestion, err := backend.NewIngestion(ctx, cfg.Ingestion, cfg.TLS, cfg.Storage.Objects, storageProvider,
@@ -447,7 +458,31 @@ func buildIngestGateway(ctx context.Context, role string, cfg *config.Config, sh
 		gateway.WithLogger(slog.Default()),
 		gateway.WithTelemetry(gatewayTracer, gatewayMeter),
 	}
+	opts = append(opts, extractionOpts...)
 	return gateway.NewService(append(opts, extra...)...), nil
+}
+
+// newControlExtractor builds the LLM extractor the catalog service uses for
+// documents with no structure, over the role's LLM client and the prompt
+// registry (prompt.layer_paths), and refuses to start when the LLM gateway
+// publishes a model list without catalog.llm_extraction.model (see
+// checkGatewayModels): every such import would otherwise fail at its first
+// call.
+func newControlExtractor(ctx context.Context, cfg *config.Config, client llmclient.Client) (*llmextract.Extractor, error) {
+	prompts, err := prompt.NewRegistry(cfg.Prompt)
+	if err != nil {
+		return nil, fmt.Errorf("load prompts for LLM extraction: %w", err)
+	}
+	if models, ok := client.(llmclient.ModelCatalog); ok {
+		if err := checkGatewayModels(ctx, models, cfg.LLM, nil, cfg.Catalog.LLMExtraction); err != nil {
+			return nil, err
+		}
+	}
+	extractor, err := llmextract.New(client, prompts, llmextract.WithTelemetry(otel.GetTracerProvider(), otel.GetMeterProvider()))
+	if err != nil {
+		return nil, fmt.Errorf("create LLM extractor: %w", err)
+	}
+	return extractor, nil
 }
 
 // attachAllGateway wires the all-in-one role's gateway: buildIngestGateway's
@@ -949,7 +984,7 @@ func buildPipelineService(ctx context.Context, cfg *config.Config, shared *share
 		return nil, fmt.Errorf("build analyzer registry: %w", err)
 	}
 	if models, ok := shared.llmClient.(llmclient.ModelCatalog); ok {
-		if err := checkGatewayModels(ctx, models, cfg.LLM, registry); err != nil {
+		if err := checkGatewayModels(ctx, models, cfg.LLM, registry, config.LLMExtractionConfig{}); err != nil {
 			return nil, fmt.Errorf("pipeline: %w", err)
 		}
 	}

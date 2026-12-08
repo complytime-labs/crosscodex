@@ -73,10 +73,11 @@ func (s *Service) handleStreamedDocument(ctx context.Context, start time.Time, m
 			Metadata: meta.GetContentMetadata(),
 			Mapping:  meta.GetIngestionMapping(),
 		},
-		catalogFormat: meta.GetCatalogFormat(),
-		catalogName:   meta.GetCatalogName(),
-		documentSlug:  meta.GetDocumentSlug(),
-		versionLabel:  meta.GetVersionLabel(),
-		rpcName:       "StreamDocument",
+		catalogFormat:     meta.GetCatalogFormat(),
+		catalogName:       meta.GetCatalogName(),
+		documentSlug:      meta.GetDocumentSlug(),
+		versionLabel:      meta.GetVersionLabel(),
+		llmExtractionMode: meta.GetLlmExtractionMode(),
+		rpcName:           "StreamDocument",
 	})
 }

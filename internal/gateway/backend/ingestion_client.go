@@ -175,6 +175,9 @@ func (c *IngestionClient) convert(ctx context.Context, span trace.Span, msg *pb.
 		Source:        src,
 		Metadata:      msg.GetMetadata(),
 		Mapping:       msg.GetMapping(),
+		// The gateway sets it only when the catalog service will extract the
+		// controls of a document returned without structure.
+		AllowUnstructured: msg.GetAllowUnstructured(),
 	}))
 	if err != nil {
 		// The caller can fix this one, so it keeps a caller-actionable code;

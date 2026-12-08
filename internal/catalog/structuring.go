@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	crosscodexv1 "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 )
 
@@ -35,7 +36,9 @@ func WithIngestionImport(enabled bool) ServiceOption {
 // Labels of the structure tier, the "tier" attribute of
 // crosscodex.catalog.structured.total and the structure.tier span attribute.
 // An output that carries a structure method (schema 1.4) is labelled
-// "ingestion_<method>" instead of structureTierSourceIDs.
+// "ingestion_<method>" instead of structureTierSourceIDs, and unstructured
+// output (schema 1.8, method none), whose controls an LLM extracts,
+// structureTierLLM.
 const (
 	// structureTierNone counts an outcome reached before any structure was
 	// taken from the output.
@@ -51,13 +54,17 @@ const (
 // returned meta then carries the catalog's title and version. It fails
 // closed, and nothing is stored on any refusal: role-less output below schema
 // 1.4 is refused with FailedPrecondition, because this server no longer
-// structures documents itself and a re-conversion fixes it; other output it
+// structures documents itself and a re-conversion fixes it; unstructured
+// output (schema 1.8, structure_method none) is handed to extractControls,
+// which returns the LLM extraction report with the tree; other output it
 // cannot read is an internal error (the converter, not the caller, produced
 // it). The output must name requestedMapping (an output naming none is ""),
 // else the import is refused; prov.ContentHash becomes the output's stable
 // content hash. An output that carries a structure method (schema 1.4) is
-// counted and traced as "ingestion_<method>", any other as "source-ids".
-func (s *Service) structureIngestion(ctx context.Context, prov *oscal.Provenance, documentID, requestedMapping string, data []byte) (*oscal.Tree, IngestionMeta, *connect.Error) {
+// counted and traced as "ingestion_<method>", any other as "source-ids";
+// unstructured output as structureTierLLM.
+func (s *Service) structureIngestion(ctx context.Context, prov *oscal.Provenance, tenantID string, req *crosscodexv1.ParseCatalogRequest, data []byte) (*oscal.Tree, IngestionMeta, *crosscodexv1.LlmExtractionReport, *connect.Error) {
+	documentID, requestedMapping := req.GetDocumentId(), req.GetIngestionMapping()
 	// Every outcome is counted by its tier label (structureTierNone before a
 	// structure was taken) and its result; "structured" means a tree was
 	// built, before ParseCatalog validates and stores it.
@@ -70,19 +77,33 @@ func (s *Service) structureIngestion(ctx context.Context, prov *oscal.Provenance
 	meta, err := AdaptIngestionOutput(data)
 	if errors.Is(err, ErrRolelessIngestionOutput) {
 		count(structureTierNone, "roleless")
-		return nil, meta, connect.NewError(connect.CodeFailedPrecondition,
+		return nil, meta, nil, connect.NewError(connect.CodeFailedPrecondition,
 			fmt.Errorf("cannot import document %q: %w. Nothing was stored", documentID, err))
 	}
-	if err != nil {
+	unstructured := errors.Is(err, ErrUnstructuredIngestionOutput)
+	if err != nil && !unstructured {
 		count(structureTierNone, "invalid_output")
-		return nil, meta, s.internalError(ctx, "ParseCatalog", fmt.Errorf("adapt ingestion output %q: %w", documentID, err))
+		return nil, meta, nil, s.internalError(ctx, "ParseCatalog", fmt.Errorf("adapt ingestion output %q: %w", documentID, err))
 	}
 	if meta.MappingID != requestedMapping {
 		count(structureTierNone, "mapping_mismatch")
-		return nil, meta, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+		return nil, meta, nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
 			"cannot import document %q: the import asked for mapping %.64q but the converted output names mapping %.64q. "+
 				"Nothing was stored; re-run the conversion, and if it recurs report it as an ingestion service bug",
 			documentID, requestedMapping, meta.MappingID))
+	}
+	if unstructured {
+		trace.SpanFromContext(ctx).SetAttributes(attribute.String("structure.tier", structureTierLLM))
+		tree, report, cerr := s.extractControls(ctx, prov, tenantID, req, meta, count)
+		if cerr != nil {
+			return nil, meta, nil, cerr
+		}
+		// Document text no control holds is lost from the catalog, as an
+		// outside_structure entry is, so it decides the verdict the same way.
+		if report.GetUnassignedElements() > 0 {
+			meta.Conversion.ContentLoss = ContentLossReported
+		}
+		return tree, meta, report, nil
 	}
 	label := structureTierSourceIDs
 	if meta.StructureMethod != "" {
@@ -117,7 +138,7 @@ func (s *Service) structureIngestion(ctx context.Context, prov *oscal.Provenance
 		if meta.StructureMethod != "" && meta.StructureMethod != ingestionMethodMapping {
 			// A guessed structure has no mapping to fix, and a re-run gives the
 			// same output.
-			return nil, meta, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+			return nil, meta, nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
 				"cannot import document %q: the structure ingestion guessed (method %s) does not form a catalog tree: %v. "+
 					"Nothing was stored; report it as an ingestion service bug. To import the document under its own structure, "+
 					"import it with a document mapping (--mapping <id>, API field ingestion_mapping) if the ingestion server has one for it",
@@ -125,7 +146,7 @@ func (s *Service) structureIngestion(ctx context.Context, prov *oscal.Provenance
 		}
 		// The IDs and groups are the converter's, so only a re-conversion or a
 		// fixed mapping can change them.
-		return nil, meta, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+		return nil, meta, nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
 			"cannot import document %q: its source-declared controls do not form a catalog tree: %v. "+
 				"The converter or its mapping declared these IDs and groups; re-run the conversion or fix the mapping, then import again. Nothing was stored",
 			documentID, err))
@@ -135,5 +156,5 @@ func (s *Service) structureIngestion(ctx context.Context, prov *oscal.Provenance
 	prov.SourceURI = documentID
 	prov.ContentHash = meta.ContentHash
 	prov.SetExtractor(IngestionExtractorName, meta.SchemaVersion)
-	return tree, meta, nil
+	return tree, meta, nil, nil
 }

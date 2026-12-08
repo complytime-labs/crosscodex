@@ -83,6 +83,87 @@ message ParseCatalogRequest {
   // equals ""), else the import is refused with FAILED_PRECONDITION and
   // nothing is stored. Non-empty with OSCAL content is INVALID_ARGUMENT.
   string ingestion_mapping = 8;
+  // Whether this import may call an LLM to find the controls of a document
+  // the ingestion service converted without structure (see
+  // LlmExtractionMode). Ignored for every other document.
+  LlmExtractionMode llm_extraction_mode = 9;
+}
+
+// How an import treats a document that has no recognisable structure (no
+// headings, tables or numbered lines), whose controls only an LLM can find.
+// Extraction also needs catalog.llm_extraction.enabled for the tenant; when
+// it is off such a document is refused whatever the mode, as for REFUSE. A stored extraction is
+// kept per tenant and per recipe: the converted document, the prompt, the
+// model and its revision, and the settings that change the result (see
+// LlmExtractionReport.recipe_hash).
+enum LlmExtractionMode {
+  // Use the stored extraction of the same recipe when there is one, so the
+  // import makes no LLM call; otherwise extract and store the result.
+  LLM_EXTRACTION_MODE_UNSPECIFIED = 0;
+  // Never call the LLM for this import: a document without structure is
+  // refused and nothing is stored. Through the gateway the ingestion service
+  // refuses it (INVALID_ARGUMENT); ParseCatalog given such converted output
+  // refuses it with FAILED_PRECONDITION.
+  LLM_EXTRACTION_MODE_REFUSE = 1;
+  // Call the LLM again even when a stored extraction of the same recipe
+  // exists, and replace it. The model's answer may differ, and a different
+  // answer gives a different catalog (another catalog_id).
+  LLM_EXTRACTION_MODE_REEXTRACT = 2;
+}
+
+// What LLM extraction did for one import. Every count is of this import.
+// Extraction is best effort: review the controls before relying on them.
+message LlmExtractionReport {
+  // The LLM model alias that extracted the controls
+  // (catalog.llm_extraction.model for the tenant).
+  string model = 1;
+  // The prompt template used, and its version (a tenant or project prompt
+  // layer may override the default).
+  string prompt_name = 2;
+  string prompt_version = 3;
+  // Hex SHA-256 (64 lowercase characters) of everything that decides the
+  // result apart from the model's own variation: the converted document's
+  // content hash, the prompt and its template hash, the model alias and its
+  // revision, and the settings temperature, max_tokens, chunk_chars and
+  // max_controls_per_chunk. Two imports with the same recipe_hash asked the
+  // same question.
+  string recipe_hash = 4;
+  // Chunks the document was split into: one LLM call each, at least.
+  int32 chunks = 5;
+  // LLM calls made by this import, retries of a malformed answer included.
+  // 0 when reused is true.
+  int32 calls = 6;
+  // Controls extracted.
+  int32 controls = 7;
+  // Layout elements (paragraphs, headings, list items, tables) with text that
+  // no control holds: document text that is not in the catalog. Non-zero
+  // makes the import's content-loss verdict "reported".
+  int32 unassigned_elements = 8;
+  // Chunks from which no control was kept.
+  int32 chunks_without_controls = 9;
+  // Model answers dropped or repaired, by reason: unknown_element,
+  // non_contiguous and overlap drop an entry; invalid_id, duplicate_id and
+  // reserved_id keep it under a generated ID (llm-<n>). Absent reasons are 0.
+  map<string, int32> rejected = 10;
+  // True when the controls came from a stored extraction of the same
+  // recipe_hash (an earlier import of the same converted document with the
+  // same prompt, model and settings), so no LLM call was made (calls is 0)
+  // and the counts are the stored extraction's.
+  bool reused = 11;
+  // The distinct model names the LLM gateway reported answering, sorted.
+  repeated string observed_models = 12;
+  // Hex SHA-256 of the prompt's templates (system, user and few-shot
+  // examples) before variable substitution.
+  string prompt_template_sha256 = 13;
+  // The operator-declared revision of model (llm.model_revisions); empty
+  // when none is declared.
+  string model_revision = 14;
+  // The content hash of the converted document the controls were extracted
+  // from (`crosscodex catalog content-hash` of the converted output).
+  string ingestion_content_hash = 15;
+  // The distinct deployment identifiers the LLM gateway reported, sorted;
+  // empty when the gateway reports none.
+  repeated string observed_deployments = 16;
 }
 
 message ParseCatalogResponse {
@@ -114,9 +195,11 @@ message ParseCatalogResponse {
   // converted output (schema 1.4 and later): "mapping" (read from a structured
   // source through a mapping file, so the structure is the publisher's),
   // "heading", "table" or "pattern" (found by ingestion in the document's
-  // layout, so the structure is a guess). Empty for OSCAL, Gemara and converted
-  // output below schema 1.4. A client that shows an import to a person should
-  // say so when the value is "heading", "table" or "pattern".
+  // layout, so the structure is a guess), or "none" (schema 1.8: ingestion
+  // found no structure, and an LLM found the controls; llm_extraction says
+  // how). Empty for OSCAL, Gemara and converted output below schema 1.4. A
+  // client that shows an import to a person should say so when the value is
+  // "heading", "table", "pattern" or "none".
   string ingestion_structure_method = 9;
   // The ID of the HTML profile crosscodex-ingestion applied, as recorded in its
   // converted output (metadata.html_profile). Empty when the conversion applied
@@ -129,6 +212,9 @@ message ParseCatalogResponse {
   // Set for every import of converted ingestion output, including one that left
   // nothing out (an empty report); unset for OSCAL and Gemara imports.
   IngestionConversionReport ingestion_conversion_report = 12;
+  // Set exactly when an LLM extracted the controls (ingestion_structure_method
+  // "none"); see LlmExtractionReport.
+  LlmExtractionReport llm_extraction = 13;
 }
 
 // ChangeReport lists control identifiers that differ between a version and the

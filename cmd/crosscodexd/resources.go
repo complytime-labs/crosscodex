@@ -38,7 +38,7 @@ type requiredResources struct {
 	// store directory, and provisioning would overwrite the daemon's stream
 	// retention with this process's nats.streams values.
 	attachNATS bool
-	llm        bool // pipeline, worker, all; requires nats, which carries the LLM audit events
+	llm        bool // pipeline, worker, all, and gateway with catalog.llm_extraction enabled for any tenant; requires nats, which carries the LLM audit events
 }
 
 // ResourceOption customizes sharedResources construction. Used by tests to
@@ -56,11 +56,14 @@ func WithLLMClient(client llmclient.Client) ResourceOption {
 // resourcesForRole returns the zero value for any role it doesn't
 // recognize; bootstrap's role switch is the single source of truth for
 // which roles are actually supported; config.ResolveRole is the single
-// source of truth for which role names are valid at all.
-func resourcesForRole(role string) requiredResources {
+// source of truth for which role names are valid at all. The gateway role
+// needs the LLM only to extract the controls of imported documents that
+// have no structure, so only when catalog.llm_extraction is enabled for some
+// tenant.
+func resourcesForRole(role string, extraction config.LLMExtractionConfig) requiredResources {
 	switch role {
 	case config.RoleGateway:
-		return requiredResources{db: true, nats: true}
+		return requiredResources{db: true, nats: true, llm: extraction.EnabledForAny()}
 	case config.RolePipeline:
 		return requiredResources{db: true, nats: true, llm: true}
 	case config.RoleWorker:

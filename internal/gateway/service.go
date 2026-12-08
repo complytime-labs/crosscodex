@@ -11,6 +11,7 @@ import (
 	crosscodexv1connect "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1/crosscodexv1connect"
 	"github.com/complytime-labs/crosscodex/pkg/attestation"
 	"github.com/complytime-labs/crosscodex/pkg/authn"
+	"github.com/complytime-labs/crosscodex/pkg/config"
 	"github.com/complytime-labs/crosscodex/pkg/storage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -36,6 +37,9 @@ type Service struct {
 	meter         metric.Meter
 	logger        *slog.Logger
 	maxUploadSize int
+	// llmExtraction is nil when no catalog backend can extract controls
+	// with an LLM; see WithLLMExtraction.
+	llmExtraction *config.LLMExtractionConfig
 
 	requestsTotal   metric.Int64Counter
 	requestDuration metric.Int64Histogram
@@ -79,6 +83,19 @@ func NewService(opts ...ServiceOption) *Service {
 
 func WithMaxUploadSize(size int) ServiceOption {
 	return func(s *Service) { s.maxUploadSize = size }
+}
+
+// WithLLMExtraction tells the gateway that its catalog backend extracts the
+// controls of a document with no recognisable structure with an LLM, under
+// cfg (catalog.llm_extraction). With it, an import without a mapping asks
+// ingestion to return such a document unstructured (allow_unstructured)
+// when extraction is enabled for the tenant and the import does not refuse
+// it; without it, ingestion refuses such a document. Wiring contract:
+// cmd/crosscodexd passes cfg.Catalog.LLMExtraction exactly when it gives the
+// catalog service an extractor (catalog.WithControlExtractor); the embedded
+// CLI daemon, which has no LLM client, passes nothing.
+func WithLLMExtraction(cfg config.LLMExtractionConfig) ServiceOption {
+	return func(s *Service) { s.llmExtraction = &cfg }
 }
 
 func WithAuthn(r *authn.Registry) ServiceOption {

@@ -1730,3 +1730,150 @@ func tablesWithBodyRows(bodyRows string, n int) []string {
 	}
 	return entries
 }
+
+// asUnstructured turns a role-less document (a real 1.2 layout fixture or one
+// built by ingestionDoc) into what ingestion 1.8 returns for a document with
+// no recognisable structure under allow_unstructured: schema_version v,
+// structure_method none and the no_structure_found warning.
+func asUnstructured(data []byte, v string) []byte {
+	var doc map[string]any
+	Expect(json.Unmarshal(data, &doc)).To(Succeed())
+	doc["schema_version"] = v
+	meta := doc["metadata"].(map[string]any)
+	meta["structure_method"] = "none"
+	meta["structure"] = map[string]any{"warnings": []any{"no_structure_found"}}
+	out, err := json.Marshal(doc)
+	Expect(err).NotTo(HaveOccurred())
+	return out
+}
+
+var _ = Describe("AdaptIngestionOutput with schema 1.8 unstructured output", func() {
+	DescribeTable("returns a real document's layout, in order, with its identity and the unstructured sentinel",
+		func(fixture string, wantTitle string) {
+			raw, want := readIngestionFixture(fixture)
+			data := asUnstructured(raw, "1.8")
+
+			meta, err := catalog.AdaptIngestionOutput(data)
+
+			Expect(err).To(MatchError(catalog.ErrUnstructuredIngestionOutput))
+			Expect(err).NotTo(MatchError(catalog.ErrInvalidIngestionOutput))
+			Expect(meta.SchemaVersion).To(Equal("1.8"))
+			Expect(meta.StructureMethod).To(Equal("none"))
+			Expect(meta.ContentHash).To(MatchRegexp(`^[0-9a-f]{64}$`))
+			Expect(meta.CatalogTitle).To(Equal(wantTitle))
+			Expect(meta.SourceItems).To(BeNil())
+			Expect(meta.Conversion.Warnings).To(ContainElement("no_structure_found"))
+			Expect(meta.Conversion.ContentLoss).To(Equal(catalog.ContentLossNotReported))
+			Expect(meta.Elements).To(HaveLen(len(want)))
+			for i, e := range want {
+				Expect(meta.Elements[i].Ref).To(Equal(e.ElementID))
+				Expect(meta.Elements[i].Content).To(Equal(e.Content))
+			}
+		},
+		Entry("a PDF conversion (SP 800-171r3) without a title", "nist-sp800-171r3-excerpt.json", ""),
+		Entry("an HTML conversion (NIS2) with its title", "eurlex-nis2-32022L2555.json",
+			"DIRECTIVE (EU) 2022/2555 OF THE EUROPEAN PARLIAMENT AND OF THE COUNCIL of 14 December 2022 on measures for a high common level of cybersecurity across the Union, amending Regulation (EU) No 910/2014 and Directive (EU) 2018/1972, and repealing Directive (EU) 2016/1148 (NIS 2 Directive) (Text with EEA relevance)"),
+	)
+
+	It("carries a table's Markdown and a heading's text as element content", func() {
+		table := "| ID | Requirement |\n|---|---|\n| 1 | Encrypt data |"
+		data := asUnstructured(ingestionDoc("1.8",
+			heading("h", 1, nil, "Security policy"),
+			map[string]any{"element_id": "t", "type": "table", "content": table, "parent_id": "h"}), "1.8")
+
+		meta, err := catalog.AdaptIngestionOutput(data)
+
+		Expect(err).To(MatchError(catalog.ErrUnstructuredIngestionOutput))
+		Expect(meta.Elements).To(HaveLen(2))
+		Expect(meta.Elements[0].Content).To(Equal("Security policy"))
+		Expect(meta.Elements[1].Content).To(Equal(table))
+	})
+
+	It("gives the same content hash on every decode and a different one for other content", func() {
+		a := asUnstructured(ingestionDoc("1.8", map[string]any{"element_id": "p", "content": "one"}), "1.8")
+		b := asUnstructured(ingestionDoc("1.8", map[string]any{"element_id": "p", "content": "two"}), "1.8")
+
+		first, err := catalog.AdaptIngestionOutput(a)
+		Expect(err).To(MatchError(catalog.ErrUnstructuredIngestionOutput))
+		again, err := catalog.AdaptIngestionOutput(a)
+		Expect(err).To(MatchError(catalog.ErrUnstructuredIngestionOutput))
+		other, err := catalog.AdaptIngestionOutput(b)
+		Expect(err).To(MatchError(catalog.ErrUnstructuredIngestionOutput))
+
+		Expect(again.ContentHash).To(Equal(first.ContentHash))
+		Expect(other.ContentHash).NotTo(Equal(first.ContentHash))
+	})
+
+	It("reports outside_structure entries as lost content", func() {
+		data := reportDoc("heading", droppedReport(droppedEntry("paragraph", "1", "text outside every control", withCause("outside_structure"))), atSchema("1.8"))
+
+		meta, err := catalog.AdaptIngestionOutput(data)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(meta.Conversion.ContentLoss).To(Equal(catalog.ContentLossReported))
+		Expect(meta.Conversion.CauseCounts).To(Equal([]catalog.DroppedCauseCount{{Cause: "outside_structure", Count: 1, Loss: true}}))
+	})
+
+	It("returns an unreadable conversion report of unstructured output with its identity, not the unstructured sentinel", func() {
+		data := asUnstructured(ingestionDoc("1.8", paragraphEl), "1.8")
+		data = withMetadataKey(data, "dropped", map[string]any{"type": "row"})
+
+		meta, err := catalog.AdaptIngestionOutput(data)
+
+		Expect(err).To(MatchError(catalog.ErrInvalidConversionReport))
+		Expect(err).NotTo(MatchError(catalog.ErrUnstructuredIngestionOutput))
+		Expect(meta.ContentHash).To(MatchRegexp(`^[0-9a-f]{64}$`))
+		Expect(meta.Elements).To(BeNil())
+	})
+
+	DescribeTable("refuses output that breaks the structure_method none rules without quoting it",
+		func(data []byte, wantProblem string) {
+			meta, err := catalog.AdaptIngestionOutput(data)
+
+			Expect(err).To(MatchError(catalog.ErrInvalidIngestionOutput))
+			Expect(err).NotTo(MatchError(catalog.ErrUnstructuredIngestionOutput))
+			Expect(err).To(MatchError(ContainSubstring(wantProblem)))
+			Expect(err).To(MatchError(ContainSubstring("Re-run the conversion")))
+			Expect(err.Error()).NotTo(ContainSubstring("Sensitive"))
+			Expect(meta.Elements).To(BeNil())
+		},
+		Entry("none at schema 1.7", asUnstructured(ingestionDoc("1.7", paragraphEl), "1.7"),
+			"metadata.structure_method"),
+		Entry("none at schema 1.4", asUnstructured(ingestionDoc("1.4", paragraphEl), "1.4"),
+			"metadata.structure_method"),
+		Entry("an element with a role under none", asUnstructured(ingestionDoc("1.8",
+			withRole(map[string]any{"element_id": "c", "content": "Sensitive body."}, "C1", "control", nil, "Sensitive body.", nil)), "1.8"),
+			"has a role"),
+		Entry("an element with a null role under none", asUnstructured(ingestionDoc("1.8",
+			map[string]any{"element_id": "c", "content": "Sensitive body.", "role": nil}), "1.8"),
+			"has a role"),
+		Entry("none with a mapping record", withMappingRecord(asUnstructured(ingestionDoc("1.8", paragraphEl), "1.8")),
+			"metadata.structure_method"),
+		Entry("a blank metadata.title under none", withMetadataKey(asUnstructured(ingestionDoc("1.8", paragraphEl), "1.8"), "title", " "),
+			"metadata.title is blank"),
+		Entry("a blank element under none", asUnstructured(ingestionDoc("1.8", map[string]any{"element_id": "p", "content": " "}), "1.8"),
+			"blank content"),
+		Entry("a repeated element_id under none", asUnstructured(ingestionDoc("1.8",
+			map[string]any{"element_id": "p", "content": "Sensitive one"}, map[string]any{"element_id": "p", "content": "Sensitive two"}), "1.8"),
+			"repeats the element_id"),
+	)
+
+	It("refuses to compute a content hash an LLM-extracted import's catalog could match, naming where to read it", func() {
+		data := asUnstructured(ingestionDoc("1.8", paragraphEl), "1.8")
+		meta, _ := catalog.AdaptIngestionOutput(data)
+
+		_, hash, err := catalog.ContentIdentity(data)
+
+		Expect(err).To(MatchError(catalog.ErrNoReproducibleContentHash))
+		Expect(err).To(MatchError(And(ContainSubstring("crosscodex catalog inspect"), ContainSubstring(meta.ContentHash),
+			ContainSubstring("ingestion_content_hash"))))
+		Expect(hash).To(BeEmpty())
+	})
+
+	It("keeps refusing role-less 1.8 output under a guessed method as invalid", func() {
+		_, err := catalog.AdaptIngestionOutput(withStructureMethod(ingestionDoc("1.8", paragraphEl), "heading"))
+
+		Expect(err).To(MatchError(catalog.ErrInvalidIngestionOutput))
+		Expect(err).NotTo(MatchError(catalog.ErrUnstructuredIngestionOutput))
+	})
+})

@@ -316,7 +316,7 @@ func validateCatalog(cat *CatalogConfig, tracker *sourceTracker) error {
 				path, name, formatSource(tracker, "catalog.requirement_part_names"), ErrInvalidConfig)
 		}
 	}
-	return p.err()
+	return errors.Join(p.err(), validateLLMExtraction(&cat.LLMExtraction, tracker))
 }
 
 var validMergeModes = map[string]bool{

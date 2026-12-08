@@ -1,0 +1,492 @@
+//go:build !integration
+
+package catalog_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	crosscodexv1 "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
+	"github.com/complytime-labs/crosscodex/internal/catalog"
+	"github.com/complytime-labs/crosscodex/pkg/config"
+	"github.com/complytime-labs/crosscodex/pkg/llmclient"
+	"github.com/complytime-labs/crosscodex/pkg/llmclient/llmclienttest"
+	"github.com/complytime-labs/crosscodex/pkg/llmextract"
+	"github.com/complytime-labs/crosscodex/pkg/oscal"
+	"github.com/complytime-labs/crosscodex/pkg/prompt"
+	"github.com/complytime-labs/crosscodex/pkg/prompt/prompttest"
+	"github.com/complytime-labs/crosscodex/pkg/storage"
+	"github.com/complytime-labs/crosscodex/pkg/storage/storagetest"
+	"github.com/complytime-labs/crosscodex/pkg/telemetry/telemetrytest"
+	"github.com/complytime-labs/crosscodex/pkg/tenant"
+)
+
+// policyElements is a prose document: two requirements, each a heading line
+// and a body, and a closing note that belongs to no requirement.
+var policyElements = []map[string]any{
+	{"element_id": "p-1", "content": "AC-1 Access policy"},
+	{"element_id": "p-2", "content": "The organization shall define an access policy."},
+	{"element_id": "p-3", "content": "AC-2 Account management"},
+	{"element_id": "p-4", "content": "The organization shall manage accounts."},
+	{"element_id": "p-5", "content": "This handbook is reviewed yearly."},
+}
+
+// unstructuredPolicy is ingestion 1.8 output for policyElements under
+// structure_method none, titled title (nil for none).
+func unstructuredPolicy(title any) []byte {
+	els := make([]map[string]any, len(policyElements))
+	for i, e := range policyElements {
+		els[i] = map[string]any{"element_id": e["element_id"], "content": e["content"]}
+	}
+	return withMetadataKey(asUnstructured(ingestionDoc("1.8", els...), "1.8"), "title", title)
+}
+
+// twoControls is a model answer citing chunk elements e1..e4 of
+// policyElements as two controls.
+const twoControls = `[{"id":"AC-1","title":"Access policy","elements":["e1","e2"]},{"id":"AC-2","title":"Account management","elements":["e3","e4"]}]`
+
+// oneControl is another answer to the same chunk: one control of four elements.
+const oneControl = `[{"id":"AC-1","title":"Access","elements":["e1","e2","e3","e4"]}]`
+
+func extractionReply(content string) *llmclient.CompletionResponse {
+	return &llmclient.CompletionResponse{Model: "extract-model-v1", Deployment: "dep-1",
+		Choices: []llmclient.CompletionChoice{{Message: llmclient.ChatMessage{Role: llmclient.RoleAssistant, Content: content}, FinishReason: "stop"}}}
+}
+
+// extractionPrompts fakes the prompt registry: structured-extract 2.0.0,
+// rendered as a system message and a user message holding the document.
+func extractionPrompts() *prompttest.Fake {
+	return &prompttest.Fake{
+		ResolveFunc: func(_ context.Context, name string) (*prompt.PromptSpec, error) {
+			return &prompt.PromptSpec{Name: name, Version: "2.0.0",
+				Templates: prompt.TemplateSet{System: "system", User: "${document}"}}, nil
+		},
+		RenderFunc: func(_ context.Context, name string, vars map[string]string) (*prompt.ResolvedPrompt, error) {
+			user, err := prompt.SubstitutePlaceholders("${document}", vars)
+			if err != nil {
+				return nil, err
+			}
+			return &prompt.ResolvedPrompt{Name: name, Version: "2.0.0", Messages: []prompt.Message{
+				{Role: prompt.RoleSystem, Content: "system"}, {Role: prompt.RoleUser, Content: user}}}, nil
+		},
+	}
+}
+
+// extractionSettings puts the whole policy document in one chunk.
+func extractionSettings() config.LLMExtractionConfig {
+	return config.LLMExtractionConfig{Enabled: true, Model: "extract-model", ChunkChars: 12000, MaxChunks: 16,
+		MaxControlsPerChunk: 200, MaxTokens: 4096, Temperature: 0, Concurrency: 2, Timeout: time.Minute}
+}
+
+var _ = Describe("ParseCatalog with unstructured ingestion output", func() {
+	const (
+		tenantA = "tenant-1"
+		docID   = "documents/d-1/structured.json"
+	)
+	var (
+		ms       *mockStore
+		stg      *storagetest.Fake
+		llm      *llmclienttest.Fake
+		settings config.LLMExtractionConfig
+		answer   string
+	)
+
+	BeforeEach(func() {
+		ms = newMockStore()
+		stg = &storagetest.Fake{}
+		settings = extractionSettings()
+		answer = twoControls
+		llm = &llmclienttest.Fake{CompleteFunc: func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+			return extractionReply(answer), nil
+		}}
+	})
+
+	newService := func(store storage.Provider, opts ...catalog.ServiceOption) *catalog.Service {
+		GinkgoHelper()
+		ext, err := llmextract.New(llm, extractionPrompts())
+		Expect(err).NotTo(HaveOccurred())
+		return catalog.NewService(append([]catalog.ServiceOption{
+			catalog.WithParser(oscal.NewParser("")), catalog.WithStore(ms), catalog.WithStorage(store),
+			catalog.WithIngestionImport(true), catalog.WithControlExtractor(ext),
+			catalog.WithLLMExtraction(settings, map[string]string{"extract-model": "rev-1"}),
+		}, opts...)...)
+	}
+	// importAs stores data as docID in tenantID's storage and imports it.
+	importAs := func(svc *catalog.Service, store storage.Provider, tenantID string, data []byte, name string, mode crosscodexv1.LlmExtractionMode) (*crosscodexv1.ParseCatalogResponse, error) {
+		GinkgoHelper()
+		ctx, err := tenant.WithTenant(context.Background(), tenantID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.Put(ctx, docID, bytes.NewReader(data))).To(Succeed())
+		resp, err := svc.ParseCatalog(context.Background(), connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
+			TenantContext: &crosscodexv1.TenantContext{TenantId: tenantID}, DocumentId: docID,
+			CatalogName: name, LlmExtractionMode: mode,
+		}))
+		if err != nil {
+			return nil, err
+		}
+		return resp.Msg, nil
+	}
+	importDoc := func(svc *catalog.Service, mode crosscodexv1.LlmExtractionMode) (*crosscodexv1.ParseCatalogResponse, error) {
+		GinkgoHelper()
+		return importAs(svc, stg, tenantA, unstructuredPolicy("Policy Handbook"), "", mode)
+	}
+	extractionKeys := func(fake *storagetest.Fake) []string {
+		var keys []string
+		for k := range fake.Objects() {
+			if strings.HasPrefix(k, "llm-extractions/") {
+				keys = append(keys, k)
+			}
+		}
+		return keys
+	}
+
+	It("imports the controls the model found, their text taken from the document, and reports how", func() {
+		resp, err := importDoc(newService(stg), crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.IngestionStructureMethod).To(Equal("none"))
+		meta, adaptErr := catalog.AdaptIngestionOutput(unstructuredPolicy("Policy Handbook"))
+		Expect(adaptErr).To(MatchError(catalog.ErrUnstructuredIngestionOutput))
+		r := resp.LlmExtraction
+		Expect(r).NotTo(BeNil())
+		Expect(r.Model).To(Equal("extract-model"))
+		Expect(r.ModelRevision).To(Equal("rev-1"))
+		Expect(r.PromptName).To(Equal("structured-extract"))
+		Expect(r.PromptVersion).To(Equal("2.0.0"))
+		Expect(r.PromptTemplateSha256).To(MatchRegexp(`^[0-9a-f]{64}$`))
+		Expect(r.RecipeHash).To(MatchRegexp(`^[0-9a-f]{64}$`))
+		Expect(llm.CompleteRequests()).To(HaveLen(1))
+		Expect(llm.CompleteRequests()[0].JobID).To(Equal("import-" + r.RecipeHash))
+		Expect(r.IngestionContentHash).To(Equal(meta.ContentHash))
+		Expect(r.Chunks).To(Equal(int32(1)))
+		Expect(r.Calls).To(Equal(int32(1)))
+		Expect(r.Controls).To(Equal(int32(2)))
+		Expect(r.UnassignedElements).To(Equal(int32(1)))
+		Expect(r.Reused).To(BeFalse())
+		Expect(r.ObservedModels).To(Equal([]string{"extract-model-v1"}))
+		Expect(r.ObservedDeployments).To(Equal([]string{"dep-1"}))
+		Expect(resp.IngestionConversionReport.ContentLoss).To(Equal(crosscodexv1.IngestionContentLoss_INGESTION_CONTENT_LOSS_REPORTED))
+
+		cat := ms.catalogRecords[resp.CatalogId]
+		Expect(cat).NotTo(BeNil())
+		Expect(cat.Name).To(Equal("Policy Handbook"))
+		Expect(cat.Format).To(Equal(catalog.FormatIngestion))
+		Expect(cat.ExtractorName).To(Equal(catalog.LLMExtractorName))
+		Expect(cat.ExtractorVersion).To(Equal("2.0.0"))
+		Expect(cat.ContentHash).To(MatchRegexp(`^[0-9a-f]{64}$`))
+		Expect(cat.ContentHash).NotTo(Equal(meta.ContentHash))
+		statements := map[string]string{}
+		for _, c := range ms.controlRecords {
+			statements[c.Identifier] = c.Statement
+		}
+		Expect(statements).To(Equal(map[string]string{
+			"AC-1": "AC-1 Access policy\nThe organization shall define an access policy.",
+			"AC-2": "AC-2 Account management\nThe organization shall manage accounts.",
+		}))
+		Expect(extractionKeys(stg)).To(Equal([]string{"llm-extractions/" + r.RecipeHash + ".json"}))
+	})
+
+	It("reuses the stored extraction on re-import: no LLM call, the same catalog, reported as reused", func() {
+		tp, err := telemetrytest.NewTestProvider()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+		svc := newService(stg, catalog.WithMeter(tp.MeterProvider().Meter("test")))
+		first, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+		Expect(err).NotTo(HaveOccurred())
+		answer = oneControl
+
+		again, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(llm.CompleteRequests()).To(HaveLen(1))
+		Expect(again.CatalogId).To(Equal(first.CatalogId))
+		Expect(again.LlmExtraction.Reused).To(BeTrue())
+		Expect(again.LlmExtraction.Calls).To(BeZero())
+		Expect(again.LlmExtraction.Controls).To(Equal(int32(2)))
+		Expect(again.LlmExtraction.RecipeHash).To(Equal(first.LlmExtraction.RecipeHash))
+		Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"llm_extract", "structured"}: 1, {"llm_extract", "reused"}: 1}))
+	})
+
+	It("extracts again under REEXTRACT, replacing the stored extraction, and a different answer is a different catalog", func() {
+		svc := newService(stg)
+		first, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+		Expect(err).NotTo(HaveOccurred())
+		answer = oneControl
+
+		second, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_REEXTRACT)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(llm.CompleteRequests()).To(HaveLen(2))
+		Expect(second.LlmExtraction.Reused).To(BeFalse())
+		Expect(second.LlmExtraction.Controls).To(Equal(int32(1)))
+		Expect(second.LlmExtraction.RecipeHash).To(Equal(first.LlmExtraction.RecipeHash))
+		Expect(second.CatalogId).NotTo(Equal(first.CatalogId))
+		Expect(extractionKeys(stg)).To(HaveLen(1))
+
+		third, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(third.LlmExtraction.Reused).To(BeTrue())
+		Expect(third.CatalogId).To(Equal(second.CatalogId))
+	})
+
+	DescribeTable("refuses before any LLM call, storing nothing",
+		func(prepare func(), useService func() *catalog.Service, data func() []byte, name string, mode crosscodexv1.LlmExtractionMode,
+			wantCode connect.Code, wantResult string, want ...string) {
+			prepare()
+			tp, err := telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+			svc := useService()
+			if svc == nil {
+				svc = newService(stg, catalog.WithMeter(tp.MeterProvider().Meter("test")))
+			}
+			before := len(stg.Objects())
+
+			_, err = importAs(svc, stg, tenantA, data(), name, mode)
+
+			Expect(connect.CodeOf(err)).To(Equal(wantCode))
+			for _, w := range want {
+				Expect(err).To(MatchError(ContainSubstring(w)))
+			}
+			Expect(err).To(MatchError(ContainSubstring("Nothing was stored")))
+			Expect(err.Error()).NotTo(ContainSubstring("organization shall"))
+			Expect(llm.CompleteRequests()).To(BeEmpty())
+			Expect(ms.catalogRecords).To(BeEmpty())
+			Expect(ms.controlRecords).To(BeEmpty())
+			Expect(extractionKeys(stg)).To(BeEmpty())
+			Expect(stg.Objects()).To(HaveLen(before + 1)) // only the converted document
+			if wantResult != "" {
+				Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"llm_extract", wantResult}: 1}))
+			}
+		},
+		Entry("extraction disabled for the tenant",
+			func() {
+				off := false
+				settings.TenantOverrides = map[string]config.LLMExtractionOverride{tenantA: {Enabled: &off}}
+			}, func() *catalog.Service { return nil }, func() []byte { return unstructuredPolicy("Policy Handbook") }, "",
+			crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED,
+			connect.CodeFailedPrecondition, "disabled", "catalog.llm_extraction.enabled is false", "--mapping"),
+		Entry("the import refusing extraction",
+			func() {}, func() *catalog.Service { return nil }, func() []byte { return unstructuredPolicy("Policy Handbook") }, "",
+			crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_REFUSE,
+			connect.CodeFailedPrecondition, "refused", "--no-llm-extraction", "--mapping"),
+		Entry("no extractor wired",
+			func() {}, func() *catalog.Service {
+				return catalog.NewService(catalog.WithParser(oscal.NewParser("")), catalog.WithStore(ms), catalog.WithStorage(stg),
+					catalog.WithIngestionImport(true), catalog.WithLLMExtraction(extractionSettings(), nil))
+			}, func() []byte { return unstructuredPolicy("Policy Handbook") }, "",
+			crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED,
+			connect.CodeFailedPrecondition, "", "no LLM client", "--mapping"),
+		Entry("a document with no title imported without a name",
+			func() {}, func() *catalog.Service { return nil }, func() []byte { return unstructuredPolicy(nil) }, "",
+			crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED,
+			connect.CodeInvalidArgument, "unnamed", "--name"),
+		Entry("a document over max_chunks",
+			func() { settings.ChunkChars, settings.MaxChunks = 40, 2 }, func() *catalog.Service { return nil },
+			func() []byte { return unstructuredPolicy("Policy Handbook") }, "",
+			crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED,
+			connect.CodeInvalidArgument, "too_many_chunks",
+			"needs 5 LLM extraction calls (one per chunk of catalog.llm_extraction.chunk_chars=40), over catalog.llm_extraction.max_chunks=2", "Split the document"),
+	)
+
+	It("refuses an unknown llm_extraction_mode before reading the document", func() {
+		_, err := importDoc(newService(stg), crosscodexv1.LlmExtractionMode(7))
+
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+		Expect(err).To(MatchError(ContainSubstring("llm_extraction_mode 7 is not one of")))
+		Expect(llm.CompleteRequests()).To(BeEmpty())
+		Expect(ms.catalogRecords).To(BeEmpty())
+	})
+
+	DescribeTable("stores nothing when the extraction fails",
+		func(setup func(), wantCode connect.Code, wantResult string, want ...string) {
+			setup()
+			tp, err := telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+
+			_, err = importDoc(newService(stg, catalog.WithMeter(tp.MeterProvider().Meter("test"))), crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+
+			Expect(connect.CodeOf(err)).To(Equal(wantCode))
+			for _, w := range want {
+				Expect(err).To(MatchError(ContainSubstring(w)))
+			}
+			Expect(err.Error()).NotTo(ContainSubstring("organization shall"))
+			Expect(ms.catalogRecords).To(BeEmpty())
+			Expect(ms.controlRecords).To(BeEmpty())
+			Expect(extractionKeys(stg)).To(BeEmpty())
+			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"llm_extract", wantResult}: 1}))
+		},
+		Entry("a malformed answer, twice", func() { answer = "The organization shall define an access policy." },
+			connect.CodeInternal, "malformed", "could not be used as controls", "Nothing was stored", "retry the import"),
+		Entry("an answer with no controls", func() { answer = "[]" },
+			connect.CodeInvalidArgument, "no_controls", "no controls could be extracted from document", "Nothing was stored", "--mapping"),
+		Entry("catalog.llm_extraction.timeout elapsing", func() {
+			settings.Timeout = 50 * time.Millisecond
+			llm.CompleteFunc = func(ctx context.Context, _ *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+		}, connect.CodeDeadlineExceeded, "timeout", "catalog.llm_extraction.timeout (50ms)", "Nothing was stored"),
+		Entry("one LLM call outlasting llm.timeout", func() {
+			llm.CompleteFunc = func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+				return nil, fmt.Errorf("LLM gateway request timed out: %w", llmclient.ErrTimeout)
+			}
+		}, connect.CodeUnavailable, "call_timeout", "llm.timeout", "Nothing was stored", "catalog.llm_extraction.concurrency"),
+	)
+
+	It("makes two calls for a malformed answer, then stores nothing", func() {
+		answer = "not json"
+
+		_, err := importDoc(newService(stg), crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+
+		Expect(err).To(HaveOccurred())
+		Expect(llm.CompleteRequests()).To(HaveLen(2))
+	})
+
+	DescribeTable("does not reuse a stored extraction it cannot trust, extracting again and replacing it",
+		func(tamper func(stored []byte) []byte) {
+			svc := newService(stg)
+			first, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+			Expect(err).NotTo(HaveOccurred())
+			key := "llm-extractions/" + first.LlmExtraction.RecipeHash + ".json"
+			ctx, err := tenant.WithTenant(context.Background(), tenantA)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stg.Put(ctx, key, bytes.NewReader(tamper(stg.Objects()[key])))).To(Succeed())
+
+			again, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(again.LlmExtraction.Reused).To(BeFalse())
+			Expect(llm.CompleteRequests()).To(HaveLen(2))
+			Expect(again.CatalogId).To(Equal(first.CatalogId))
+			Expect(catalog.ExportDecodeExtractionRecord(stg.Objects()[key], first.LlmExtraction.RecipeHash, mustElements())).To(Succeed())
+		},
+		Entry("not JSON", func([]byte) []byte { return []byte("not json") }),
+		Entry("an unknown field", func(b []byte) []byte { return append(b[:len(b)-1], []byte(`,"extra":1}`)...) }),
+		Entry("data after the record", func(b []byte) []byte { return append(b, []byte(` {}`)...) }),
+		Entry("another recipe", func(b []byte) []byte { return rewriteRecord(b, "recipe_hash", strings.Repeat("0", 64)) }),
+		Entry("items that do not match their digest", func(b []byte) []byte {
+			return bytes.Replace(b, []byte("manage accounts"), []byte("delete accounts"), 1)
+		}),
+		Entry("text that is not the cited elements', digest resealed", func(b []byte) []byte {
+			sealed, err := catalog.ExportSealExtractionRecord(bytes.Replace(b, []byte("manage accounts"), []byte("delete accounts"), 1))
+			Expect(err).NotTo(HaveOccurred())
+			return sealed
+		}),
+		Entry("another model", func(b []byte) []byte { return rewriteRecord(b, "model", "other-model") }),
+		Entry("another model revision", func(b []byte) []byte { return rewriteRecord(b, "model_revision", "rev-9") }),
+		Entry("another prompt version", func(b []byte) []byte { return rewriteRecord(b, "prompt_version", "9.9.9") }),
+		Entry("another prompt template", func(b []byte) []byte { return rewriteRecord(b, "prompt_template_sha256", strings.Repeat("1", 64)) }),
+		Entry("another converted document", func(b []byte) []byte { return rewriteRecord(b, "ingestion_content_hash", strings.Repeat("2", 64)) }),
+		Entry("another chunk size", func(b []byte) []byte { return rewriteRecord(b, "chunk_chars", 99) }),
+		Entry("an unassigned count its items do not give", func(b []byte) []byte { return rewriteReport(b, "unassigned_elements", 0) }),
+		Entry("a chunk count the document does not give", func(b []byte) []byte { return rewriteReport(b, "chunks", 7) }),
+		Entry("fewer calls than chunks", func(b []byte) []byte { return rewriteReport(b, "calls", 0) }),
+		Entry("more chunks without controls than chunks", func(b []byte) []byte { return rewriteReport(b, "chunks_without_controls", 2) }),
+		Entry("an unknown rejection reason", func(b []byte) []byte { return rewriteReport(b, "rejected", map[string]int{"bogus": 1}) }),
+		Entry("an observed model with a control character", func(b []byte) []byte {
+			return rewriteRecord(b, "observed", []map[string]string{{"model": "m\x1b[31m", "deployment": ""}})
+		}),
+		Entry("an ID the document does not print, resealed", func(b []byte) []byte {
+			return rewriteItems(b, func(items []map[string]any) { items[0]["id"] = "INJECT-1" })
+		}),
+		Entry("an uncleaned title, resealed", func(b []byte) []byte {
+			return rewriteItems(b, func(items []map[string]any) { items[0]["title"] = "Access\x1b[31m policy" })
+		}),
+		Entry("an item citing elements another item claims, resealed", func(b []byte) []byte {
+			return rewriteItems(b, func(items []map[string]any) { items[1]["refs"], items[1]["text"] = items[0]["refs"], items[0]["text"] })
+		}),
+	)
+
+	It("reuses an extraction whose model listed the controls out of document order", func() {
+		answer = `[{"id":"AC-2","title":"Account management","elements":["e3","e4"]},{"id":"AC-1","title":"Access policy","elements":["e1","e2"]}]`
+		svc := newService(stg)
+		first, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+		Expect(err).NotTo(HaveOccurred())
+
+		again, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.LlmExtraction.Reused).To(BeTrue())
+		Expect(llm.CompleteRequests()).To(HaveLen(1))
+		Expect(again.CatalogId).To(Equal(first.CatalogId))
+	})
+
+	It("keeps each tenant's extraction to itself: tenant B extracts again rather than reuse tenant A's", func() {
+		stores := map[string]*storagetest.Fake{}
+		router := storage.NewTenantRouter(func(tenantID string) (storage.Provider, error) {
+			stores[tenantID] = &storagetest.Fake{}
+			return stores[tenantID], nil
+		})
+		svc := newService(router)
+		a, err := importAs(svc, router, tenantA, unstructuredPolicy("Policy Handbook"), "", crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+		Expect(err).NotTo(HaveOccurred())
+		storedA := stores[tenantA].Objects()
+
+		b, err := importAs(svc, router, "tenant-2", unstructuredPolicy("Policy Handbook"), "", crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.LlmExtraction.Reused).To(BeFalse())
+		Expect(llm.CompleteRequests()).To(HaveLen(2))
+		Expect(b.LlmExtraction.RecipeHash).To(Equal(a.LlmExtraction.RecipeHash))
+		Expect(extractionKeys(stores["tenant-2"])).To(HaveLen(1))
+		Expect(stores[tenantA].Objects()).To(Equal(storedA))
+		for _, req := range llm.CompleteRequests() {
+			Expect([]string{tenantA, "tenant-2"}).To(ContainElement(req.TenantID))
+		}
+	})
+})
+
+// mustElements is policyElements as the adapter returns them.
+func mustElements() []llmextract.Element {
+	meta, err := catalog.AdaptIngestionOutput(unstructuredPolicy("Policy Handbook"))
+	Expect(err).To(MatchError(catalog.ErrUnstructuredIngestionOutput))
+	return meta.Elements
+}
+
+// rewriteReport sets one key of a stored record's report.
+func rewriteReport(data []byte, key string, value any) []byte {
+	var rec map[string]any
+	Expect(json.Unmarshal(data, &rec)).To(Succeed())
+	rec["report"].(map[string]any)[key] = value
+	out, err := json.Marshal(rec)
+	Expect(err).NotTo(HaveOccurred())
+	return out
+}
+
+// rewriteItems changes a stored record's items with edit, then reseals its
+// items digest, so only the checks beyond the digest can catch the change.
+func rewriteItems(data []byte, edit func(items []map[string]any)) []byte {
+	var rec map[string]any
+	Expect(json.Unmarshal(data, &rec)).To(Succeed())
+	raw := rec["items"].([]any)
+	items := make([]map[string]any, len(raw))
+	for i, it := range raw {
+		items[i] = it.(map[string]any)
+	}
+	edit(items)
+	out, err := json.Marshal(rec)
+	Expect(err).NotTo(HaveOccurred())
+	sealed, err := catalog.ExportSealExtractionRecord(out)
+	Expect(err).NotTo(HaveOccurred())
+	return sealed
+}
+
+// rewriteRecord sets one top-level key of a stored record.
+func rewriteRecord(data []byte, key string, value any) []byte {
+	var rec map[string]any
+	Expect(json.Unmarshal(data, &rec)).To(Succeed())
+	rec[key] = value
+	out, err := json.Marshal(rec)
+	Expect(err).NotTo(HaveOccurred())
+	return out
+}
