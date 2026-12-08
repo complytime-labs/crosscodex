@@ -999,6 +999,37 @@ var _ = Describe("SubmitDocument", func() {
 			false),
 	)
 
+	It("discards the converted document and tells the caller to name it when the catalog refuses a nameless import", func() {
+		var discarded []string
+		var parsed []*pb.ParseCatalogRequest
+		ing := &mockIngestion{
+			discardFn: func(_ context.Context, documentID string) error {
+				discarded = append(discarded, documentID)
+				return nil
+			},
+		}
+		cat := &mockCatalog{
+			parseFn: func(_ context.Context, req *connect.Request[pb.ParseCatalogRequest]) (*connect.Response[pb.ParseCatalogResponse], error) {
+				parsed = append(parsed, req.Msg)
+				return nil, connect.NewError(connect.CodeInvalidArgument, errors.New(
+					"the document has no title and no catalog name was given, so the catalog would have no name. "+
+						"Import it again with a name (crosscodex catalog import --name \"<name>\" <file>, API field catalog_name). Nothing was stored"))
+			},
+		}
+		svc := newTestService(gateway.WithIngestionBackend(ing), gateway.WithCatalogBackend(cat))
+
+		resp, err := svc.SubmitDocument(userCtx("user-a"), connect.NewRequest(&pb.SubmitDocumentRequest{
+			Source: &pb.SubmitDocumentRequest_Content{Content: []byte("an untitled document")},
+		}))
+
+		Expect(resp).To(BeNil())
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("--name"))
+		Expect(parsed).To(HaveLen(1))
+		Expect(parsed[0].GetCatalogName()).To(BeEmpty())
+		Expect(discarded).To(Equal([]string{"doc-1"}))
+	})
+
 	It("returns the parse error when discarding the document also fails", func() {
 		ing := &mockIngestion{
 			discardFn: func(context.Context, string) error { return errors.New("storage down") },

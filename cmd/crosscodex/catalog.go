@@ -86,6 +86,11 @@ The file's extension is sent as its content type (.pdf, .docx, .html, .htm,
 from the bytes, but recognises plain text, and XHTML that opens with an XML
 declaration, only by that type: name such a file .txt, .html or .xhtml.
 
+--name sets the catalog's name. It is needed when the source has no title (a
+PDF, DOCX or text document imported without a mapping that sets one): the
+import is then refused and nothing is stored. When the source has a title,
+--name overrides it.
+
 With --document the catalog is stored as a version of that document. Import
 the next edition of the same document under the same slug and it becomes the
 current version; the output counts the controls added, removed and changed
@@ -126,8 +131,12 @@ for scripts to check); the exit code stays 0.`,
 			documentSlug, _ := cmd.Flags().GetString("document")
 			versionLabel, _ := cmd.Flags().GetString("version-label")
 			mapping, _ := cmd.Flags().GetString("mapping")
+			catalogName, _ := cmd.Flags().GetString("name")
 
 			// The server validates again; checking here fails before the upload.
+			if err := catalog.ValidateCatalogName(catalogName); err != nil {
+				return fmt.Errorf("--name: %w", err)
+			}
 			if documentSlug != "" {
 				if err := catalog.ValidateDocumentSlug(documentSlug); err != nil {
 					return fmt.Errorf("--document: %w", err)
@@ -184,6 +193,7 @@ for scripts to check); the exit code stays 0.`,
 						DocumentSlug:     documentSlug,
 						VersionLabel:     versionLabel,
 						IngestionMapping: mapping,
+						CatalogName:      catalogName,
 					},
 				},
 			}); err != nil {
@@ -260,6 +270,7 @@ for scripts to check); the exit code stays 0.`,
 	})
 
 	cmd.Flags().Bool("raw", false, "Let the server detect the format even of OSCAL JSON, instead of sending it as OSCAL")
+	cmd.Flags().String("name", "", "Name the catalog (at most 200 bytes). Needed when the source has no title (a PDF, DOCX or text document imported without a mapping that sets one); otherwise it overrides the source's own title")
 	cmd.Flags().String("document", "", "Store the catalog as a version of this document (slug: a-z, 0-9 and '-', e.g. nist-800-53); re-import under the same slug to supersede the current version")
 	cmd.Flags().String("mapping", "", "Read a structured JSON, CSV or XLSX source, or a document, through this mapping, the ID of a mapping registered on the ingestion server (e.g. owasp-asvs-5.0.0-json)")
 	cmd.Flags().String("version-label", "", "Name this version, e.g. \"Rev 5\" (needs --document; default: the OSCAL metadata version, else import date and content hash)")

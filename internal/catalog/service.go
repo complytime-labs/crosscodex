@@ -246,6 +246,12 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid tenant_id: %v", err))
 	}
 
+	// The name reaches listings, reports and prompts, so it is validated before
+	// any storage read, like the version arguments below.
+	if err := ValidateCatalogName(req.Msg.GetCatalogName()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+
 	// Version arguments are validated before any storage read: they reach
 	// listings, reports and prompts.
 	slug := req.Msg.GetDocumentSlug()
@@ -387,6 +393,13 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 	}
 	if catalogName == "" {
 		catalogName = ingestionMeta.CatalogTitle
+	}
+	// A nameless catalog shows as a blank in prompts and run status, so it is
+	// refused here, before anything is stored.
+	if strings.TrimSpace(catalogName) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New(
+			"the document has no title and no catalog name was given, so the catalog would have no name. "+
+				"Import it again with a name (crosscodex catalog import --name \"<name>\" <file>, API field catalog_name). Nothing was stored"))
 	}
 	// The catalog's own version, so a crosswalk shows the exact versions it
 	// mapped. Only OSCAL documents and ingestion output naming its own

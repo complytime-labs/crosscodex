@@ -924,6 +924,7 @@ var _ = Describe("Service", func() {
 				resp, err := svc.ParseCatalog(context.Background(), connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
 					TenantContext: &crosscodexv1.TenantContext{TenantId: "tenant-1"},
 					DocumentId:    "doc-5",
+					CatalogName:   "Test Catalog",
 				}))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(ms.containerRecords).To(Equal([]catalog.ContainerRecord{
@@ -1020,6 +1021,7 @@ var _ = Describe("Service", func() {
 				resp, err := svc.ParseCatalog(context.Background(), connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
 					TenantContext: &crosscodexv1.TenantContext{TenantId: "tenant-1"},
 					DocumentId:    "doc-1",
+					CatalogName:   "Test Catalog",
 				}))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.Msg.GetTextlessControls()).To(BeEmpty())

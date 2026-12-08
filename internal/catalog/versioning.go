@@ -14,18 +14,23 @@ import (
 	"github.com/complytime-labs/crosscodex/pkg/catalogversion"
 )
 
-// ErrInvalidDocumentSlug and ErrInvalidVersionLabel are wrapped by the
-// validators below. ErrVersionLabelConflict is wrapped when content already
+// ErrInvalidDocumentSlug, ErrInvalidVersionLabel and ErrInvalidCatalogName are
+// wrapped by the validators below. ErrVersionLabelConflict is wrapped when content already
 // stored as a version is re-imported with a different explicit label. Callers
 // classify with errors.Is, never by message text.
 var (
 	ErrInvalidDocumentSlug  = errors.New("invalid document slug")
 	ErrInvalidVersionLabel  = errors.New("invalid version label")
+	ErrInvalidCatalogName   = errors.New("invalid catalog name")
 	ErrVersionLabelConflict = errors.New("version label conflicts with the stored label")
 )
 
 const (
 	maxVersionLabelChars = 64
+	// maxCatalogNameBytes equals internal/analyzer.MaxPromptValueBytes, the cap
+	// prompts apply to a name. It is repeated here because internal packages
+	// do not import each other; a longer name would reach prompts cut off.
+	maxCatalogNameBytes = 200
 	// unstableIDShareDivisor: ids are "unstable" when shared ids are fewer than
 	// 1/10 (10%) of the larger version's id count.
 	unstableIDShareDivisor = 10
@@ -67,6 +72,43 @@ func ValidateVersionLabel(s string) error {
 	}
 	if i := strings.IndexAny(s, "<>`"); i >= 0 {
 		return fmt.Errorf("%w: label contains markup character %q; remove '<', '>' and '`'", ErrInvalidVersionLabel, s[i])
+	}
+	return nil
+}
+
+// ValidateCatalogName checks a caller-supplied catalog name. Empty means "not
+// supplied" and is valid. Otherwise s must be valid UTF-8 of at most 200 bytes,
+// not only whitespace, and follow the character rules of ValidateVersionLabel
+// (no control or format characters, no line or paragraph separators, no '<',
+// '>' or '`'), because a name is printed, logged and placed in prompts. Titles
+// that come from OSCAL or ingestion output are not checked here.
+func ValidateCatalogName(s string) error {
+	if s == "" {
+		return nil
+	}
+	if !utf8.ValidString(s) {
+		return fmt.Errorf("%w: name is not valid UTF-8; supply a UTF-8 name", ErrInvalidCatalogName)
+	}
+	if len(s) > maxCatalogNameBytes {
+		return fmt.Errorf("%w: name must be at most %d bytes, got %d; shorten it",
+			ErrInvalidCatalogName, maxCatalogNameBytes, len(s))
+	}
+	if strings.TrimSpace(s) == "" {
+		return fmt.Errorf("%w: name is blank; give a name with visible characters, or omit it to use the document's own title",
+			ErrInvalidCatalogName)
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%w: name contains a control character (U+%04X); remove newlines, tabs and other control characters",
+				ErrInvalidCatalogName, r)
+		}
+		if unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return fmt.Errorf("%w: name contains a format character (U+%04X); remove invisible, direction-override and line-separator characters",
+				ErrInvalidCatalogName, r)
+		}
+	}
+	if i := strings.IndexAny(s, "<>`"); i >= 0 {
+		return fmt.Errorf("%w: name contains markup character %q; remove '<', '>' and '`'", ErrInvalidCatalogName, s[i])
 	}
 	return nil
 }

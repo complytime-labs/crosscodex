@@ -688,6 +688,55 @@ var _ = Describe("catalog import of a structured source", func() {
 	})
 })
 
+var _ = Describe("catalog import --name", func() {
+	serve := func(gw *importGateway) func(args ...string) (string, error) {
+		return serveCatalogCmd(gw, []byte(`{}`))
+	}
+	resp := &pb.SubmitDocumentResponse{DocumentId: "d", CatalogId: "c"}
+
+	It("sends the name as catalog_name", func() {
+		gw := &importGateway{resp: resp}
+
+		_, err := serve(gw)("import", "--plain", "--name", "Acme Secure Development Policy")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gw.metadata.GetCatalogName()).To(Equal("Acme Secure Development Policy"))
+	})
+
+	It("sends no catalog_name when --name is not given", func() {
+		gw := &importGateway{resp: resp}
+
+		_, err := serve(gw)("import", "--plain")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gw.metadata.GetCatalogName()).To(BeEmpty())
+	})
+
+	DescribeTable("rejects an unusable name before uploading, saying how to fix it",
+		func(wantInErr, name string) {
+			gw := &importGateway{resp: resp}
+
+			_, err := serve(gw)("import", "--plain", "--name", name)
+
+			Expect(err).To(MatchError(And(ContainSubstring("--name"), ContainSubstring(wantInErr))))
+			Expect(gw.metadata).To(BeNil(), "nothing was sent")
+		},
+		Entry("a name with a newline", "control character", "a\nb"),
+		Entry("a name with markup", "markup character", "<b>x</b>"),
+		Entry("a name of only spaces", "blank", "   "),
+		Entry("a name over 200 bytes", "at most 200 bytes", strings.Repeat("a", 201)),
+	)
+
+	It("explains in --help when the name is needed and that it overrides the title", func() {
+		out, err := serve(&importGateway{resp: resp})("import", "--help")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(ContainSubstring("--name"))
+		Expect(out).To(ContainSubstring("no title"))
+		Expect(out).To(ContainSubstring("overrides"))
+	})
+})
+
 var _ = Describe("catalog import under a document", func() {
 	// serve starts a gateway fake and returns a runner for CLI args against it.
 	serve := func(gw *importGateway) func(args ...string) (string, error) {

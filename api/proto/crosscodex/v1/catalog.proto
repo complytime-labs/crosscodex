@@ -56,7 +56,14 @@ message ParseCatalogRequest {
   TenantContext tenant_context = 1;
   string document_id = 2;        // References ingestion.Document
   CatalogFormat format = 3;      // Required - which parser to use
-  string catalog_name = 4;       // User-provided name
+  // The catalog's name. When set, it overrides the document's own title.
+  // Required when the document has no title (a PDF, DOCX or text document
+  // imported without a mapping that sets one): the import is then refused
+  // with INVALID_ARGUMENT and nothing is stored. At most 200 bytes of UTF-8,
+  // not blank, with no control or format characters, line or paragraph
+  // separators, or '<', '>' and '`' (INVALID_ARGUMENT otherwise). Empty means
+  // not supplied.
+  string catalog_name = 4;
   map<string, string> parse_options = 5;  // Format-specific hints
   // Optional. Imports the catalog as a version of the named document (for
   // example "nist-800-53"): 1-63 characters of a-z, 0-9 and '-', starting with
