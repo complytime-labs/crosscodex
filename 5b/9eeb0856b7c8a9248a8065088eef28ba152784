@@ -1,0 +1,35 @@
+README.md
+  s_f81416f9e7e4f6::t_39ff4c0e149f3f 1161
+  s_f81416f9e7e4f6::t_f98599aee46e55 25
+pkg/config/llm_extraction.go
+  s_f81416f9e7e4f6::t_39ff4c0e149f3f 55-57,164
+internal/catalog/llm_extraction.go
+  s_f81416f9e7e4f6::t_e45980f8e4f124 21
+  s_f81416f9e7e4f6::t_39ff4c0e149f3f 461-469
+pkg/config/defaults.go
+  s_f81416f9e7e4f6::t_39ff4c0e149f3f 100
+pkg/config/llm_extraction_bdd_test.go
+  s_f81416f9e7e4f6::t_f98599aee46e55 16
+  s_f81416f9e7e4f6::t_7f577271999fc3 57
+docs/dev/telemetry.md
+  s_f81416f9e7e4f6::t_7f577271999fc3 192
+internal/catalog/llm_extraction_bdd_test.go
+  s_f81416f9e7e4f6::t_7bb80df2d142dc 339-343
+  s_f81416f9e7e4f6::t_7f577271999fc3 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5b9eeb0856b7c8a9248a8065088eef28ba152784",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
