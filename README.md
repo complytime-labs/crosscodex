@@ -16,6 +16,10 @@ CrossCodex is in early development. All foundational, domain, and service packag
 
 ## Upgrading
 
+The compose pin moves to crosscodex-ingestion commit `99f20593def75628143b3b8d1b40030791fd92d3`, at which a PDF, DOCX, HTML or text document imported through a document mapping (`--mapping`) carries the mapping's title (crosscodex-ingestion#54). Such an import is named after its mapping and no longer needs `--name`. No proto, schema or config change; the output schema stays 1.7.
+
+- **Re-import.** The title is part of the converted output, so a document converted through a document mapping has a new content hash: importing it again after the upgrade creates one new catalog (with `--document`, one new version). Retire the old one as described under [Import a compliance catalog](#6-import-a-compliance-catalog). Unmapped documents and structured sources (JSON, CSV, XLSX) keep their content hash.
+
 An import that would store a catalog with no name is now refused. Behaviour change for PDF, DOCX and text documents; no schema or config change, and the proto change is comments only.
 
 - **What changes.** A document whose converted output has no `metadata.title`, imported without a name, used to be stored with an empty name, so analysis prompts said `Framework: ` with nothing, `run status` printed a blank catalog name and crosswalk exports showed the raw catalog ID. It is now refused (`InvalidArgument`) and nothing is stored: `the document has no title and no catalog name was given, so the catalog would have no name. Import it again with a name (crosscodex catalog import --name "<name>" <file>, API field catalog_name). Nothing was stored`. OSCAL imports always have a title and are unaffected.
