@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"connectrpc.com/connect"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	crosscodexv1 "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/internal/catalog"
@@ -83,7 +85,7 @@ func extractionPrompts() *prompttest.Fake {
 // extractionSettings puts the whole policy document in one chunk.
 func extractionSettings() config.LLMExtractionConfig {
 	return config.LLMExtractionConfig{Enabled: true, Model: "extract-model", ChunkChars: 12000, MaxChunks: 16,
-		MaxControlsPerChunk: 200, MaxTokens: 4096, Temperature: 0, Concurrency: 2, Timeout: time.Minute}
+		MaxControlsPerChunk: 200, MaxTokens: 4096, Temperature: 0, MaxStored: 256, Concurrency: 2, Timeout: time.Minute}
 }
 
 var _ = Describe("ParseCatalog with unstructured ingestion output", func() {
@@ -444,7 +446,231 @@ var _ = Describe("ParseCatalog with unstructured ingestion output", func() {
 			Expect([]string{tenantA, "tenant-2"}).To(ContainElement(req.TenantID))
 		}
 	})
+	Describe("retention: at most max_stored records per tenant, the oldest evicted first", func() {
+		var (
+			tp      *telemetrytest.TestProvider
+			logs    *bytes.Buffer
+			tick    int64
+			advance int64
+		)
+		BeforeEach(func() {
+			var err error
+			tp, err = telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+			logs = &bytes.Buffer{}
+			tick, advance = 1_000_000, 10
+			stg.Clock = func() time.Time { tick += advance; return time.Unix(tick, 0) }
+		})
+		limited := func(maxStored int, store storage.Provider) *catalog.Service {
+			GinkgoHelper()
+			settings.MaxStored = maxStored
+			return newService(store, catalog.WithMeter(tp.MeterProvider().Meter("test")),
+				catalog.WithLogger(slog.New(slog.NewJSONHandler(logs, nil))))
+		}
+		doc := func(svc *catalog.Service, n int, mode crosscodexv1.LlmExtractionMode) *crosscodexv1.ParseCatalogResponse {
+			GinkgoHelper()
+			resp, err := importAs(svc, stg, tenantA, unstructuredNote(fmt.Sprintf("Handbook %d", n), fmt.Sprintf("Note %d.", n)), "", mode)
+			Expect(err).NotTo(HaveOccurred())
+			return resp
+		}
+		const unspecified = crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED
+		keyOf := func(resp *crosscodexv1.ParseCatalogResponse) string {
+			return "llm-extractions/" + resp.LlmExtraction.RecipeHash + ".json"
+		}
+		warnings := func() []map[string]any {
+			var out []map[string]any
+			for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+				var rec map[string]any
+				Expect(json.Unmarshal([]byte(line), &rec)).To(Succeed())
+				if rec["level"] == "WARN" {
+					out = append(out, rec)
+				}
+			}
+			return out
+		}
+
+		It("evicts the oldest record past the limit, keeps its catalog, and extracts that document again on re-import", func() {
+			svc := limited(2, stg)
+			one, two, three := doc(svc, 1, unspecified), doc(svc, 2, unspecified), doc(svc, 3, unspecified)
+
+			Expect(stg.Objects()).NotTo(HaveKey(keyOf(one)))
+			Expect(stg.Objects()).To(HaveKey(keyOf(two)))
+			Expect(stg.Objects()).To(HaveKey(keyOf(three)))
+			Expect(extractionKeys(stg)).To(HaveLen(2))
+			Expect(ms.catalogRecords).To(HaveKey(one.CatalogId))
+			Expect(ms.controlRecords).To(HaveLen(6))
+			Expect(evictionOutcomes(tp)).To(Equal(map[string]int64{"evicted": 1}))
+			Expect(warnings()).To(BeEmpty())
+
+			again := doc(svc, 1, unspecified)
+
+			Expect(again.LlmExtraction.Reused).To(BeFalse())
+			Expect(llm.CompleteRequests()).To(HaveLen(4))
+			Expect(stg.Objects()).To(HaveKey(keyOf(one)))
+			Expect(extractionKeys(stg)).To(HaveLen(2))
+		})
+
+		It("breaks a LastModified tie by key: of equal records the smaller key goes first", func() {
+			advance = 0
+			svc := limited(2, stg)
+			one, two := doc(svc, 1, unspecified), doc(svc, 2, unspecified)
+			three := doc(svc, 3, unspecified)
+
+			older := min(keyOf(one), keyOf(two))
+			newer := max(keyOf(one), keyOf(two))
+			Expect(stg.Objects()).NotTo(HaveKey(older))
+			Expect(stg.Objects()).To(HaveKey(newer))
+			Expect(stg.Objects()).To(HaveKey(keyOf(three)))
+		})
+
+		It("never evicts the record just written, even when its timestamp is the oldest", func() {
+			advance = -10
+			svc := limited(1, stg)
+			one := doc(svc, 1, unspecified)
+			two := doc(svc, 2, unspecified)
+
+			Expect(extractionKeys(stg)).To(Equal([]string{keyOf(two)}))
+			Expect(stg.Objects()).NotTo(HaveKey(keyOf(one)))
+		})
+
+		It("evicts after a REEXTRACT too, keeping the record it rewrote", func() {
+			one, two := doc(limited(2, stg), 1, unspecified), doc(limited(2, stg), 2, unspecified)
+			Expect(extractionKeys(stg)).To(HaveLen(2))
+
+			again := doc(limited(1, stg), 2, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_REEXTRACT)
+
+			Expect(again.LlmExtraction.RecipeHash).To(Equal(two.LlmExtraction.RecipeHash))
+			Expect(extractionKeys(stg)).To(Equal([]string{keyOf(two)}))
+			Expect(stg.Objects()).NotTo(HaveKey(keyOf(one)))
+		})
+
+		It("is FIFO, not LRU: reusing a record neither evicts nor refreshes it", func() {
+			svc := limited(2, stg)
+			one, two := doc(svc, 1, unspecified), doc(svc, 2, unspecified)
+
+			reused := doc(limited(1, stg), 1, unspecified)
+
+			Expect(reused.LlmExtraction.Reused).To(BeTrue())
+			Expect(extractionKeys(stg)).To(ConsistOf(keyOf(one), keyOf(two)))
+			Expect(evictionOutcomes(tp)).To(BeEmpty())
+
+			three := doc(svc, 3, unspecified)
+
+			Expect(stg.Objects()).NotTo(HaveKey(keyOf(one)))
+			Expect(extractionKeys(stg)).To(ConsistOf(keyOf(two), keyOf(three)))
+		})
+
+		It("neither deletes nor counts objects under the prefix that are not extraction records", func() {
+			ctx, err := tenant.WithTenant(context.Background(), tenantA)
+			Expect(err).NotTo(HaveOccurred())
+			foreign := []string{
+				"llm-extractions/notes.txt", "llm-extractions/" + strings.Repeat("A", 64) + ".json",
+				"llm-extractions/" + strings.Repeat("a", 63) + ".json", "llm-extractions/sub/" + strings.Repeat("a", 64) + ".json",
+			}
+			for _, k := range foreign {
+				Expect(stg.Put(ctx, k, strings.NewReader("keep"))).To(Succeed())
+			}
+			svc := limited(2, stg)
+			one, two := doc(svc, 1, unspecified), doc(svc, 2, unspecified)
+
+			Expect(evictionOutcomes(tp)).To(BeEmpty())
+			doc(svc, 3, unspecified)
+
+			Expect(stg.Objects()).NotTo(HaveKey(keyOf(one)))
+			Expect(stg.Objects()).To(HaveKey(keyOf(two)))
+			for _, k := range foreign {
+				Expect(stg.Objects()).To(HaveKeyWithValue(k, []byte("keep")))
+			}
+			Expect(evictionOutcomes(tp)).To(Equal(map[string]int64{"evicted": 1}))
+		})
+
+		It("still succeeds when listing fails: record and catalog stored, one warning, the error counted", func() {
+			stg.ListFunc = func(context.Context, string) ([]storage.ObjectMetadata, error) {
+				return nil, fmt.Errorf("list is down")
+			}
+			svc := limited(1, stg)
+			doc(svc, 1, unspecified)
+
+			two := doc(svc, 2, unspecified)
+
+			Expect(stg.Objects()).To(HaveKey(keyOf(two)))
+			Expect(ms.catalogRecords).To(HaveKey(two.CatalogId))
+			Expect(evictionOutcomes(tp)).To(Equal(map[string]int64{"error": 2}))
+			Expect(warnings()).To(HaveLen(2))
+			w := warnings()[1]
+			Expect(w["tenant"]).To(Equal(tenantA))
+			Expect(fmt.Sprint(w["error"])).To(ContainSubstring("list is down"))
+			Expect(logs.String()).NotTo(ContainSubstring("organization shall"))
+		})
+
+		It("still succeeds when a delete fails: nothing is lost, one warning per import, the error counted", func() {
+			svc := limited(2, stg)
+			one, two := doc(svc, 1, unspecified), doc(svc, 2, unspecified)
+			stg.DeleteFunc = func(context.Context, string) error { return fmt.Errorf("delete is denied") }
+
+			three := doc(svc, 3, unspecified)
+
+			Expect(extractionKeys(stg)).To(ConsistOf(keyOf(one), keyOf(two), keyOf(three)))
+			Expect(ms.catalogRecords).To(HaveKey(three.CatalogId))
+			Expect(evictionOutcomes(tp)).To(Equal(map[string]int64{"error": 1}))
+			Expect(warnings()).To(HaveLen(1))
+			Expect(fmt.Sprint(warnings()[0]["error"])).To(ContainSubstring("delete is denied"))
+			Expect(warnings()[0]["tenant"]).To(Equal(tenantA))
+		})
+
+		It("never lets one tenant's imports evict another tenant's records", func() {
+			stores := map[string]*storagetest.Fake{}
+			router := storage.NewTenantRouter(func(tenantID string) (storage.Provider, error) {
+				stores[tenantID] = &storagetest.Fake{Clock: stg.Clock}
+				return stores[tenantID], nil
+			})
+			svc := limited(1, router)
+			note := func(n int) []byte { return unstructuredNote("Handbook", fmt.Sprintf("Note %d.", n)) }
+			a, err := importAs(svc, router, tenantA, note(1), "", unspecified)
+			Expect(err).NotTo(HaveOccurred())
+			storedA := stores[tenantA].Objects()
+
+			_, err = importAs(svc, router, "tenant-2", note(1), "", unspecified)
+			Expect(err).NotTo(HaveOccurred())
+			b, err := importAs(svc, router, "tenant-2", note(2), "", unspecified)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(stores["tenant-2"].Objects()).To(HaveKey(keyOf(b)))
+			Expect(stores["tenant-2"].Objects()).NotTo(HaveKey(keyOf(a)))
+			Expect(extractionKeys(stores["tenant-2"])).To(HaveLen(1))
+			Expect(stores[tenantA].Objects()).To(Equal(storedA))
+		})
+	})
 })
+
+// unstructuredNote is unstructuredPolicy with its closing note replaced, so
+// each note makes a different document, and so a different recipe hash.
+func unstructuredNote(title, note string) []byte {
+	els := make([]map[string]any, len(policyElements))
+	for i, e := range policyElements {
+		els[i] = map[string]any{"element_id": e["element_id"], "content": e["content"]}
+	}
+	els[len(els)-1]["content"] = note
+	return withMetadataKey(asUnstructured(ingestionDoc("1.8", els...), "1.8"), "title", title)
+}
+
+// evictionOutcomes sums crosscodex.catalog.llm_extraction.evicted.total by result.
+func evictionOutcomes(tp *telemetrytest.TestProvider) map[string]int64 {
+	GinkgoHelper()
+	out := map[string]int64{}
+	m := telemetrytest.FindMetric(tp.GetMetrics(), "crosscodex.catalog.llm_extraction.evicted.total")
+	if m == nil {
+		return out
+	}
+	sum, ok := m.Data.(metricdata.Sum[int64])
+	Expect(ok).To(BeTrue())
+	for _, dp := range sum.DataPoints {
+		result, _ := dp.Attributes.Value("result")
+		out[result.AsString()] += dp.Value
+	}
+	return out
+}
 
 // mustElements is policyElements as the adapter returns them.
 func mustElements() []llmextract.Element {

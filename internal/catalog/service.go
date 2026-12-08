@@ -57,6 +57,7 @@ type Service struct {
 	retireDuration    metric.Int64Histogram
 	ingestionImport   bool
 	structuredTotal   metric.Int64Counter
+	extractionEvicted metric.Int64Counter
 	extractor         ControlExtractor
 	llmExtraction     config.LLMExtractionConfig
 	modelRevisions    map[string]string
@@ -124,6 +125,11 @@ func NewService(opts ...ServiceOption) *Service {
 		s.structuredTotal, err = s.meter.Int64Counter("crosscodex.catalog.structured.total")
 		if err != nil {
 			s.logger.Warn("failed to create structuredTotal counter", "error", err)
+		}
+
+		s.extractionEvicted, err = s.meter.Int64Counter("crosscodex.catalog.llm_extraction.evicted.total")
+		if err != nil {
+			s.logger.Warn("failed to create extractionEvicted counter", "error", err)
 		}
 	}
 

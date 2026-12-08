@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,11 +11,14 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 
 	"connectrpc.com/connect"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	crosscodexv1 "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/pkg/config"
@@ -50,6 +54,10 @@ const (
 	// by another.
 	llmExtractionKeyPrefix = "llm-extractions/"
 
+	// Results of crosscodex.catalog.llm_extraction.evicted.total.
+	evictionEvicted = "evicted"
+	evictionError   = "error"
+
 	// extractionRecordFormat versions the stored record's layout.
 	extractionRecordFormat = "crosscodex.llm-extraction-record.v1"
 
@@ -57,6 +65,10 @@ const (
 	// from every other SHA-256 and versions its layout.
 	llmCatalogHashPrefix = "crosscodex.llm-extracted.v1\n"
 )
+
+// extractionKeyPattern matches the key of an extraction record, and nothing
+// else under llmExtractionKeyPrefix: only such keys are counted or deleted.
+var extractionKeyPattern = regexp.MustCompile(`^` + llmExtractionKeyPrefix + `[0-9a-f]{64}\.json$`)
 
 // errNoCatalogName refuses an import that would store a nameless catalog: a
 // blank name shows as a blank in prompts and run status.
@@ -360,6 +372,7 @@ func (s *Service) extractControls(ctx context.Context, prov *oscal.Provenance, t
 			count(structureTierLLM, "error")
 			return nil, nil, s.internalError(ctx, "ParseCatalog", fmt.Errorf("store the LLM extraction of %q: %w", documentID, err))
 		}
+		s.evictExtractions(ctx, tenantID, key, tc.MaxStored)
 	}
 
 	items := make([]oscal.ControlItem, len(rec.Items))
@@ -390,6 +403,66 @@ func (s *Service) extractControls(ctx context.Context, prov *oscal.Provenance, t
 		"chunks", rec.Report.Chunks, "calls", calls, "unassigned_elements", rec.Report.UnassignedElements,
 		"trace_id", telemetry.TraceIDFromContext(ctx))
 	return tree, extractionReportProto(rec, reused, calls), nil
+}
+
+// evictExtractions keeps the tenant to at most limit extraction records after
+// the record under keep was written: while there are more, it deletes the
+// oldest, by LastModified then key. keep is never deleted, whatever its
+// timestamp. Only keys matching extractionKeyPattern count or go. Eviction is
+// best effort: a List or Delete failure is logged once, counted, and does not
+// fail the import, whose record and catalog are stored. The log holds the
+// tenant, counts and the storage error, never document text.
+func (s *Service) evictExtractions(ctx context.Context, tenantID, keep string, limit int) {
+	count := func(result string, n int) {
+		if s.extractionEvicted != nil && n > 0 {
+			s.extractionEvicted.Add(ctx, int64(n), metric.WithAttributes(attribute.String("result", result)))
+		}
+	}
+	listed, err := s.storage.List(ctx, llmExtractionKeyPrefix)
+	if err != nil {
+		count(evictionError, 1)
+		s.logger.WarnContext(ctx, "could not list stored LLM extractions to enforce catalog.llm_extraction.max_stored; none were evicted",
+			"tenant", tenantID, "max_stored", limit, "error", err)
+		return
+	}
+	var records []storage.ObjectMetadata
+	for _, m := range listed {
+		if extractionKeyPattern.MatchString(m.Key) {
+			records = append(records, m)
+		}
+	}
+	excess := len(records) - limit
+	if excess <= 0 {
+		return
+	}
+	slices.SortFunc(records, func(a, b storage.ObjectMetadata) int {
+		if c := cmp.Compare(a.LastModified, b.LastModified); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Key, b.Key)
+	})
+	evicted, failed := 0, 0
+	var errs []error
+	for _, m := range records {
+		if evicted+failed == excess {
+			break
+		}
+		if m.Key == keep {
+			continue
+		}
+		if err := s.storage.Delete(ctx, m.Key); err != nil {
+			failed++
+			errs = append(errs, fmt.Errorf("delete %s: %w", m.Key, err))
+			continue
+		}
+		evicted++
+	}
+	count(evictionEvicted, evicted)
+	count(evictionError, failed)
+	if failed > 0 {
+		s.logger.WarnContext(ctx, "could not evict every stored LLM extraction over catalog.llm_extraction.max_stored",
+			"tenant", tenantID, "max_stored", limit, "stored", len(records), "evicted", evicted, "failed", failed, "error", errors.Join(errs...))
+	}
 }
 
 // storedExtraction returns the stored extraction under key when mode allows

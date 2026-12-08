@@ -35,6 +35,10 @@ type Fake struct {
 	ExistsFunc func(ctx context.Context, key string) (bool, error)
 	StatFunc   func(ctx context.Context, key string) (*storage.ObjectMetadata, error)
 
+	// Clock, when set, stamps each Put's LastModified (its Unix seconds), so a
+	// spec can order, tie or reverse object ages. It defaults to time.Now.
+	Clock func() time.Time
+
 	// CloseErr is returned by Close. The provider is closed regardless.
 	CloseErr error
 
@@ -53,6 +57,13 @@ func (f *Fake) check(key string) error {
 		return storage.ErrProviderClosed
 	}
 	return storage.ValidateKey(key)
+}
+
+func (f *Fake) now() time.Time {
+	if f.Clock != nil {
+		return f.Clock()
+	}
+	return time.Now()
 }
 
 // normalize mirrors Local, which stores a key at filepath.Clean(key).
@@ -94,7 +105,7 @@ func (f *Fake) Put(ctx context.Context, key string, data io.Reader) error {
 	if f.objects == nil {
 		f.objects = make(map[string]object)
 	}
-	f.objects[normalize(key)] = object{data: buf, lastModified: time.Now().Unix()}
+	f.objects[normalize(key)] = object{data: buf, lastModified: f.now().Unix()}
 	return nil
 }
 

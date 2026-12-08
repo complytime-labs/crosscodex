@@ -97,6 +97,7 @@ catalog:
     max_controls_per_chunk: 200
     max_tokens: 4096
     temperature: 0.0
+    max_stored: 256
     concurrency: 1
     timeout: 10m
 attestation:

@@ -13,7 +13,7 @@ import (
 var _ = Describe("catalog.llm_extraction", func() {
 	defaults := config.LLMExtractionTenantConfig{
 		Enabled: true, Model: "default", ChunkChars: 4000, MaxChunks: 48, MaxControlsPerChunk: 200,
-		MaxTokens: 4096, Temperature: 0, Concurrency: 1, Timeout: 10 * time.Minute,
+		MaxTokens: 4096, Temperature: 0, MaxStored: 256, Concurrency: 1, Timeout: 10 * time.Minute,
 	}
 
 	It("defaults every field and gives an unknown tenant the global values", func() {
@@ -39,6 +39,8 @@ var _ = Describe("catalog.llm_extraction", func() {
 		Entry("max_controls_per_chunk at its maximum", "    max_controls_per_chunk: 1000\n", func(c config.LLMExtractionConfig) { Expect(c.MaxControlsPerChunk).To(Equal(1000)) }),
 		Entry("max_tokens at its minimum", "    max_tokens: 256\n", func(c config.LLMExtractionConfig) { Expect(c.MaxTokens).To(Equal(256)) }),
 		Entry("max_tokens at its maximum", "    max_tokens: 65536\n", func(c config.LLMExtractionConfig) { Expect(c.MaxTokens).To(Equal(65536)) }),
+		Entry("max_stored at its minimum", "    max_stored: 1\n", func(c config.LLMExtractionConfig) { Expect(c.MaxStored).To(Equal(1)) }),
+		Entry("max_stored at its maximum", "    max_stored: 100000\n", func(c config.LLMExtractionConfig) { Expect(c.MaxStored).To(Equal(100000)) }),
 		Entry("temperature at its maximum", "    temperature: 2\n", func(c config.LLMExtractionConfig) { Expect(c.Temperature).To(Equal(2.0)) }),
 		Entry("concurrency at its minimum", "    concurrency: 1\n", func(c config.LLMExtractionConfig) { Expect(c.Concurrency).To(Equal(1)) }),
 		Entry("concurrency at its maximum", "    concurrency: 16\n", func(c config.LLMExtractionConfig) { Expect(c.Concurrency).To(Equal(16)) }),
@@ -50,11 +52,11 @@ var _ = Describe("catalog.llm_extraction", func() {
 		It("loads an override of every overridable field, and another tenant inherits the global values", func() {
 			_, cfg, err := loadConfigFile("catalog:\n  llm_extraction:\n    max_chunks: 8\n    tenant_overrides:\n      acme-corp:\n" +
 				"        enabled: false\n        model: extractor\n        chunk_chars: 5000\n        max_chunks: 32\n" +
-				"        max_controls_per_chunk: 50\n        max_tokens: 2048\n        temperature: 0.5\n")
+				"        max_controls_per_chunk: 50\n        max_tokens: 2048\n        temperature: 0.5\n        max_stored: 10\n")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cfg.Catalog.LLMExtraction.ForTenant("acme-corp")).To(Equal(config.LLMExtractionTenantConfig{
 				Enabled: false, Model: "extractor", ChunkChars: 5000, MaxChunks: 32, MaxControlsPerChunk: 50,
-				MaxTokens: 2048, Temperature: 0.5, Concurrency: 1, Timeout: 10 * time.Minute,
+				MaxTokens: 2048, Temperature: 0.5, MaxStored: 10, Concurrency: 1, Timeout: 10 * time.Minute,
 			}))
 			other := defaults
 			other.MaxChunks = 8
@@ -142,6 +144,8 @@ var _ = Describe("catalog.llm_extraction", func() {
 			Entry("max_controls_per_chunk above 1000", func(c *config.LLMExtractionConfig) { c.MaxControlsPerChunk = 1001 }, g+"max_controls_per_chunk", g+"max_controls_per_chunk 1001", "between 1 and 1000"),
 			Entry("max_tokens below 256", func(c *config.LLMExtractionConfig) { c.MaxTokens = 255 }, g+"max_tokens", g+"max_tokens 255", "between 256 and 65536"),
 			Entry("max_tokens above 65536", func(c *config.LLMExtractionConfig) { c.MaxTokens = 65537 }, g+"max_tokens", g+"max_tokens 65537", "between 256 and 65536"),
+			Entry("max_stored of zero", func(c *config.LLMExtractionConfig) { c.MaxStored = 0 }, g+"max_stored", g+"max_stored 0", "between 1 and 100000"),
+			Entry("max_stored above 100000", func(c *config.LLMExtractionConfig) { c.MaxStored = 100001 }, g+"max_stored", g+"max_stored 100001", "between 1 and 100000"),
 			Entry("a negative temperature", func(c *config.LLMExtractionConfig) { c.Temperature = -0.1 }, g+"temperature", g+"temperature -0.1", "between 0 and 2"),
 			Entry("a temperature above 2", func(c *config.LLMExtractionConfig) { c.Temperature = 2.1 }, g+"temperature", g+"temperature 2.1", "between 0 and 2"),
 			Entry("a NaN temperature", func(c *config.LLMExtractionConfig) { c.Temperature = math.NaN() }, g+"temperature", g+"temperature NaN", "between 0 and 2"),
@@ -158,6 +162,8 @@ var _ = Describe("catalog.llm_extraction", func() {
 			Entry("an override max_controls_per_chunk above 1000", override(config.LLMExtractionOverride{MaxControlsPerChunk: intp(1001)}), o+"max_controls_per_chunk", o+"max_controls_per_chunk 1001", "between 1 and 1000"),
 			Entry("an override max_tokens below 256", override(config.LLMExtractionOverride{MaxTokens: intp(255)}), o+"max_tokens", o+"max_tokens 255", "between 256 and 65536"),
 			Entry("an override max_tokens above 65536", override(config.LLMExtractionOverride{MaxTokens: intp(65537)}), o+"max_tokens", o+"max_tokens 65537", "between 256 and 65536"),
+			Entry("an override max_stored of zero", override(config.LLMExtractionOverride{MaxStored: intp(0)}), o+"max_stored", o+"max_stored 0", "between 1 and 100000"),
+			Entry("an override max_stored above 100000", override(config.LLMExtractionOverride{MaxStored: intp(100001)}), o+"max_stored", o+"max_stored 100001", "between 1 and 100000"),
 			Entry("an override temperature above 2", override(config.LLMExtractionOverride{Temperature: fltp(2.5)}), o+"temperature", o+"temperature 2.5", "between 0 and 2"),
 			Entry("an override NaN temperature", override(config.LLMExtractionOverride{Temperature: fltp(math.NaN())}), o+"temperature", o+"temperature NaN", "between 0 and 2"),
 			Entry("an override empty model", override(config.LLMExtractionOverride{Model: strp("")}), o+"model", o+"model \"\"", "must not be empty"),
