@@ -1,0 +1,27 @@
+{
+  "RespectGitIgnore": true,
+  "Globs": [
+    "**/.cache/**",
+    "**/.git/**",
+    "**/bin/**",
+    "**/.venv/**",
+    "**/venv/**",
+    "**/__pycache__/**",
+    "**/node_modules/**",
+    "**/megalinter-reports/**",
+    "**/.pytest_cache/**",
+    "**/.ruff_cache/**",
+    "**/.test-output/**",
+    "**/.buildtmp/**",
+    "**/.superpowers/**",
+    "**/.headroom/**",
+    "**/vendor/**",
+    "**/*_test.go",
+    "**/testdata/**",
+    "**/test/tooling/**"
+  ],
+  "IgnoreRuleIds": [
+    "DS137138",
+    "DS162092"
+  ]
+}

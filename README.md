@@ -899,6 +899,8 @@ Values merge in ascending priority (last wins):
 
 ### Key Configuration Examples
 
+<!-- secretlint-disable @secretlint/secretlint-rule-database-connection-string -- the sample's database DSN comments are documentation examples with a placeholder password -->
+
 ```yaml
 # LLM Gateway
 llm:
@@ -1112,6 +1114,8 @@ synthesis:
     contested_warn: 0.20                  # Contested pairs warning threshold
     actionable_warn: 0.30                 # Actionable coverage warning threshold
 ```
+
+<!-- secretlint-enable @secretlint/secretlint-rule-database-connection-string -->
 
 #### Task retries
 

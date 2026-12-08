@@ -19,7 +19,6 @@ EXCLUDED_DIRECTORIES:
 
 # DevSkim-specific exclusions (in addition to global EXCLUDED_DIRECTORIES)
 REPOSITORY_DEVSKIM_FILTER_REGEX_EXCLUDE: '(\.test-output/|\.buildtmp/|\.superpowers/|\.headroom/|megalinter-reports/|vendor/|node_modules/)'
-REPOSITORY_DEVSKIM_ARGUMENTS: "--ignore-globs .test-output/** --ignore-globs .buildtmp/** --ignore-globs .superpowers/** --ignore-globs .headroom/**"
 
 # Use project-level golangci-lint config so local and CI lint agree.
 GO_GOLANGCI_LINT_CONFIG_FILE: .golangci.yml

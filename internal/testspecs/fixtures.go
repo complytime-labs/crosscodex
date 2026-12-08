@@ -28,7 +28,7 @@ var StandardTenantContexts = map[string]TenantFixture{
 		ErrorType:   "",
 	},
 	"max-length": {
-		TenantID:    "a123456789b123456789c123456789d123456789e123456789f1", // exactly 52 characters (maximum)
+		TenantID:    "a123456789b123456789c123456789d123456789e123456789f1", // exactly 52 characters (maximum). DevSkim: ignore DS173237 -- a tenant ID, not a key
 		DisplayName: "Maximum length valid tenant",
 		Valid:       true,
 		ErrorType:   "",
@@ -46,7 +46,7 @@ var StandardTenantContexts = map[string]TenantFixture{
 		ErrorType:   "too_short",
 	},
 	"too-long": {
-		TenantID:    "a123456789b123456789c123456789d123456789e123456789f12", // 53 characters, one past the maximum
+		TenantID:    "a123456789b123456789c123456789d123456789e123456789f12", // 53 characters, one past the maximum. DevSkim: ignore DS173237 -- a tenant ID, not a key
 		DisplayName: "Tenant ID longer than maximum length",
 		Valid:       false,
 		ErrorType:   "too_long",

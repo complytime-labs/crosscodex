@@ -35,7 +35,8 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=builder /testgrpc-server /testgrpc-server
 COPY --from=builder /go/bin/grpc-health-probe /grpc-health-probe
 
-USER nonroot
+# 65532 is distroless's nonroot user; numeric so the runtime needn't resolve it.
+USER 65532:65532
 
 EXPOSE 9090
 

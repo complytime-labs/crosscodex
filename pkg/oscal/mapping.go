@@ -196,7 +196,7 @@ func BuildMappingCollection(in MappingExport) ([]byte, error) {
 		return nil, fmt.Errorf("%w: encode document: %w", ErrMappingExport, err)
 	}
 	sum := sha256.Sum256(blank)
-	doc.MappingCollection.UUID = uuid.NewSHA1(crosscodexUUIDNamespace, sum[:]).String()
+	doc.MappingCollection.UUID = uuid.NewSHA1(crosscodexUUIDNamespace, sum[:]).String() // DevSkim: ignore DS126858 -- UUIDv5 name hash, not a security digest
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("%w: encode document: %w", ErrMappingExport, err)
@@ -224,7 +224,7 @@ func buildMapEntry(row ExportMapping) (builtMap, error) {
 		props = append(props, mapperProp("critique-outcome", row.CritiqueOutcome))
 	}
 	entry := mapEntry{
-		UUID:            uuid.NewSHA1(crosscodexUUIDNamespace, []byte("map\x00"+row.MappingID)).String(),
+		UUID:            uuid.NewSHA1(crosscodexUUIDNamespace, []byte("map\x00"+row.MappingID)).String(), // DevSkim: ignore DS126858 -- UUIDv5 name hash, not a security digest
 		Relationship:    rel.name,
 		ConfidenceScore: confidenceScore{Percentage: math.Round(row.Confidence*1e4) / 1e4},
 		Props:           &props,
@@ -242,7 +242,7 @@ func assembleMapping(jobID, direction, sourceResourceUUID, targetResourceUUID st
 			b.sourceRef+"\x00"+b.tgtRef+"\x00"+b.mappingID)
 	})
 	m := mapping{
-		UUID:           uuid.NewSHA1(crosscodexUUIDNamespace, []byte("mapping\x00"+jobID+"\x00"+direction)).String(),
+		UUID:           uuid.NewSHA1(crosscodexUUIDNamespace, []byte("mapping\x00"+jobID+"\x00"+direction)).String(), // DevSkim: ignore DS126858 -- UUIDv5 name hash, not a security digest
 		SourceResource: oscalTypes.MappingResourceReference{Type: "catalog", Href: "#" + sourceResourceUUID},
 		TargetResource: oscalTypes.MappingResourceReference{Type: "catalog", Href: "#" + targetResourceUUID},
 	}
@@ -275,7 +275,7 @@ func catalogResource(c ExportCatalog) oscalTypes.Resource {
 		props = append(props, mapperProp("version-display", c.VersionDisplay))
 	}
 	return oscalTypes.Resource{
-		UUID:  uuid.NewSHA1(crosscodexUUIDNamespace, []byte("resource\x00"+c.ID)).String(),
+		UUID:  uuid.NewSHA1(crosscodexUUIDNamespace, []byte("resource\x00"+c.ID)).String(), // DevSkim: ignore DS126858 -- UUIDv5 name hash, not a security digest
 		Title: catalogDisplay(c),
 		Props: &props,
 	}
