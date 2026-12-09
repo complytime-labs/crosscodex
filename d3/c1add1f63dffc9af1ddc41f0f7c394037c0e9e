@@ -1,0 +1,48 @@
+deploy/local_roles.sh
+  s_f81416f9e7e4f6::t_9155814008df90 1-63
+deploy/local_reviewer.sh
+  s_f81416f9e7e4f6::t_60b4b9a06eef1a 1-90
+  s_f81416f9e7e4f6::t_61c619806d5b25 91-92
+.taskfiles/deploy.yml
+  s_f81416f9e7e4f6::t_c12cfee5ec039c 169-173,622-625,629,636-637,663-665,679-685,698,701-724,729-730,733,738-739,755-758,765
+deploy/compose.local.yaml
+  s_f81416f9e7e4f6::t_d46e77544c067c 1-7
+deploy/compose.retention.yaml
+  s_f81416f9e7e4f6::t_08f1e470537dfa 1-31
+deploy/local.config.yaml
+  s_f81416f9e7e4f6::t_e5a7900ec9de07 1-20
+deploy/local_up.sh
+  s_f81416f9e7e4f6::t_dd0512268437d8 26-28,203-205
+deploy/retention.config.yaml
+  s_f81416f9e7e4f6::t_2c72e57a7bffa7 1-10
+pkg/config/config_requires_bdd_test.go
+  s_f81416f9e7e4f6::t_4784aafe638e52 6,248-294
+test/tooling/deploy-ingestion.venom.yml
+  s_f81416f9e7e4f6::t_b6400b11f78e00 17,27,36,53,61,70
+test/tooling/deploy-local.venom.yml
+  s_f81416f9e7e4f6::t_fa76d438d3e8f5 37-42,47-82
+test/tooling/lib/deploy-ingestion.sh
+  s_f81416f9e7e4f6::t_652bd534938f59 19
+test/tooling/lib/deploy-local.sh
+  s_f81416f9e7e4f6::t_e792490fb4ebdf 22,32,35-39
+test/tooling/lib/local-reviewer.sh
+  s_f81416f9e7e4f6::t_39168eb0110641 1-51
+test/tooling/local-reviewer.venom.yml
+  s_f81416f9e7e4f6::t_2f2a9a1d093cd6 1-90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d3c1add1f63dffc9af1ddc41f0f7c394037c0e9e",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

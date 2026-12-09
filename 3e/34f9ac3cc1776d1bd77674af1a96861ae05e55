@@ -1,0 +1,45 @@
+internal/testcerts/client_bdd_test.go
+  s_f81416f9e7e4f6::t_e25a1989400ae9 1-127
+internal/testcerts/client.go
+  s_f81416f9e7e4f6::t_be53ed77d8c9ec 1-169
+.taskfiles/deploy.yml
+  s_f81416f9e7e4f6::t_ad857f8b4cb299 163-168,249-253,255-260,549-551,650-651
+cmd/crosscodex/embedded.go
+  s_f81416f9e7e4f6::t_56cf38c1ada92c 71-73,88-91
+cmd/crosscodex/embedded_bdd_test.go
+  s_f81416f9e7e4f6::t_f23c672b887040 206-233
+deploy/certgen/gen.go
+  s_f81416f9e7e4f6::t_89e7c450a7a134 11,13,15-27,34-38,46,69-71,83-84,87-90,94-104,107,109-119,123-126,137-176
+internal/testcerts/attestation_keys.go
+  s_f81416f9e7e4f6::t_a0af20a164e13c 28-29,91-119
+internal/testcerts/attestation_keys_bdd_test.go
+  s_f81416f9e7e4f6::t_4255fe7a37c8e2 65-105
+internal/testcerts/ensure.go
+  s_f81416f9e7e4f6::t_120f7662485f31 25-34,50-59,71-74,114-118,121-129,187-242
+internal/testcerts/ensure_bdd_test.go
+  s_f81416f9e7e4f6::t_c1da24c8ab44da 201-216,315,396,401,408,413,418,424,434,441,463-590
+internal/testcerts/testcerts.go
+  s_f81416f9e7e4f6::t_837bb6e2c0d430 391-392
+test/tooling/cert-generators.venom.yml
+  s_f81416f9e7e4f6::t_6cf44ac4a0c20c 58,68-70,79-82,89-171
+test/tooling/certs-load-upgrade.venom.yml
+  s_f81416f9e7e4f6::t_8f314ecb1ce1d4 15
+test/tooling/lib/certs-load-upgrade.sh
+  s_f81416f9e7e4f6::t_c71f9e2524234d 6-8,25-26,100-106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3e34f9ac3cc1776d1bd77674af1a96861ae05e55",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
