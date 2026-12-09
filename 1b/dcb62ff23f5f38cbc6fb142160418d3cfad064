@@ -1,0 +1,23 @@
+docs/dev/migrations.md
+  s_f81416f9e7e4f6::t_9574b54059c719 24-25
+README.md
+  s_f81416f9e7e4f6::t_3eb7d7c47f087b 25
+docs/dev/stage-progress.md
+  s_f81416f9e7e4f6::t_56106d24a6c709 37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1bdcb62ff23f5f38cbc6fb142160418d3cfad064",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
