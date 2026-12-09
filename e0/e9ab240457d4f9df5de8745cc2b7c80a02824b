@@ -1,0 +1,21 @@
+internal/gateway/auth_interceptor.go
+  s_f81416f9e7e4f6::t_c02f6c17f43410 113-115,127-128
+internal/gateway/server_bdd_test.go
+  s_f81416f9e7e4f6::t_7b3c5ed64b8fc6 260-261
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e0e9ab240457d4f9df5de8745cc2b7c80a02824b",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
