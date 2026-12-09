@@ -1,0 +1,36 @@
+README.md
+  s_f81416f9e7e4f6::t_69352d0870aed8 39
+docs/dev/retention.md
+  s_f81416f9e7e4f6::t_f26b14725b08fd 260,262
+pkg/retention/hold.go
+  s_f81416f9e7e4f6::t_f26b14725b08fd 220
+pkg/db/retention_schema_integration_bdd_test.go
+  s_f81416f9e7e4f6::t_f26b14725b08fd 23,181,183
+pkg/db/role_check.go
+  s_f81416f9e7e4f6::t_f26b14725b08fd 48,92-101,120,144-148
+  s_f81416f9e7e4f6::t_272492b370479d 149-150
+pkg/db/migrations/001_initial_schema.up.sql
+  s_f81416f9e7e4f6::t_e28af7feae88ba 1038-1050,1052
+docs/dev/migrations.md
+  s_f81416f9e7e4f6::t_e97c846ff747b8 26,37
+pkg/db/role_check_integration_bdd_test.go
+  s_f81416f9e7e4f6::t_3f811edd8dbd27 153-163
+pkg/retention/retentiontest/doc.go
+  s_f81416f9e7e4f6::t_fc79b0d7a37582 8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1c7ae8ec233f0234e85accc92c751d8c629c523f",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": null
+    }
+  }
+}
