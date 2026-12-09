@@ -1,0 +1,25 @@
+docs/dev/design-principles.md
+  s_f81416f9e7e4f6::t_6d0c112c01eced 89
+pkg/graphdb/agedriver/cypher.go
+  s_f81416f9e7e4f6::t_e06c8c2605592b 377-378,380-405,414-418,420,424-430
+pkg/graphdb/agedriver/graphdb_bdd_test.go
+  s_f81416f9e7e4f6::t_0a21366d023aaa 1271-1315
+pkg/graphdb/agedriver/graphdb_integration_bdd_test.go
+  s_f81416f9e7e4f6::t_84e92a87a253dd 741-770
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8107fb756b1c1589e9602d3e482c3a5cb2ee7ba3",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
