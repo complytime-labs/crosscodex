@@ -1,0 +1,21 @@
+pkg/config/database_dsn_bdd_test.go
+  s_f81416f9e7e4f6::t_23ad557cdf748e 16,42-43,58-59,73-74
+pkg/config/defaults.go
+  s_f81416f9e7e4f6::t_2e4e24a0cd0a30 42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fb706f682f6f8e5a38f6b2707a59b6c5c62506f1",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
