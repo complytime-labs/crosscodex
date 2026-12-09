@@ -1,0 +1,14 @@
+cmd/crosscodexd/telemetry_wiring_bdd_test.go
+  h_df0b3bca5e796d 78,82-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e0825de93a458ed6c8053e08d1aa250d80fc3a4f",
+  "prompts": {},
+  "humans": {
+    "h_df0b3bca5e796d": {
+      "author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
