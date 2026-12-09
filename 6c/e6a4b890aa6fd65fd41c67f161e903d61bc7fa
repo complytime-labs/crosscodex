@@ -1,0 +1,19 @@
+pkg/db/migrations/006_stage_progress_waiting.down.sql
+  s_f81416f9e7e4f6::t_7f76b1f4b1eba4 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6ce6a4b890aa6fd65fd41c67f161e903d61bc7fa",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
