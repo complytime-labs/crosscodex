@@ -1,0 +1,25 @@
+README.md
+  s_f81416f9e7e4f6::t_82f51f6cbd3c2f 21-22
+cmd/crosscodex/embedded.go
+  s_f81416f9e7e4f6::t_5e878ec5937b3d 314,320
+internal/pipeline/service_bdd_test.go
+  s_f81416f9e7e4f6::t_954331b5d0ccfe 704-705,951-970,972-994
+internal/pipeline/service_impl.go
+  s_f81416f9e7e4f6::t_25334870684700 222,349-350,352,363,373-376,391-407,427
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8e504781ad7322c5cb6456436f07cdb109bf4775",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
