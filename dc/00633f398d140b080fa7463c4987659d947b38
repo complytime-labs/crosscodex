@@ -1,0 +1,114 @@
+internal/worker/fairqueue_property_test.go
+  s_f81416f9e7e4f6::t_7b5e05454db6a2 1-77,84,86-87,92,94-110,116-162
+  s_f81416f9e7e4f6::t_333fe6783d85f6 111-115
+  s_f81416f9e7e4f6::t_63a0cd3626feb2 78-83,85,88-91,93
+  s_f81416f9e7e4f6::t_3d747b85826200 163-171
+internal/worker/fairqueue.go
+  s_f81416f9e7e4f6::t_024c01473c75eb 127-141
+  s_f81416f9e7e4f6::t_13e62d8d5fc108 107-108,111-112,117-118
+  s_f81416f9e7e4f6::t_9fb45a796fd592 1-106,109-110,113-116,119-126,142-246
+internal/worker/fairshare_bdd_test.go
+  s_f81416f9e7e4f6::t_50b2d4d406db12 1-342
+  s_f81416f9e7e4f6::t_4ac39c7118c9bc 343-344
+README.md
+  s_f81416f9e7e4f6::t_58902ebd6cb3cd 1165-1166
+  s_f81416f9e7e4f6::t_b4fe9ec9259862 26,727-735
+  s_f81416f9e7e4f6::t_3eb7d7c47f087b 25
+cmd/crosscodexd/bootstrap_integration_test.go
+  s_f81416f9e7e4f6::t_710c8fb8acdf7c 213
+deploy/README.md
+  s_f81416f9e7e4f6::t_ad443117d0e2ae 190,442
+  s_f81416f9e7e4f6::t_bc9ed8d1d91a2a 189
+docs/dev/telemetry.md
+  s_f81416f9e7e4f6::t_691224e247567c 218,220-221
+internal/analysis/doc.go
+  s_f81416f9e7e4f6::t_921e45e91098fc 43-46
+internal/pipeline/pipeline_e2e_integration_test.go
+  s_f81416f9e7e4f6::t_5945f18a117a05 463-464
+internal/worker/abandon_bdd_test.go
+  s_f81416f9e7e4f6::t_2444c8b027ca11 71,264,292,329,342,362
+internal/worker/abandoned_bdd_test.go
+  s_f81416f9e7e4f6::t_0fb735a2ef769a 20
+internal/worker/doc.go
+  s_f81416f9e7e4f6::t_0ad1aa092da14f 16-55,90-91
+internal/worker/errors.go
+  s_f81416f9e7e4f6::t_31d6c06590b75b 42-50
+internal/worker/handler_bdd_test.go
+  s_f81416f9e7e4f6::t_6638ab041f3718 53-54,166-167,206-207,356-357,402,446,549
+internal/worker/inflight_bdd_test.go
+  s_f81416f9e7e4f6::t_7f3073ceaaf610 26-27,31,37,47-50,77,172,179-180,227,231
+internal/worker/options.go
+  s_f81416f9e7e4f6::t_0e91e1a36d1f0d 65-79
+internal/worker/worker.go
+  s_f81416f9e7e4f6::t_42e99e6bcb5107 15,43-46,67-71,74-75,127-134,143,147,156,164-165,172-177,189-205,207-239,260-261,292-295
+internal/worker/worker_bdd_test.go
+  s_f81416f9e7e4f6::t_80456094a2accb 73-74,110-111,204-205,226-227,268-269,314-315,352-353
+internal/worker/worker_fuzz_test.go
+  s_f81416f9e7e4f6::t_804a3f5100782d 119
+pkg/config/config_bdd_test.go
+  s_f81416f9e7e4f6::t_186954f4e4d791 3060-3114
+pkg/config/defaults.go
+  s_f81416f9e7e4f6::t_9236d066de69e7 226-227
+  s_f81416f9e7e4f6::t_2e4e24a0cd0a30 42
+pkg/config/helpers_test.go
+  s_f81416f9e7e4f6::t_08580676c76870 43
+pkg/config/types.go
+  s_f81416f9e7e4f6::t_a07a0e0c78b94c 1137-1156,1183-1192,1196-1217
+internal/analysis/collector.go
+  s_f81416f9e7e4f6::t_ecc5b25addb705 200-205,401-403
+internal/analysis/progress_bdd_test.go
+  s_f81416f9e7e4f6::t_dcc7425e58f6c6 273-362
+api/proto/crosscodex/v1/pipeline.proto
+  s_f81416f9e7e4f6::t_0e5fc441f80a40 300-309
+internal/analysis/progress.go
+  s_f81416f9e7e4f6::t_29e5ec69894cc0 8,26-29,33,53-59,96-107,121-127,204-229,253,296-298
+cmd/crosscodex/run_bdd_test.go
+  s_f81416f9e7e4f6::t_1bb45833d4ff95 427,477-538
+internal/pipeline/store_integration_test.go
+  s_f81416f9e7e4f6::t_8d8280315a9ddf 664,672,674-675,677,688-689,691
+cmd/crosscodex/run.go
+  s_f81416f9e7e4f6::t_81c7d5993c6d90 164-168
+  s_f81416f9e7e4f6::t_41705d4517836d 169-175
+internal/pipeline/store_bdd_test.go
+  s_f81416f9e7e4f6::t_aa4f0f654353b9 988,990,998-999,1041,1048-1049,1058
+internal/pipeline/service_impl.go
+  s_f81416f9e7e4f6::t_a924e7af5bc458 860-862
+internal/pipeline/store.go
+  s_f81416f9e7e4f6::t_3df444b5142c18 1174,1210,1212,1222,1228,1288,1303
+cmd/crosscodex/stageprogress.go
+  s_f81416f9e7e4f6::t_987ba2f5eaed24 14-15,24,31,35-45,47-51,76-95
+internal/pipeline/service_bdd_test.go
+  s_f81416f9e7e4f6::t_54cff5c0b36972 672,681-682,693,697
+internal/analysis/collector_bdd_test.go
+  s_f81416f9e7e4f6::t_71ee9cf0240868 856-857,859,861,863-893,897,908-909
+docs/dev/stage-progress.md
+  s_f81416f9e7e4f6::t_0310951f9b4bd5 35-36,38-45,55
+  s_f81416f9e7e4f6::t_56106d24a6c709 37
+internal/pipeline/types.go
+  s_f81416f9e7e4f6::t_41b127b9ca7a60 99-101,105
+pkg/db/migrations/006_stage_progress_waiting.down.sql
+  s_f81416f9e7e4f6::t_a4300d220acfce 2-3
+  s_f81416f9e7e4f6::t_7f76b1f4b1eba4 1
+pkg/db/migrations/006_stage_progress_waiting.up.sql
+  s_f81416f9e7e4f6::t_60553a6856b948 1-5
+docs/dev/migrations.md
+  s_f81416f9e7e4f6::t_9574b54059c719 24-25
+pkg/config/database_dsn_bdd_test.go
+  s_f81416f9e7e4f6::t_23ad557cdf748e 16,42-43,58-59,73-74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "dc00633f398d140b080fa7463c4987659d947b38",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
