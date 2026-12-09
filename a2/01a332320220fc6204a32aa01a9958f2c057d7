@@ -1,0 +1,37 @@
+README.md
+  s_f81416f9e7e4f6::t_40262565630fde 1244-1247
+cmd/crosscodex/connect.go
+  s_f81416f9e7e4f6::t_0ca6a284939e52 90-91,97,105,222,250-279,281-284
+cmd/crosscodex/connect_bdd_test.go
+  s_f81416f9e7e4f6::t_8046ff215d4724 6-7,10,18,49,55,66,70-77,80,229-319
+cmd/crosscodex/embedded_integration_bdd_test.go
+  s_f81416f9e7e4f6::t_8fec9f95ffa78a 49,297,303,618
+cmd/crosscodex/project.go
+  s_f81416f9e7e4f6::t_3e7fd56571aeb0 221
+pkg/config/cli_bdd_test.go
+  s_f81416f9e7e4f6::t_8648ed758350fa 1-46
+pkg/config/defaults.go
+  s_f81416f9e7e4f6::t_60090a64e16a27 71
+pkg/config/helpers_test.go
+  s_f81416f9e7e4f6::t_63a807a0447559 26
+pkg/config/types.go
+  s_f81416f9e7e4f6::t_876064883eec02 349-353,356-359,1576,1618
+pkg/config/validate.go
+  s_f81416f9e7e4f6::t_35785fa10055d0 50,100-107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a201a332320220fc6204a32aa01a9958f2c057d7",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
