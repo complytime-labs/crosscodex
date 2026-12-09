@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -279,6 +280,37 @@ var _ = Describe("Fake", func() {
 			Expect(fake.Close()).To(Succeed())
 			_, err := fake.Get(ctx, "a")
 			Expect(err).To(MatchError(storage.ErrProviderClosed))
+		})
+	})
+
+	Describe("Clock", func() {
+		It("stamps LastModified from the clock, so objects can tie or sort against write order", func() {
+			times := []int64{300, 100, 100}
+			fake.Clock = func() time.Time {
+				t := time.Unix(times[0], 0)
+				times = times[1:]
+				return t
+			}
+			put(ctx, fake, "a", "x")
+			put(ctx, fake, "b", "x")
+			put(ctx, fake, "c", "x")
+			metas, err := fake.List(ctx, "")
+			Expect(err).NotTo(HaveOccurred())
+			stamps := map[string]int64{}
+			for _, m := range metas {
+				stamps[m.Key] = m.LastModified
+			}
+			Expect(stamps).To(Equal(map[string]int64{"a": 300, "b": 100, "c": 100}))
+			meta, err := fake.Stat(ctx, "a")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(meta.LastModified).To(Equal(int64(300)))
+		})
+
+		It("defaults to the wall clock", func() {
+			put(ctx, fake, "a", "x")
+			meta, err := fake.Stat(ctx, "a")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(meta.LastModified).To(BeNumerically("~", time.Now().Unix(), 5))
 		})
 	})
 

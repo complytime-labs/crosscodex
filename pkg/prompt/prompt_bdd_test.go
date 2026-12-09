@@ -1209,11 +1209,12 @@ var _ = Describe("SubstitutePlaceholders (extended)", func() {
 })
 
 var _ = Describe("Embedded Defaults (extended)", func() {
-	It("loads exactly seven defaults", func() {
+	It("loads exactly eight defaults", func() {
 		specs, err := prompt.ExportLoadEmbeddedDefaults()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(specs).To(HaveLen(7))
+		Expect(specs).To(HaveLen(8))
 		Expect(specs).To(HaveKeyWithValue("critique", HaveField("Version", "1.0.0")))
+		Expect(specs).To(HaveKeyWithValue("structured-extract", HaveField("Version", "2.0.0")))
 		Expect(specs).To(HaveKey("artifacts"))
 		Expect(specs).To(HaveKey("requires"))
 		Expect(specs).To(HaveKey("relationship"))
@@ -1221,7 +1222,6 @@ var _ = Describe("Embedded Defaults (extended)", func() {
 		Expect(specs).To(HaveKey("enrichment"))
 		Expect(specs).To(HaveKey("artifact_same_as"))
 		Expect(specs).NotTo(HaveKey("section-detect"))
-		Expect(specs).NotTo(HaveKey("structured-extract"))
 	})
 })
 

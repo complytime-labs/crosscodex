@@ -19,6 +19,7 @@ import (
 	crosscodexv1 "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1/crosscodexv1connect"
 	"github.com/complytime-labs/crosscodex/pkg/catalogversion"
+	"github.com/complytime-labs/crosscodex/pkg/config"
 	"github.com/complytime-labs/crosscodex/pkg/natsbus"
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 	"github.com/complytime-labs/crosscodex/pkg/storage"
@@ -56,6 +57,10 @@ type Service struct {
 	retireDuration    metric.Int64Histogram
 	ingestionImport   bool
 	structuredTotal   metric.Int64Counter
+	extractionEvicted metric.Int64Counter
+	extractor         ControlExtractor
+	llmExtraction     config.LLMExtractionConfig
+	modelRevisions    map[string]string
 }
 
 // ServiceOption configures a Service.
@@ -64,7 +69,8 @@ type ServiceOption func(*Service)
 // NewService creates a new CatalogService with the given options.
 // Required: WithParser, WithStore, WithStorage.
 // Optional: WithAssembler, WithVectorDB, WithEmbedder, WithBus, WithRetention,
-// WithIngestionImport, WithTracer, WithMeter, WithLogger.
+// WithIngestionImport, WithControlExtractor, WithLLMExtraction, WithTracer,
+// WithMeter, WithLogger.
 func NewService(opts ...ServiceOption) *Service {
 	s := &Service{
 		logger: slog.Default(),
@@ -119,6 +125,11 @@ func NewService(opts ...ServiceOption) *Service {
 		s.structuredTotal, err = s.meter.Int64Counter("crosscodex.catalog.structured.total")
 		if err != nil {
 			s.logger.Warn("failed to create structuredTotal counter", "error", err)
+		}
+
+		s.extractionEvicted, err = s.meter.Int64Counter("crosscodex.catalog.llm_extraction.evicted.total")
+		if err != nil {
+			s.logger.Warn("failed to create extractionEvicted counter", "error", err)
 		}
 	}
 
@@ -252,6 +263,11 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
+	if _, known := crosscodexv1.LlmExtractionMode_name[int32(req.Msg.GetLlmExtractionMode())]; !known {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+			"llm_extraction_mode %d is not one of UNSPECIFIED (0), REFUSE (1) or REEXTRACT (2); send one of those", req.Msg.GetLlmExtractionMode()))
+	}
+
 	// Version arguments are validated before any storage read: they reach
 	// listings, reports and prompts.
 	slug := req.Msg.GetDocumentSlug()
@@ -344,6 +360,8 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 	var (
 		tree          *oscal.Tree
 		ingestionMeta IngestionMeta
+		// llmReport is set only when an LLM extracted the controls.
+		llmReport *crosscodexv1.LlmExtractionReport
 		// conversionReport stays nil for OSCAL: only converted output has one.
 		conversionReport *crosscodexv1.IngestionConversionReport
 	)
@@ -367,7 +385,7 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 		// Without ingestion import (ingestion.address unset) the same JSON is a
 		// caller's upload, not conversion output, and takes the default.
 		var cerr *connect.Error
-		tree, ingestionMeta, cerr = s.structureIngestion(ctx, prov, req.Msg.GetDocumentId(), req.Msg.GetIngestionMapping(), data)
+		tree, ingestionMeta, llmReport, cerr = s.structureIngestion(ctx, prov, tenantID, req.Msg, data)
 		if cerr != nil {
 			return nil, cerr
 		}
@@ -397,9 +415,7 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 	// A nameless catalog shows as a blank in prompts and run status, so it is
 	// refused here, before anything is stored.
 	if strings.TrimSpace(catalogName) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New(
-			"the document has no title and no catalog name was given, so the catalog would have no name. "+
-				"Import it again with a name (crosscodex catalog import --name \"<name>\" <file>, API field catalog_name). Nothing was stored"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, errNoCatalogName)
 	}
 	// The catalog's own version, so a crosswalk shows the exact versions it
 	// mapped. Only OSCAL documents and ingestion output naming its own
@@ -579,6 +595,7 @@ func (s *Service) ParseCatalog(ctx context.Context, req *connect.Request[crossco
 		IngestionHtmlProfile:       ingestionMeta.HTMLProfileID,
 		IngestionHtmlProfileSha256: ingestionMeta.HTMLProfileSHA256,
 		IngestionConversionReport:  conversionReport,
+		LlmExtraction:              llmReport,
 	}), nil
 }
 

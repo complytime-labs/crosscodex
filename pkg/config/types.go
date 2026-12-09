@@ -382,10 +382,10 @@ type ObservabilityMetricsConfig struct {
 
 // CatalogConfig configures how catalog content is parsed.
 //
-// Every field is global-only: there is no tenant_overrides map. Catalog
-// parsing has no tenant overrides (the parser is built once per process at
-// startup, before any tenant is known), and the values describe how catalogs
-// are encoded, which does not vary by tenant.
+// RequirementPartNames is global-only: the parser is built once per process
+// at startup, before any tenant is known, and the value describes how
+// catalogs are encoded, which does not vary by tenant. LLMExtraction has its
+// own tenant_overrides map for the fields that are tenant-overridable.
 type CatalogConfig struct {
 	// RequirementPartNames is the ordered list of OSCAL part names that hold
 	// a control's requirement text; the first name a control has wins (see
@@ -393,6 +393,9 @@ type CatalogConfig struct {
 	// name is required, and each must be an OSCAL token. Wired to
 	// oscal.WithRequirementPartNames in the daemon and the embedded service.
 	RequirementPartNames []string `yaml:"requirement_part_names" json:"requirement_part_names"`
+	// LLMExtraction configures extracting controls with an LLM from a
+	// document that has no recognisable structure.
+	LLMExtraction LLMExtractionConfig `yaml:"llm_extraction" json:"llm_extraction"`
 }
 
 // AttestationConfig configures in-toto attestation generation and verification.

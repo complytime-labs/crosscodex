@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/complytime-labs/crosscodex/pkg/llmextract"
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 	"github.com/complytime-labs/crosscodex/pkg/storage"
 )
@@ -23,8 +24,9 @@ import (
 // and its JSON Schema structured-output-v1.json. The output comes from another
 // service through object storage, so it is untrusted: AdaptIngestionOutput
 // checks every rule it relies on before building anything. Only output whose
-// elements carry roles names its controls; this server does not structure
-// role-less documents itself.
+// elements carry roles names its controls. Output that ingestion hands back
+// unstructured (schema 1.8, structure_method none) is returned as its ordered
+// layout elements, for the import path to extract controls from with an LLM.
 
 // Ingestion output schema rules this adapter is written against (schema v1).
 const (
@@ -44,13 +46,20 @@ const (
 	// a cause. Every rule here that says "at 1.7" means a minor of at least
 	// this, because the producer's schema applies its 1.7 rules to later minors.
 	droppedCauseMinor = 7
+	// unstructuredMinor is the first minor with structure_method none: a
+	// document returned as its layout, with no roles, because ingestion found
+	// no structure and the request allowed that (allow_unstructured).
+	unstructuredMinor = 8
 )
 
-// Values of metadata.structure_method (schema 1.4). A new value is a schema
-// minor bump, so any other value is rejected.
-const ingestionMethodMapping = "mapping"
+// Values of metadata.structure_method (schema 1.4; none since 1.8). A new
+// value is a schema minor bump, so any other value is rejected.
+const (
+	ingestionMethodMapping = "mapping"
+	ingestionMethodNone    = "none"
+)
 
-var ingestionStructureMethods = []string{ingestionMethodMapping, "heading", "table", "pattern"}
+var ingestionStructureMethods = []string{ingestionMethodMapping, "heading", "table", "pattern", ingestionMethodNone}
 
 // Element types defined by ingestion output schema v1. A new type is a major
 // version change, so any other value is rejected.
@@ -74,12 +83,23 @@ var (
 	// the output's identity (schema version, content hash, mapping and HTML
 	// profile); SourceItems is nil.
 	ErrRolelessIngestionOutput = errors.New("ingestion output without roles")
+	// ErrUnstructuredIngestionOutput reports schema 1.8 output whose
+	// structure_method is none: ingestion found no headings, tables or
+	// numbered lines and returned the document as its layout, so the output
+	// names no controls. The IngestionMeta returned with it is the output's
+	// identity (SchemaVersion, ContentHash, StructureMethod, HTMLProfileID,
+	// HTMLProfileSHA256), CatalogTitle, Conversion and Elements; SourceItems
+	// and CatalogVersion are unset.
+	ErrUnstructuredIngestionOutput = errors.New("ingestion output without structure")
 	// ErrInvalidConversionReport reports ingestion output whose metadata.dropped
 	// or metadata.structure.warnings breaks a rule of this adapter. It does not
 	// wrap ErrInvalidIngestionOutput. It is returned with the output's identity
 	// (ContentHash and the rest of IngestionMeta apart from SourceItems,
 	// CatalogTitle and CatalogVersion) already set.
 	ErrInvalidConversionReport = errors.New("invalid conversion report")
+	// ErrNoReproducibleContentHash reports a file whose import's content hash
+	// cannot be computed from the file alone (ContentIdentity).
+	ErrNoReproducibleContentHash = errors.New("the catalog's content hash cannot be computed from this file")
 )
 
 var (
@@ -142,7 +162,9 @@ type IngestionMeta struct {
 	// name it as their GroupID. An item under a control names it as ParentID.
 	SourceItems []oscal.ControlItem
 	// CatalogTitle is metadata.title, the catalog's name as the conversion's
-	// mapping gives it; "" when null or absent. Set only with SourceItems.
+	// mapping gives it, or the title the converter found in an unstructured
+	// document; "" when null or absent. Set only with SourceItems or
+	// Elements.
 	CatalogTitle string
 	// CatalogVersion is metadata.source.catalog_version; "" when null or
 	// absent. Set only with SourceItems.
@@ -158,17 +180,23 @@ type IngestionMeta struct {
 	MappingID     string
 	MappingSHA256 string
 	// StructureMethod is metadata.structure_method (schema 1.4 and later): how
-	// the output's structure was found, one of mapping, heading, table or
-	// pattern. "mapping" is a reviewed mapping; the others are ingestion's
-	// guess. "" for pre-1.4 output.
+	// the output's structure was found, one of mapping, heading, table,
+	// pattern or (from 1.8) none. "mapping" is a reviewed mapping; heading,
+	// table and pattern are ingestion's guess; none means it found no
+	// structure. "" for pre-1.4 output.
 	StructureMethod string
 	// HTMLProfileID and HTMLProfileSHA256 are metadata.html_profile's id and
 	// sha256; "" when the conversion applied no HTML profile.
 	HTMLProfileID     string
 	HTMLProfileSHA256 string
 	// Conversion is what the conversion left out. It is set only with
-	// SourceItems and is outside the content hash.
+	// SourceItems or Elements and is outside the content hash.
 	Conversion ConversionReport
+	// Elements are the layout elements of unstructured output, in document
+	// order: Ref is the element_id, Content the element's content (a table's
+	// is its Markdown). Set only with ErrUnstructuredIngestionOutput; both
+	// are untrusted.
+	Elements []llmextract.Element
 }
 
 // ContentLoss is the verdict on whether a conversion left out content, decided
@@ -546,7 +574,16 @@ func IsIngestionOutput(data []byte) bool {
 // CatalogVersion unset). Checks run in order: decode, schema_version,
 // structure_method, at least one element, content hash, role test, conversion
 // report, so a malformed role-less output reports its defect, not the
-// sentinel. The conversion report (metadata.dropped and
+// sentinel.
+//
+// Output whose structure_method is none (schema 1.8 and later) has no roles
+// by contract: an element with a role key is ErrInvalidIngestionOutput. Once
+// every element passes the schema v1 element rules, metadata.title is null
+// or non-blank and the conversion report is readable, it returns
+// ErrUnstructuredIngestionOutput with the output's identity, CatalogTitle,
+// Conversion and Elements.
+//
+// The conversion report (metadata.dropped and
 // metadata.structure.warnings) is checked last, for output with roles: a
 // report that breaks a rule returns ErrInvalidConversionReport together with
 // the output's identity (as for ErrRolelessIngestionOutput) and no SourceItems.
@@ -590,6 +627,9 @@ func AdaptIngestionOutput(data []byte) (IngestionMeta, error) {
 		identity.HTMLProfileID, identity.HTMLProfileSHA256 = out.HTMLProfile.ID, out.HTMLProfile.SHA256
 	}
 	hasRoles := slices.ContainsFunc(out.Elements, func(e ingestionElement) bool { return e.HasRole })
+	if identity.StructureMethod == ingestionMethodNone {
+		return adaptUnstructured(data, out, identity, minor)
+	}
 	if !hasRoles && minor >= structureMethodMinor {
 		return IngestionMeta{}, fmt.Errorf(
 			"%w: schema 1.%d output has no element with a role; every 1.%d conversion names its controls. Re-run the conversion; if it recurs, report it as an ingestion service bug",
@@ -640,6 +680,44 @@ func AdaptIngestionOutput(data []byte) (IngestionMeta, error) {
 		ErrRolelessIngestionOutput, minor)
 }
 
+// adaptUnstructured checks output whose structure_method is none and returns
+// its layout elements with ErrUnstructuredIngestionOutput (see
+// AdaptIngestionOutput). identity is the output's identity, already set.
+func adaptUnstructured(data []byte, out ingestionOutput, identity IngestionMeta, minor int) (IngestionMeta, error) {
+	sectionOf := make(map[string]int, len(out.Elements))
+	seen := make(map[string]bool, len(out.Elements))
+	elements := make([]llmextract.Element, len(out.Elements))
+	for i, e := range out.Elements {
+		if e.HasRole {
+			return IngestionMeta{}, fmt.Errorf("%w: elements[%d] has a role, but structure_method none means no element has one. Re-run the conversion; if it recurs, report it as an ingestion service bug",
+				ErrInvalidIngestionOutput, i)
+		}
+		if err := checkIngestionElement(i, e, seen, sectionOf); err != nil {
+			return IngestionMeta{}, err
+		}
+		seen[e.ElementID] = true
+		if e.Type == ingestionTypeHeading {
+			sectionOf[e.ElementID] = len(sectionOf)
+		}
+		elements[i] = llmextract.Element{Ref: e.ElementID, Content: e.Content}
+	}
+	meta := identity
+	if out.CatalogTitle != nil {
+		if strings.TrimSpace(*out.CatalogTitle) == "" {
+			return IngestionMeta{}, fmt.Errorf("%w: metadata.title is blank; it is a non-blank string or null. Re-run the conversion",
+				ErrInvalidIngestionOutput)
+		}
+		meta.CatalogTitle = *out.CatalogTitle
+	}
+	var err error
+	if meta.Conversion, err = decodeConversionReport(data, identity.StructureMethod, minor); err != nil {
+		return identity, err
+	}
+	meta.Elements = elements
+	return meta, fmt.Errorf("%w: ingestion found no headings, tables or numbered lines in the document and returned it as %d layout elements, so it names no controls",
+		ErrUnstructuredIngestionOutput, len(elements))
+}
+
 // Content identity kinds returned by ContentIdentity.
 const (
 	// ContentKindIngestion: the hash is IngestionMeta.ContentHash.
@@ -657,11 +735,19 @@ const (
 // role-less output below schema 1.4 (ErrRolelessIngestionOutput) gets its
 // adapter hash, which is the hash an earlier server imported it under, and
 // so does output whose conversion report is refused
-// (ErrInvalidConversionReport). Malformed ingestion output returns the
-// adapter's error.
+// (ErrInvalidConversionReport). Unstructured output (structure_method none)
+// returns ErrNoReproducibleContentHash: the catalog imported from it is
+// LLM-extracted, and its hash covers the extraction, which the file alone
+// cannot reproduce. Malformed ingestion output returns the adapter's error.
 func ContentIdentity(data []byte) (kind, hash string, err error) {
 	if !oscal.DetectCatalogJSON(data).IsCatalog && IsIngestionOutput(data) {
 		meta, err := AdaptIngestionOutput(data)
+		if errors.Is(err, ErrUnstructuredIngestionOutput) {
+			return "", "", fmt.Errorf("%w: this is converted output with no structure (structure_method none), whose catalog's controls an LLM extracted, "+
+				"so the catalog's content_hash covers the extraction (its recipe hash and the extracted controls), not only this file. "+
+				"Read the catalog's content_hash with 'crosscodex catalog inspect <catalog-id>'; this file's own content hash, %s, is the "+
+				"import's llm_extraction ingestion_content_hash", ErrNoReproducibleContentHash, meta.ContentHash)
+		}
 		if errors.Is(err, ErrRolelessIngestionOutput) || errors.Is(err, ErrInvalidConversionReport) {
 			return ContentKindIngestion, meta.ContentHash, nil
 		}
@@ -703,7 +789,8 @@ func checkIngestionVersion(v *string) (string, int, error) {
 
 // checkStructureMethod enforces the schema 1.4 rules for
 // metadata.structure_method: required from 1.4, forbidden below it, one of the
-// closed enum, and "mapping" exactly when metadata.source.mapping is present.
+// closed enum (none only from 1.8), and "mapping" exactly when
+// metadata.source.mapping is present.
 // Messages never echo the value.
 func checkStructureMethod(out ingestionOutput, minor int) error {
 	if minor < structureMethodMinor {
@@ -718,6 +805,9 @@ func checkStructureMethod(out ingestionOutput, minor int) error {
 	method := *out.StructureMethod
 	if !slices.Contains(ingestionStructureMethods, method) {
 		return ingestionRefRule("metadata.structure_method", "is not one of "+strings.Join(ingestionStructureMethods, ", "))
+	}
+	if method == ingestionMethodNone && minor < unstructuredMinor {
+		return ingestionRefRule("metadata.structure_method", fmt.Sprintf("is none, which schema 1.%d introduced, but the output declares schema 1.%d", unstructuredMinor, minor))
 	}
 	switch {
 	case method == ingestionMethodMapping && out.Mapping == nil:

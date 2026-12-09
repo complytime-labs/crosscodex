@@ -79,7 +79,7 @@ carries the other 106 IDs, lists the row with the cause `unreadable`, and has th
 
 The dropped entries, causes and content-loss verdict the suite expects describe the ingestion commit pinned in
 `deploy/compose.ingestion.yaml` and must be rechecked when that pin changes. At the current pin,
-`99f20593def75628143b3b8d1b40030791fd92d3` (schema 1.7), the `nist-sp800-53b-pdf` mapping reads all 54 oracle IDs
+`072506a10bb9ff327a0a6a2a64f73191efaca3fd` (schema 1.8), the `nist-sp800-53b-pdf` mapping reads all 54 oracle IDs
 of the SP 800-53B excerpt. What it leaves out is three `furniture` entries (cause `page_furniture`) and one `row`
 entry (cause `rejoin_header`): a second header row on page 1, which holds no control. Both causes are routine, so
 the import's content-loss verdict is `not_reported`. The loss excerpt above leaves out the same kinds of entry (four `furniture`, one `rejoin_header` row) and one

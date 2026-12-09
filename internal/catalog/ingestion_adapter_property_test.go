@@ -343,6 +343,56 @@ var _ = Describe("Property Specifications", Ordered, func() {
 			})
 		})
 
+		It("returns every valid role-less output under none at 1.8 or later as unstructured, elements in order, with a stable hash", func() {
+			rapid.Check(GinkgoT(), func(t *rapid.T) {
+				minor := rapid.IntRange(8, 20).Draw(t, "minor")
+				elements := validRolelessElements(t)
+				data, err := json.Marshal(map[string]any{
+					"schema_version": fmt.Sprintf("1.%d", minor),
+					"elements":       elements,
+					"metadata": map[string]any{"structure_method": "none", "dropped": []any{},
+						"structure": map[string]any{"warnings": []any{"no_structure_found"}}},
+				})
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				meta, err := catalog.AdaptIngestionOutput(data)
+				if !errors.Is(err, catalog.ErrUnstructuredIngestionOutput) || errors.Is(err, catalog.ErrInvalidIngestionOutput) {
+					t.Fatalf("valid unstructured 1.%d output: got error %v, want ErrUnstructuredIngestionOutput only", minor, err)
+				}
+				if len(meta.Elements) != len(elements) {
+					t.Fatalf("got %d elements, want %d", len(meta.Elements), len(elements))
+				}
+				for i, e := range elements {
+					if meta.Elements[i].Ref != e["element_id"] || meta.Elements[i].Content != e["content"] {
+						t.Fatalf("element %d is %+v, want ref %v content %q", i, meta.Elements[i], e["element_id"], e["content"])
+					}
+				}
+				again, err := catalog.AdaptIngestionOutput(data)
+				if !errors.Is(err, catalog.ErrUnstructuredIngestionOutput) || again.ContentHash != meta.ContentHash || !contentHashPattern.MatchString(meta.ContentHash) {
+					t.Fatalf("second call: hash %q, error %v; want the 64-hex hash %q and ErrUnstructuredIngestionOutput", again.ContentHash, err, meta.ContentHash)
+				}
+			})
+		})
+
+		It("refuses structure_method none below 1.8 as invalid", func() {
+			rapid.Check(GinkgoT(), func(t *rapid.T) {
+				minor := rapid.IntRange(0, 7).Draw(t, "minor")
+				data, err := json.Marshal(map[string]any{
+					"schema_version": fmt.Sprintf("1.%d", minor),
+					"elements":       validRolelessElements(t),
+					"metadata":       map[string]any{"structure_method": "none", "dropped": []any{}},
+				})
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				_, err = catalog.AdaptIngestionOutput(data)
+				if !errors.Is(err, catalog.ErrInvalidIngestionOutput) || errors.Is(err, catalog.ErrUnstructuredIngestionOutput) {
+					t.Fatalf("none at 1.%d: got error %v, want ErrInvalidIngestionOutput only", minor, err)
+				}
+			})
+		})
+
 		It("maps every role element of a source tree to one item, in order, that BuildTree accepts", func() {
 			const maxDepth = 4
 			rapid.Check(GinkgoT(), func(t *rapid.T) {

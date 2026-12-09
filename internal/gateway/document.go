@@ -46,12 +46,13 @@ func (s *Service) SubmitDocument(ctx context.Context, req *connect.Request[pb.Su
 	}
 
 	return s.processDocument(ctx, start, processDocumentInput{
-		convertReq:    convertReq,
-		catalogFormat: req.Msg.GetCatalogFormat(),
-		catalogName:   req.Msg.GetCatalogName(),
-		documentSlug:  req.Msg.GetDocumentSlug(),
-		versionLabel:  req.Msg.GetVersionLabel(),
-		rpcName:       "SubmitDocument",
+		convertReq:        convertReq,
+		catalogFormat:     req.Msg.GetCatalogFormat(),
+		catalogName:       req.Msg.GetCatalogName(),
+		documentSlug:      req.Msg.GetDocumentSlug(),
+		versionLabel:      req.Msg.GetVersionLabel(),
+		llmExtractionMode: req.Msg.GetLlmExtractionMode(),
+		rpcName:           "SubmitDocument",
 	})
 }
 
@@ -83,12 +84,13 @@ func ValidateIngestionMapping(mapping string) error {
 }
 
 type processDocumentInput struct {
-	convertReq    *pb.ConvertDocumentRequest
-	catalogFormat pb.CatalogFormat
-	catalogName   string
-	documentSlug  string
-	versionLabel  string
-	rpcName       string
+	convertReq        *pb.ConvertDocumentRequest
+	catalogFormat     pb.CatalogFormat
+	catalogName       string
+	documentSlug      string
+	versionLabel      string
+	llmExtractionMode pb.LlmExtractionMode
+	rpcName           string
 }
 
 func (s *Service) processDocument(ctx context.Context, start time.Time, input processDocumentInput) (*connect.Response[pb.SubmitDocumentResponse], error) {
@@ -120,9 +122,22 @@ func (s *Service) processDocument(ctx context.Context, start time.Time, input pr
 			mapping, input.catalogFormat, input.catalogFormat))
 	}
 
+	if _, known := pb.LlmExtractionMode_name[int32(input.llmExtractionMode)]; !known {
+		s.recordMetrics(ctx, input.rpcName, start, connect.CodeInvalidArgument)
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+			"llm_extraction_mode %d is not one of UNSPECIFIED (0), REFUSE (1) or REEXTRACT (2); send one of those", input.llmExtractionMode))
+	}
+
 	identity := identityFromContext(ctx)
 	tc := buildTenantContext(identity)
 	input.convertReq.TenantContext = tc
+	// Ingestion returns a document it finds no structure in, rather than
+	// failing it, only when the catalog service will extract its controls:
+	// otherwise ingestion refuses it (reason no_structure) and nothing is
+	// converted for nothing. A mapping decides the structure itself.
+	input.convertReq.AllowUnstructured = input.convertReq.GetMapping() == "" && s.llmExtraction != nil &&
+		s.llmExtraction.ForTenant(identity.TenantID).Enabled &&
+		input.llmExtractionMode != pb.LlmExtractionMode_LLM_EXTRACTION_MODE_REFUSE
 
 	// Step 1: Convert document to markdown
 	convertResp, err := s.ingestion.ConvertDocument(ctx, connect.NewRequest(input.convertReq))
@@ -146,7 +161,8 @@ func (s *Service) processDocument(ctx context.Context, start time.Time, input pr
 		DocumentSlug:  input.documentSlug,
 		VersionLabel:  input.versionLabel,
 		// The catalog service refuses converted output that names another mapping.
-		IngestionMapping: input.convertReq.GetMapping(),
+		IngestionMapping:  input.convertReq.GetMapping(),
+		LlmExtractionMode: input.llmExtractionMode,
 	}
 
 	parseResp, err := s.catalog.ParseCatalog(ctx, connect.NewRequest(parseReq))
@@ -238,6 +254,34 @@ func (s *Service) processDocument(ctx context.Context, start time.Time, input pr
 			byProducts["ingestion_dropped_causes"] = strings.Join(causes, ",")
 		}
 	}
+	// Which model and prompt found the controls, and from what: an auditor
+	// can tell a reused extraction (no call) from a fresh one, and recompute
+	// the catalog's content hash from the stored extraction it names.
+	llmReport := parseResp.Msg.GetLlmExtraction()
+	if llmReport != nil {
+		rejected := make(map[string]int32, len(llmReport.GetRejected()))
+		for reason, n := range llmReport.GetRejected() {
+			rejected[reason] = n
+		}
+		byProducts["llm_extraction"] = map[string]any{
+			"recipe_hash":             llmReport.GetRecipeHash(),
+			"ingestion_content_hash":  llmReport.GetIngestionContentHash(),
+			"prompt_name":             llmReport.GetPromptName(),
+			"prompt_version":          llmReport.GetPromptVersion(),
+			"prompt_template_sha256":  llmReport.GetPromptTemplateSha256(),
+			"model":                   llmReport.GetModel(),
+			"model_revision":          llmReport.GetModelRevision(),
+			"observed_models":         slices.Clone(llmReport.GetObservedModels()),
+			"observed_deployments":    slices.Clone(llmReport.GetObservedDeployments()),
+			"chunks":                  llmReport.GetChunks(),
+			"calls":                   llmReport.GetCalls(),
+			"controls":                llmReport.GetControls(),
+			"chunks_without_controls": llmReport.GetChunksWithoutControls(),
+			"unassigned_elements":     llmReport.GetUnassignedElements(),
+			"rejected":                rejected,
+			"reused":                  llmReport.GetReused(),
+		}
+	}
 	if err := s.attestIngest(ctx, "gateway."+input.rpcName, docID, catalogID, input.convertReq.GetContent(), byProducts); err != nil {
 		// The cause can name storage buckets, hosts or key files (CWE-209):
 		// it is logged here, once, and the caller gets a reference to it.
@@ -267,6 +311,7 @@ func (s *Service) processDocument(ctx context.Context, start time.Time, input pr
 		ChangeReport:              parseResp.Msg.GetChangeReport(),
 		IngestionStructureMethod:  structureMethod,
 		IngestionConversionReport: report,
+		LlmExtraction:             llmReport,
 	}), nil
 }
 

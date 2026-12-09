@@ -210,6 +210,26 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 		Entry("an inline 1.3 output naming the requested mapping", canaryRoleless("1.3", true), "canary-mapping", 3),
 	)
 
+	It("refuses unstructured 1.8 output without an extractor, without echoing it, stores nothing and counts it", func() {
+		seed()
+		cats, ctrls, conts := snapshot()
+		tp, err := telemetrytest.NewTestProvider()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+		bus := &natsbustest.Fake{}
+
+		_, err = parseWith(newService(catalog.WithMeter(tp.MeterProvider().Meter("test")), catalog.WithBus(bus)),
+			asUnstructured(canaryRoleless("1.8", false), "1.8"), "")
+
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+		Expect(err).To(MatchError(And(ContainSubstring("no recognisable structure"), ContainSubstring("no LLM client"),
+			ContainSubstring("--mapping"), ContainSubstring("Nothing was stored"))))
+		Expect(err).NotTo(MatchError(Or(ContainSubstring("CANARY-CONTENT"), ContainSubstring("CANARY-TITLE"))))
+		expectUnchanged(cats, ctrls, conts)
+		Expect(bus.Published()).To(BeEmpty())
+		Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"llm_extract", "disabled"}: 1}))
+	})
+
 	It("refuses malformed role-less output as an internal error without echoing it, stores nothing and counts it", func() {
 		seed()
 		cats, ctrls, conts := snapshot()

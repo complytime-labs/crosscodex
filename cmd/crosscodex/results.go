@@ -87,8 +87,16 @@ func newResultsSummaryCmd(state *cliState) *cobra.Command {
 						fmt.Fprintf(w, "  %-20s %d\n", relType, counts[relType])
 					}
 					if len(mappings) == 0 {
-						fmt.Fprintf(w, "\nNo mappings. A job produces mappings only if the relationship analyzer was "+
-							"enabled on the daemon; see which analyzers the job ran with \"crosscodex run status %s\".\n", jobID)
+						// Zero is a result too: the job may have judged every pair
+						// and found no relationship, so say how to tell which.
+						look := fmt.Sprintf("\"crosscodex results summary %s --include-non-viable\" counts the pairs synthesis "+
+							"rejected, and \"--stage analyzer\" the analyzer's verdicts before synthesis", jobID)
+						if req.GetStage() == pb.MappingStage_MAPPING_STAGE_ANALYZER {
+							look = fmt.Sprintf("\"crosscodex results candidates %s\" lists the pairs the job compared", jobID)
+						}
+						fmt.Fprintf(w, "\nNo mappings. Either the job found no relationship between these catalogs' controls, or it ran "+
+							"without the relationship analyzer: \"crosscodex run status %s\" lists the analyzers it ran and how many "+
+							"pairs each judged. To see what was judged and left out, %s.\n", jobID, look)
 					}
 				},
 				map[string]any{

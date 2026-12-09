@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	connect "connectrpc.com/connect"
@@ -33,6 +35,44 @@ const (
 	outcomeError     = "error"     // RPC, URI resolution or storage failure
 )
 
+// errorReasonDetail and errorReasonTrailer carry ingestion's machine-readable
+// reason for an INVALID_ARGUMENT: the key in a failed Document's Error.details,
+// and the gRPC trailer on a refused ConvertDocument call.
+const (
+	errorReasonDetail  = "reason"
+	errorReasonTrailer = "x-error-reason"
+)
+
+// adviceByReason maps each reason ingestion may send to the advice for the
+// caller. "{mapping}" is replaced by the request's mapping, quoted.
+var adviceByReason = map[string]string{
+	"unsupported_format":        "the file's detected type is not one the service accepts (PDF, DOCX, HTML or plain text; JSON, CSV or XLSX only with --mapping <id>)",
+	"unreadable_document":       "the file is damaged or could not be parsed; export it again from its source and import that",
+	"source_url_refused":        "the source URL is not one the service may fetch, or it did not return the document; upload the file instead",
+	"hash_mismatch":             "the content does not match its declared SHA-256; send the file again",
+	"mapping_unknown":           "mapping {mapping} is not registered on the ingestion server; ask an operator for the registered IDs",
+	"mapping_format_mismatch":   "mapping {mapping} reads a different file type than this file; pick the mapping for this file type",
+	"mapping_no_fit":            "the file's layout does not fit mapping {mapping}; check that it is the document the mapping was written for, or import it with the mapping that fits",
+	"structured_source_invalid": "the structured source is malformed or exceeds the service's limits for structured sources",
+	"structured_needs_mapping":  "JSON, CSV and XLSX sources must be imported with --mapping <id> (API field ingestion_mapping); ask an operator for the registered IDs",
+	"repeated_ids":              "the controls guessed from the document repeat an identifier; import it with a document mapping (--mapping <id>)",
+	"no_structure": "no controls were found: the document has no headings, tables or numbered lines the service recognises, and LLM extraction was not used for this import " +
+		"(catalog.llm_extraction.enabled is false for this tenant, or the import asked to refuse it). Ask an operator to enable it, import without --no-llm-extraction, " +
+		"or import with a document mapping (--mapping <id>)",
+	"no_content": "the document contains no text (a scanned image without OCR text converts to nothing)",
+}
+
+// reasonAdvice returns the advice for reason, and false when reason is absent
+// or not in the table (for example from a newer ingestion service). The reason
+// is untrusted: it is only a lookup key and is never printed.
+func reasonAdvice(reason, mapping string) (string, bool) {
+	advice, ok := adviceByReason[reason]
+	if !ok {
+		return "", false
+	}
+	return strings.ReplaceAll(advice, "{mapping}", strconv.Quote(mapping)), true
+}
+
 // IngestionClient converts documents through the crosscodex-ingestion
 // (Docling) service. It implements gateway.IngestionBackend.
 //
@@ -41,9 +81,11 @@ const (
 // (Internal, Unavailable or DeadlineExceeded), so that text never reaches the
 // caller (CWE-209). Only refusals this client makes itself, with its own
 // message, use caller-actionable codes. Some follow ingestion's own
-// classification: ingestion refusing a mapped request (InvalidArgument), and a
-// conversion FAILED with ERROR_CODE_INVALID_ARGUMENT (InvalidArgument: a format
-// error, or a mapping missing or not fitting the file) or
+// classification: ingestion refusing a request as invalid (InvalidArgument, when
+// it names a known reason in the x-error-reason trailer or a mapping was given),
+// and a conversion FAILED with ERROR_CODE_INVALID_ARGUMENT (InvalidArgument; the
+// advice follows Error.details["reason"], or is generic when that is absent or
+// unknown) or
 // ERROR_CODE_RESOURCE_EXHAUSTED (ResourceExhausted: a page, output, CPU or time
 // limit). The client then logs ingestion's text once, under an error reference
 // the message gives.
@@ -175,19 +217,38 @@ func (c *IngestionClient) convert(ctx context.Context, span trace.Span, msg *pb.
 		Source:        src,
 		Metadata:      msg.GetMetadata(),
 		Mapping:       msg.GetMapping(),
+		// The gateway sets it only when the catalog service will extract the
+		// controls of a document returned without structure.
+		AllowUnstructured: msg.GetAllowUnstructured(),
 	}))
 	if err != nil {
 		// The caller can fix this one, so it keeps a caller-actionable code;
 		// ingestion's text, which may describe the server, goes only to the log.
-		if mapping := msg.GetMapping(); mapping != "" && connect.CodeOf(err) == connect.CodeInvalidArgument {
-			ref := rpcserver.NewErrorReference()
-			c.logger.WarnContext(ctx, "ingestion refused a mapped conversion request", "error_ref", ref,
-				"trace_id", rpcserver.LocalTraceID(ctx), "tenant", tenantID, "mapping", mapping, "error", err)
-			return "", outcomeRejected, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
-				"the ingestion service refused the request (mapping %q) as invalid. If the mapping ID is not registered on the "+
-					"ingestion server, ask an operator for the registered IDs (crosscodex-ingestion README \"Structured sources\"); "+
-					"its reason is in the server log under error reference %s",
-				mapping, ref))
+		if connect.CodeOf(err) == connect.CodeInvalidArgument {
+			mapping := msg.GetMapping()
+			var connectErr *connect.Error
+			reason := ""
+			if errors.As(err, &connectErr) {
+				reason = connectErr.Meta().Get(errorReasonTrailer)
+			}
+			if advice, known := reasonAdvice(reason, mapping); known {
+				ref := rpcserver.NewErrorReference()
+				c.logger.WarnContext(ctx, "ingestion refused a conversion request", "error_ref", ref,
+					"trace_id", rpcserver.LocalTraceID(ctx), "tenant", tenantID, "mapping", mapping, "reason", reason, "error", err)
+				return "", outcomeRejected, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+					"the ingestion service refused the request as invalid: %s. Its reason is in the server log under error reference %s",
+					advice, ref))
+			}
+			if mapping != "" {
+				ref := rpcserver.NewErrorReference()
+				c.logger.WarnContext(ctx, "ingestion refused a mapped conversion request", "error_ref", ref,
+					"trace_id", rpcserver.LocalTraceID(ctx), "tenant", tenantID, "mapping", mapping, "error", err)
+				return "", outcomeRejected, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+					"the ingestion service refused the request (mapping %q) as invalid. If the mapping ID is not registered on the "+
+						"ingestion server, ask an operator for the registered IDs (crosscodex-ingestion README \"Structured sources\"); "+
+						"its reason is in the server log under error reference %s",
+					mapping, ref))
+			}
 		}
 		outcome, err := c.rpcFailure(ctx, convCtx, "ConvertDocument", "", err)
 		return "", outcome, err
@@ -224,23 +285,27 @@ func (c *IngestionClient) convert(ctx context.Context, span trace.Span, msg *pb.
 			// goes only to the log (CWE-209).
 			ingErr := got.Msg.GetDocument().GetError()
 			var code connect.Code
-			var problem, advice string
+			var problem, advice, reason string
 			switch ingErr.GetCode() {
 			case pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT:
-				// Ingestion uses this one code for every input problem (format,
-				// malformed structured data, structured-source limits, missing or
-				// ill-fitting mapping), so the advice names the candidates rather
-				// than guessing one.
+				// Ingestion uses this one code for every input problem; its
+				// machine-readable reason picks the advice. An absent or unknown
+				// reason (an older ingestion service) gets advice naming the
+				// candidates rather than guessing one.
 				code, problem = connect.CodeInvalidArgument, "as invalid input"
-				advice = "the file may be damaged or in a format the service does not accept, or it is a JSON, CSV or XLSX " +
-					"structured source, which must be imported with --mapping <id> (API field ingestion_mapping), the ID of a " +
-					"mapping registered on the ingestion server; ask an operator for the registered IDs " +
-					"(crosscodex-ingestion README \"Structured sources\"), or no controls were found in a document, which " +
-					"needs a document mapping, named with --mapping the same way (crosscodex-ingestion README \"Document mappings\")"
-				if mapping := msg.GetMapping(); mapping != "" {
-					advice = fmt.Sprintf("the file may not fit mapping %q (its format or layout), be malformed, or exceed the "+
-						"service's limits for structured sources; check the file, or import it with the mapping that fits it "+
-						"(ask an operator for the registered IDs, crosscodex-ingestion README \"Structured sources\" and \"Document mappings\")", mapping)
+				reason = ingErr.GetDetails()[errorReasonDetail]
+				var known bool
+				if advice, known = reasonAdvice(reason, msg.GetMapping()); !known {
+					advice = "the file may be damaged or in a format the service does not accept, or it is a JSON, CSV or XLSX " +
+						"structured source, which must be imported with --mapping <id> (API field ingestion_mapping), the ID of a " +
+						"mapping registered on the ingestion server; ask an operator for the registered IDs " +
+						"(crosscodex-ingestion README \"Structured sources\"), or no controls were found in a document, which " +
+						"needs a document mapping, named with --mapping the same way (crosscodex-ingestion README \"Document mappings\")"
+					if mapping := msg.GetMapping(); mapping != "" {
+						advice = fmt.Sprintf("the file may not fit mapping %q (its format or layout), be malformed, or exceed the "+
+							"service's limits for structured sources; check the file, or import it with the mapping that fits it "+
+							"(ask an operator for the registered IDs, crosscodex-ingestion README \"Structured sources\" and \"Document mappings\")", mapping)
+					}
 				}
 			case pb.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED:
 				code, problem = connect.CodeResourceExhausted, "for exceeding a conversion limit"
@@ -260,7 +325,7 @@ func (c *IngestionClient) convert(ctx context.Context, span trace.Span, msg *pb.
 			ref := rpcserver.NewErrorReference()
 			c.logger.WarnContext(ctx, "ingestion rejected a document", "error_ref", ref,
 				"trace_id", rpcserver.LocalTraceID(ctx), "tenant", tenantID, "document_id", docID,
-				"mapping", msg.GetMapping(), "ingestion_code", ingErr.GetCode().String(), "error", ingErr.GetMessage())
+				"mapping", msg.GetMapping(), "ingestion_code", ingErr.GetCode().String(), "reason", reason, "error", ingErr.GetMessage())
 			return "", outcomeRejected, connect.NewError(code, fmt.Errorf(
 				"the ingestion service rejected document %q %s: %s. Its reason is in the server log under error reference %s",
 				docID, problem, advice, ref))

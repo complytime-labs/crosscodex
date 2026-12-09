@@ -559,4 +559,81 @@ var _ = Describe("Property Specifications", Ordered, func() {
 			})
 		})
 	})
+
+	Describe("LLMExtractionConfig", func() {
+		// draw returns a config with every field drawn from a range that
+		// spans each bound, so valid and invalid values both occur.
+		draw := func(t *rapid.T, label string) config.LLMExtractionConfig {
+			return config.LLMExtractionConfig{
+				Enabled:             rapid.Bool().Draw(t, label+"enabled"),
+				Model:               rapid.SampledFrom([]string{"", "default", "extractor"}).Draw(t, label+"model"),
+				ChunkChars:          rapid.IntRange(0, 120000).Draw(t, label+"chunk"),
+				MaxChunks:           rapid.IntRange(0, 250).Draw(t, label+"chunks"),
+				MaxControlsPerChunk: rapid.IntRange(0, 1200).Draw(t, label+"controls"),
+				MaxTokens:           rapid.IntRange(0, 70000).Draw(t, label+"tokens"),
+				Temperature:         rapid.Float64Range(-1, 3).Draw(t, label+"temp"),
+				MaxStored:           rapid.IntRange(0, 120000).Draw(t, label+"stored"),
+				Concurrency:         rapid.IntRange(0, 20).Draw(t, label+"conc"),
+				Timeout:             time.Duration(rapid.Int64Range(0, int64(3*time.Hour)).Draw(t, label+"timeout")),
+			}
+		}
+		inRange := func(c config.LLMExtractionConfig) bool {
+			return c.Model != "" &&
+				c.ChunkChars >= 1000 && c.ChunkChars <= 100000 &&
+				c.MaxChunks >= 1 && c.MaxChunks <= 200 &&
+				c.MaxControlsPerChunk >= 1 && c.MaxControlsPerChunk <= 1000 &&
+				c.MaxTokens >= 256 && c.MaxTokens <= 65536 &&
+				c.MaxStored >= 1 && c.MaxStored <= 100000 &&
+				c.Temperature >= 0 && c.Temperature <= 2 &&
+				c.Concurrency >= 1 && c.Concurrency <= 16 &&
+				c.Timeout >= 10*time.Second && c.Timeout <= 2*time.Hour
+		}
+
+		It("is valid exactly when every field is in range", func() {
+			rapid.Check(GinkgoT(), func(t *rapid.T) {
+				c := draw(t, "")
+				cfg := validConfig()
+				cfg.Catalog.LLMExtraction = c
+				if err := config.ExportValidateConfig(cfg); (err == nil) != inRange(c) {
+					t.Fatalf("in range = %v but validation returned %v for %+v", inRange(c), err, c)
+				}
+			})
+		})
+
+		It("resolves an unknown tenant to the global values and an override field to its own value", func() {
+			rapid.Check(GinkgoT(), func(t *rapid.T) {
+				c := draw(t, "")
+				chunks := rapid.IntRange(1, 200).Draw(t, "override chunks")
+				c.TenantOverrides = map[string]config.LLMExtractionOverride{"acme-corp": {MaxChunks: &chunks}}
+				global := c.ForTenant("other-tenant")
+				if global.MaxChunks != c.MaxChunks || global.ChunkChars != c.ChunkChars || global.Concurrency != c.Concurrency || global.Timeout != c.Timeout {
+					t.Fatalf("unknown tenant did not get the global values: %+v", global)
+				}
+				own := c.ForTenant("acme-corp")
+				if own.MaxChunks != chunks || own.ChunkChars != c.ChunkChars || own.Enabled != c.Enabled {
+					t.Fatalf("override resolved wrongly: %+v", own)
+				}
+			})
+		})
+
+		It("EnabledForAny is true exactly when the global flag or one override enables it", func() {
+			rapid.Check(GinkgoT(), func(t *rapid.T) {
+				c := config.LLMExtractionConfig{Enabled: rapid.Bool().Draw(t, "global")}
+				want := c.Enabled
+				c.TenantOverrides = map[string]config.LLMExtractionOverride{}
+				for i, state := range rapid.SliceOfN(rapid.IntRange(0, 2), 0, 5).Draw(t, "states") {
+					var o config.LLMExtractionOverride
+					if state > 0 {
+						on := state == 2
+						o.Enabled = &on
+						want = want || on
+					}
+					c.TenantOverrides[string(rune('a'+i))+"-corp"] = o
+				}
+				if got := c.EnabledForAny(); got != want {
+					t.Fatalf("EnabledForAny() = %v, want %v for %+v", got, want, c)
+				}
+			})
+		})
+	})
 })

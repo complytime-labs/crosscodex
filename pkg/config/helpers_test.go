@@ -41,7 +41,10 @@ func validConfig() *config.Config {
 		Ingestion: config.IngestionConfig{PollInterval: 2 * time.Second, ConvertTimeout: 10 * time.Minute, MaxDocumentBytes: 50 << 20},
 		Worker:    config.WorkerConfig{MaxAbandonedCollections: 10000, MaxInFlight: 1},
 		Graph:     config.GraphConfig{MaxBulkEdges: config.DefaultGraphMaxBulkEdges, MaxSimilarityCatalogs: config.DefaultGraphMaxSimilarityCatalogs, MaxSimilarityLimit: config.DefaultGraphMaxSimilarityLimit},
-		Catalog:   config.CatalogConfig{RequirementPartNames: []string{"statement"}},
+		Catalog: config.CatalogConfig{RequirementPartNames: []string{"statement"}, LLMExtraction: config.LLMExtractionConfig{
+			Enabled: true, Model: "default", ChunkChars: 12000, MaxChunks: 16, MaxControlsPerChunk: 200,
+			MaxTokens: 4096, MaxStored: 256, Concurrency: 4, Timeout: 10 * time.Minute,
+		}},
 		Analysis: config.AnalysisConfig{
 			Engine:               config.EngineConfig{TaskTimeout: 5 * time.Minute, SuccessTimeout: 5 * time.Minute, MaxRetries: 3, RetryBackoff: time.Second, ProgressFlushInterval: 10 * time.Second},
 			Classification:       config.ClassificationConfig{Enabled: true, MaxTextLength: 2000, MaxTokens: 20},
