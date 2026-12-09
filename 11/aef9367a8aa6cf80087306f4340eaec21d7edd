@@ -1,0 +1,24 @@
+cmd/crosscodex/results.go
+  s_f81416f9e7e4f6::t_722a08e6c47a7b 885-889
+README.md
+  s_f81416f9e7e4f6::t_44ee87ca2b5af4 20
+  s_f81416f9e7e4f6::t_3d9d3a70f1872b 19
+api/proto/crosscodex/v1/graph.proto
+  s_f81416f9e7e4f6::t_03f42d4116eabc 200-202,266
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "11aef9367a8aa6cf80087306f4340eaec21d7edd",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
