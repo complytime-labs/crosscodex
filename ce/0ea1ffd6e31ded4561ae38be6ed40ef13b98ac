@@ -1,0 +1,25 @@
+README.md
+  s_f81416f9e7e4f6::t_ebf245c54bba2b 19-24
+deploy/.env.example
+  s_f81416f9e7e4f6::t_624744298258ba 59-66
+deploy/README.md
+  s_f81416f9e7e4f6::t_0dc262797a44b3 70,72-73,75-79,86,278,325-348,647-655,730
+docs/dev/design-principles.md
+  s_f81416f9e7e4f6::t_9f65014897fa1d 327-336
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ce0ea1ffd6e31ded4561ae38be6ed40ef13b98ac",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
