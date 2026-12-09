@@ -1,0 +1,26 @@
+cmd/crosscodex/catalog.go
+  s_f81416f9e7e4f6::t_4f377b74f1f95a 757
+  s_f81416f9e7e4f6::t_5454749eebd945 784-797
+  s_f81416f9e7e4f6::t_6f32ffa256e37f 709-713
+  s_f81416f9e7e4f6::t_69a00f6a4dbbf1 18
+README.md
+  s_f81416f9e7e4f6::t_9af7c1716e187e 19-20,641-642
+cmd/crosscodex/catalog_import_bdd_test.go
+  s_f81416f9e7e4f6::t_37f285e590099c 13,864-914
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "952d4d9d7dd0b8e045206ed376099e517229e36b",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
