@@ -1,0 +1,61 @@
+README.md
+  s_f81416f9e7e4f6::t_81dc1a3f6b0ebb 19-20,567,1176
+api/proto/crosscodex/v1/catalog.proto
+  s_f81416f9e7e4f6::t_b59c0c8c7bc404 133-135,168-171
+cmd/crosscodex/catalog.go
+  s_f81416f9e7e4f6::t_78bffce000f842 355,372,495-498,500,506
+cmd/crosscodex/catalog_import_llm_bdd_test.go
+  s_f81416f9e7e4f6::t_951311523415df 74-78,91-96,132
+docs/dev/service-runtime.md
+  s_f81416f9e7e4f6::t_5b740ad445c745 243
+docs/dev/telemetry.md
+  s_f81416f9e7e4f6::t_b574d918ae94aa 189-190
+internal/catalog/llm_extraction.go
+  s_f81416f9e7e4f6::t_ffab9b6ba36dfd 338,357,360,405,407,500-504,510,516,527,534,543,545,551,556,560,585,588,592-594,603
+internal/catalog/llm_extraction_bdd_test.go
+  s_f81416f9e7e4f6::t_6a2025ad576497 384,420-456
+internal/gateway/document.go
+  s_f81416f9e7e4f6::t_4feaf3ddf21b2e 278
+internal/gateway/llm_extraction_bdd_test.go
+  s_f81416f9e7e4f6::t_fd452a59c5e666 101,131
+pkg/config/config_property_test.go
+  s_f81416f9e7e4f6::t_fc3bec957162ba 576,588
+pkg/config/defaults.go
+  s_f81416f9e7e4f6::t_0bb657e9c2c45b 101
+pkg/config/llm_extraction.go
+  s_f81416f9e7e4f6::t_cc0cbefd506c40 62-72,97,111,123,150-152,195-196
+pkg/config/llm_extraction_bdd_test.go
+  s_f81416f9e7e4f6::t_e32e8bf4b9f982 16,49,56,60,157-158,172
+pkg/llmextract/doc.go
+  s_f81416f9e7e4f6::t_158a2a0cc7314a 27-30
+pkg/llmextract/extract_bdd_test.go
+  s_f81416f9e7e4f6::t_17731c8fdd6a50 300,398-437,465-516
+pkg/llmextract/extractor.go
+  s_f81416f9e7e4f6::t_dded88f8b8feb4 61,70-71,85-86,157-159,174,188-192,256,262,292-294,311,319-327,331,405
+pkg/llmextract/llmextract_property_test.go
+  s_f81416f9e7e4f6::t_2e6b0cc6743bd2 10,256-308
+pkg/llmextract/recipe.go
+  s_f81416f9e7e4f6::t_d2ce20c0bf44e4 20-21
+pkg/llmextract/recipe_bdd_test.go
+  s_f81416f9e7e4f6::t_6edf6f504e4d1d 70
+pkg/llmextract/telemetry_bdd_test.go
+  s_f81416f9e7e4f6::t_ef0062bafa7d02 97-119
+pkg/llmextract/types.go
+  s_f81416f9e7e4f6::t_1e64f121fadd88 108-113,153-155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "670421a4b4df401f9090f350be8795524b640400",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
