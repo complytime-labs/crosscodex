@@ -1,0 +1,67 @@
+internal/analysis/collector.go
+  s_f81416f9e7e4f6::t_ecc5b25addb705 200-205,401-403
+internal/analysis/progress_bdd_test.go
+  s_f81416f9e7e4f6::t_dcc7425e58f6c6 273-362
+pkg/db/role_check_integration_bdd_test.go
+  s_f81416f9e7e4f6::t_0427655424f4d3 38
+api/proto/crosscodex/v1/pipeline.proto
+  s_f81416f9e7e4f6::t_0e5fc441f80a40 300-309
+internal/analysis/progress.go
+  s_f81416f9e7e4f6::t_29e5ec69894cc0 8,26-29,33,53-59,96-107,121-127,204-229,253,296-298
+cmd/crosscodex/run_bdd_test.go
+  s_f81416f9e7e4f6::t_1bb45833d4ff95 427,477-538
+internal/pipeline/store_integration_test.go
+  s_f81416f9e7e4f6::t_8d8280315a9ddf 664,672,674-675,677,688-689,691
+deploy/README.md
+  s_f81416f9e7e4f6::t_bc9ed8d1d91a2a 189
+cmd/crosscodex/run.go
+  s_f81416f9e7e4f6::t_81c7d5993c6d90 164-168
+  s_f81416f9e7e4f6::t_41705d4517836d 169-175
+internal/pipeline/store_bdd_test.go
+  s_f81416f9e7e4f6::t_aa4f0f654353b9 988,990,998-999,1041,1048-1049,1058
+internal/pipeline/service_impl.go
+  s_f81416f9e7e4f6::t_a924e7af5bc458 860-862
+internal/pipeline/store.go
+  s_f81416f9e7e4f6::t_3df444b5142c18 1174,1210,1212,1222,1228,1288,1303
+cmd/crosscodex/stageprogress.go
+  s_f81416f9e7e4f6::t_987ba2f5eaed24 14-15,24,31,35-45,47-51,76-95
+internal/pipeline/service_bdd_test.go
+  s_f81416f9e7e4f6::t_54cff5c0b36972 672,681-682,693,697
+internal/analysis/collector_bdd_test.go
+  s_f81416f9e7e4f6::t_71ee9cf0240868 856-857,859,861,863-893,897,908-909
+docs/dev/stage-progress.md
+  s_f81416f9e7e4f6::t_0310951f9b4bd5 35-36,38-45,55
+  s_f81416f9e7e4f6::t_56106d24a6c709 37
+README.md
+  s_f81416f9e7e4f6::t_b4fe9ec9259862 26,727-735
+  s_f81416f9e7e4f6::t_3eb7d7c47f087b 25
+internal/pipeline/types.go
+  s_f81416f9e7e4f6::t_41b127b9ca7a60 99-101,105
+pkg/db/migrations/006_stage_progress_waiting.down.sql
+  s_f81416f9e7e4f6::t_a4300d220acfce 2-3
+  s_f81416f9e7e4f6::t_7f76b1f4b1eba4 1
+pkg/db/migrations/006_stage_progress_waiting.up.sql
+  s_f81416f9e7e4f6::t_60553a6856b948 1-5
+docs/dev/migrations.md
+  s_f81416f9e7e4f6::t_9574b54059c719 24-25
+pkg/config/database_dsn_bdd_test.go
+  s_f81416f9e7e4f6::t_23ad557cdf748e 16,42-43,58-59,73-74
+pkg/config/defaults.go
+  s_f81416f9e7e4f6::t_2e4e24a0cd0a30 42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a036f5e787b7f24585b0909440380ec95c7a9339",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

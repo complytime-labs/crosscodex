@@ -1,0 +1,34 @@
+README.md
+  s_f81416f9e7e4f6::t_ebf245c54bba2b 27-32
+deploy/.env.example
+  s_f81416f9e7e4f6::t_624744298258ba 59-66
+deploy/README.md
+  s_f81416f9e7e4f6::t_0dc262797a44b3 70,72-73,75-79,86,280,327-350,650-658,733
+docs/dev/design-principles.md
+  s_f81416f9e7e4f6::t_9f65014897fa1d 331-340
+docs/dev/stage-progress.md
+  s_f81416f9e7e4f6::t_457cc1b9d09eb3 54
+cmd/crosscodexd/telemetry_wiring_bdd_test.go
+  h_df0b3bca5e796d 78,82-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "94ead6b6f82f5fdcf8f778e220bb794a3087a058",
+  "prompts": {},
+  "humans": {
+    "h_df0b3bca5e796d": {
+      "author": "LLM (riotbox) <llm@riotbox>"
+    }
+  },
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
