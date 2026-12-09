@@ -1,0 +1,23 @@
+docs/dev/feedback.md
+  s_f81416f9e7e4f6::t_421059a444660e 73
+internal/feedback/determine.go
+  s_f81416f9e7e4f6::t_54495090a8c676 120-121,154-156
+internal/feedback/determine_bdd_test.go
+  s_f81416f9e7e4f6::t_b28f6f2594d700 308,333-334
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "320b4346495e1fb4d1b469494d419255f23ce22f",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
