@@ -1,0 +1,19 @@
+docs/dev/stage-progress.md
+  s_f81416f9e7e4f6::t_457cc1b9d09eb3 54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "820e6f4e331e3a1ead22e3ef20e04bb79e484d49",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
