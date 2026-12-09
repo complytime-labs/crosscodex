@@ -1,0 +1,39 @@
+pkg/callersafe/callersafe_bdd_test.go
+  s_f81416f9e7e4f6::t_16911d60596eb3 1-103
+pkg/callersafe/callersafe_fuzz_test.go
+  s_f81416f9e7e4f6::t_9a90c62248e344 1-48
+internal/gateway/helpers.go
+  s_f81416f9e7e4f6::t_651b02be432066 93-96
+  s_f81416f9e7e4f6::t_7aadd5ed35dd38 61-67,70,76-78
+  s_f81416f9e7e4f6::t_77392147bd5346 13
+pkg/callersafe/callersafe.go
+  s_f81416f9e7e4f6::t_32bd9151cebfab 1-70
+pkg/callersafe/doc.go
+  s_f81416f9e7e4f6::t_8a15d8f7cc88c5 1-25
+pkg/callersafe/callersafe_property_test.go
+  s_f81416f9e7e4f6::t_e1cd14c8e56b49 1-65
+pkg/callersafe/callersafe_suite_test.go
+  s_f81416f9e7e4f6::t_e1b4240e253283 1-13
+AGENTS.md
+  s_f81416f9e7e4f6::t_a1805daff7e0a0 88
+docs/dev/design-principles.md
+  s_f81416f9e7e4f6::t_3ec8f532c0da41 290-293
+internal/gateway/backend_errors_bdd_test.go
+  s_f81416f9e7e4f6::t_7036cd8448309c 24,465-554
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1d0a1710a93e23e38c6f38ef526839354ec48061",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
