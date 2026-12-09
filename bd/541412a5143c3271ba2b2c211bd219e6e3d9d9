@@ -1,0 +1,59 @@
+README.md
+  s_f81416f9e7e4f6::t_b4fe9ec9259862 19-20,715-723
+api/proto/crosscodex/v1/pipeline.proto
+  s_f81416f9e7e4f6::t_0e5fc441f80a40 300-307
+cmd/crosscodex/run.go
+  s_f81416f9e7e4f6::t_81c7d5993c6d90 164-173
+cmd/crosscodex/run_bdd_test.go
+  s_f81416f9e7e4f6::t_1bb45833d4ff95 427,477-538
+cmd/crosscodex/stageprogress.go
+  s_f81416f9e7e4f6::t_987ba2f5eaed24 14-15,24,31,35-45,47-51,76-95
+deploy/README.md
+  s_f81416f9e7e4f6::t_bc9ed8d1d91a2a 189
+docs/dev/migrations.md
+  s_f81416f9e7e4f6::t_10d35a7d1640ec 22-23,26
+docs/dev/stage-progress.md
+  s_f81416f9e7e4f6::t_0310951f9b4bd5 35-44,53-54
+internal/analysis/collector.go
+  s_f81416f9e7e4f6::t_ecc5b25addb705 200-205,401-403
+internal/analysis/collector_bdd_test.go
+  s_f81416f9e7e4f6::t_71ee9cf0240868 856-857,859,861,863-893,897,908-909
+internal/analysis/progress.go
+  s_f81416f9e7e4f6::t_29e5ec69894cc0 8,26-28,32,52-58,95-102,116-121,198-219,243,286-288
+internal/analysis/progress_bdd_test.go
+  s_f81416f9e7e4f6::t_dcc7425e58f6c6 273-351
+internal/pipeline/service_bdd_test.go
+  s_f81416f9e7e4f6::t_54cff5c0b36972 672,681-682,693,697
+internal/pipeline/service_impl.go
+  s_f81416f9e7e4f6::t_a924e7af5bc458 865-867
+internal/pipeline/store.go
+  s_f81416f9e7e4f6::t_3df444b5142c18 1174,1210,1212,1222,1228,1288,1303
+internal/pipeline/store_bdd_test.go
+  s_f81416f9e7e4f6::t_aa4f0f654353b9 988,990,998-999,1041,1048-1049,1058
+internal/pipeline/store_integration_test.go
+  s_f81416f9e7e4f6::t_8d8280315a9ddf 664,672,674-675,677,688-689,691
+internal/pipeline/types.go
+  s_f81416f9e7e4f6::t_41b127b9ca7a60 98-100,104
+pkg/db/migrations/005_stage_progress_other_work.down.sql
+  s_f81416f9e7e4f6::t_d358ec973a8d97 1-3
+pkg/db/migrations/005_stage_progress_other_work.up.sql
+  s_f81416f9e7e4f6::t_4fcd77dc3f0f35 1-5
+pkg/db/role_check_integration_bdd_test.go
+  s_f81416f9e7e4f6::t_0427655424f4d3 38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bd541412a5143c3271ba2b2c211bd219e6e3d9d9",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
