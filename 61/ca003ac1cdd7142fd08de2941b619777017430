@@ -1,0 +1,34 @@
+cmd/crosscodex/catalog.go
+  s_f81416f9e7e4f6::t_b48350e01b29e3 830,1214-1218
+  s_f81416f9e7e4f6::t_e8428efa660a8a 754,779-795,826-829,831,1066-1075,1083-1085,1097,1100,1182-1183
+README.md
+  s_f81416f9e7e4f6::t_6acb984d28ea9d 633-635
+cmd/crosscodex/catalog_content_hash_bdd_test.go
+  s_f81416f9e7e4f6::t_317dd23532272f 74-102
+cmd/crosscodex/catalog_import_bdd_test.go
+  s_f81416f9e7e4f6::t_f5ecb83ebccb98 907-932
+cmd/crosscodex/embedded_integration_bdd_test.go
+  s_f81416f9e7e4f6::t_4d56063c542bfc 562
+cmd/crosscodex/main_bdd_test.go
+  s_f81416f9e7e4f6::t_10b1eaae108fab 594-606
+internal/catalog/catalog_bdd_test.go
+  s_f81416f9e7e4f6::t_6ec4cbb58f251f 1053
+internal/catalog/service.go
+  s_f81416f9e7e4f6::t_17112f2a555104 974-975,980
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "61ca003ac1cdd7142fd08de2941b619777017430",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
