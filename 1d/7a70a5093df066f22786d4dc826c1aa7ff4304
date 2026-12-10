@@ -1,0 +1,43 @@
+pkg/natsbus/connection_events_bdd_test.go
+  s_f81416f9e7e4f6::t_114b53a66858f5 1-92
+  s_f81416f9e7e4f6::t_5aaa95fb7679a0 93
+pkg/natsbus/interface.go
+  s_f81416f9e7e4f6::t_8f494298ec638f 40-51
+pkg/natsbus/errors.go
+  s_f81416f9e7e4f6::t_5d22fad2891da8 22-29
+pkg/natsbus/natsbustest/natsbustest_property_test.go
+  s_f81416f9e7e4f6::t_336b261f62c941 159-191
+pkg/natsbus/natsbustest/natsbustest_bdd_test.go
+  s_f81416f9e7e4f6::t_2f7442f3190935 137-167
+pkg/natsbus/natsbustest/fake.go
+  s_f81416f9e7e4f6::t_7a28348c61837f 74-77
+  s_f81416f9e7e4f6::t_a83e5a3bfc6390 154
+  s_f81416f9e7e4f6::t_728aa2334ad52f 195
+  s_f81416f9e7e4f6::t_6ffb77c3cfc9b6 137-138,142,144
+  s_f81416f9e7e4f6::t_9f3bb2c7f36c0c 31-34,36-40
+  s_f81416f9e7e4f6::t_c5afeae484284e 167,176-186
+  s_f81416f9e7e4f6::t_8aff0bfa979a82 59-60,187-189,205
+pkg/natsbus/client.go
+  s_f81416f9e7e4f6::t_a9aa27df340eae 53-70
+  s_f81416f9e7e4f6::t_cb0a3bfd491e2c 241-262
+pkg/natsbus/confirmed_bdd_test.go
+  s_f81416f9e7e4f6::t_fbc4222d043f61 1-87
+pkg/natsbus/natsbustest/doc.go
+  s_f81416f9e7e4f6::t_a2b51b95ffd21d 13,57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1d7a70a5093df066f22786d4dc826c1aa7ff4304",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
