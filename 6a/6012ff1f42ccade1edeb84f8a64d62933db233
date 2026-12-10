@@ -1,0 +1,25 @@
+internal/worker/export_test.go
+  s_1a8f4c32b15576::t_aa7809e15bfa79 16-19
+internal/worker/fairshare_bdd_test.go
+  s_1a8f4c32b15576::t_a6cb7d4347ed2f 264,284-287,289-306
+  s_1a8f4c32b15576::t_7766c98d78be6d 288
+  s_1a8f4c32b15576::t_ace42b26931e8e 307-308
+internal/worker/fairqueue_property_test.go
+  s_1a8f4c32b15576::t_8df1e59071c925 13-14,17-19,22-28,45,67-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6a6012ff1f42ccade1edeb84f8a64d62933db233",
+  "prompts": {},
+  "sessions": {
+    "s_1a8f4c32b15576": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "816c4d46-1777-4284-8b22-ee9a45bea90c",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
