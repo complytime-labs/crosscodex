@@ -23,16 +23,18 @@ import (
 )
 
 // gatedLLM is an LLM fake whose completions block until release is closed,
-// counting how many are running at once.
+// or until each takes a token sent on step, counting how many are running at
+// once.
 type gatedLLM struct {
 	*llmclienttest.Fake
 	release chan struct{}
+	step    chan struct{}
 	running atomic.Int32
 	peak    atomic.Int32
 }
 
 func newGatedLLM() *gatedLLM {
-	g := &gatedLLM{Fake: newStubLLM(), release: make(chan struct{})}
+	g := &gatedLLM{Fake: newStubLLM(), release: make(chan struct{}), step: make(chan struct{})}
 	answer := g.CompleteFunc
 	g.CompleteFunc = func(ctx context.Context, req *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
 		n := g.running.Add(1)
@@ -42,7 +44,10 @@ func newGatedLLM() *gatedLLM {
 				break
 			}
 		}
-		<-g.release
+		select {
+		case <-g.release:
+		case <-g.step:
+		}
 		g.running.Add(-1)
 		return answer(ctx, req)
 	}
@@ -69,7 +74,7 @@ var _ = Describe("Tasks in flight (worker.max_in_flight)", func() {
 
 	newWorker := func(maxInFlight int) *worker.Worker {
 		return worker.New(bus, llm, worker.WorkerConfig{
-			MaxAbandonedCollections: 10, MaxInFlight: maxInFlight,
+			MaxAbandonedCollections: 10, MaxInFlight: maxInFlight, MaxQueuedBytes: 1 << 20, TasksPerTurn: 8,
 			LLM: config.LLMConfig{DefaultModel: "default-model"},
 		},
 			worker.WithLogger(slog.New(slog.NewTextHandler(logs, nil))),
@@ -164,14 +169,15 @@ var _ = Describe("Tasks in flight (worker.max_in_flight)", func() {
 		Expect(llm.peak.Load()).To(Equal(int32(3)))
 	})
 
-	It("runs one task at a time with max_in_flight 1", func() {
+	It("runs one task at a time with max_in_flight 1, queueing the next without holding up delivery", func() {
 		start(1)
 
 		deliver("t1")
 		Eventually(llm.running.Load).Should(Equal(int32(1)))
 		second := deliver("t2")
 
-		Consistently(second, 200*time.Millisecond).ShouldNot(BeClosed(), "the second delivery waits for a slot")
+		Eventually(second).Should(BeClosed(), "the second task is queued for a slot, so its delivery returns")
+		Consistently(llm.CompleteRequests, 200*time.Millisecond).Should(HaveLen(1), "the second task waits for the slot")
 
 		releaseOnce()
 
@@ -218,12 +224,11 @@ var _ = Describe("Tasks in flight (worker.max_in_flight)", func() {
 		Expect(w.Start(context.Background())).To(Succeed())
 		deliver("t1")
 		Eventually(llm.running.Load).Should(Equal(int32(1)))
-		waiting := deliver("t2")
-		Consistently(waiting, 100*time.Millisecond).ShouldNot(BeClosed())
+		Eventually(deliver("t2")).Should(BeClosed(), "t2 is queued for the slot")
 
 		stopped := make(chan error, 1)
 		go func() { stopped <- w.Stop(context.Background()) }()
-		Eventually(waiting).Should(BeClosed(), "Stop releases the delivery waiting for a slot")
+		Consistently(stopped, 100*time.Millisecond).ShouldNot(Receive(), "Stop waits for the running task")
 
 		releaseOnce()
 

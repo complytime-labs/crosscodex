@@ -150,6 +150,17 @@ var _ = Describe("Schema version and restricted role checks", func() {
 				ContainSubstring("task deploy:down VOLUMES=1"))))
 		})
 
+		It("tells the operator to recreate a database whose stage progress does not record waiting, as app_user", func() {
+			ctx, tx := roleCheckTx()
+			mustExec(ctx, tx, "ALTER TABLE job_stage_progress DROP COLUMN last_waiting_at")
+			mustExec(ctx, tx, "SET LOCAL ROLE app_user")
+			err := db.CheckSchemaVersion(ctx, tx)
+			Expect(err).To(MatchError(And(
+				ContainSubstring("job_stage_progress.last_waiting_at"),
+				ContainSubstring("created by an earlier build"),
+				ContainSubstring("task deploy:down VOLUMES=1"))))
+		})
+
 		It("tells the operator to recreate a database whose hold names are unique across tenants, as app_user", func() {
 			ctx, tx := roleCheckTx()
 			mustExec(ctx, tx, "DROP INDEX public.retention_holds_tenant_name_active_uidx")

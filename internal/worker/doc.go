@@ -13,13 +13,46 @@
 // # Tasks in Flight
 //
 // A worker runs up to worker.max_in_flight tasks at once (default 1). Its one
-// work subscription hands each task to its own goroutine once a slot is free;
-// while every slot is taken the subscription's delivery goroutine waits, so
-// later tasks wait in the NATS client's pending queue. Retry and abandon
-// handling stay per task. Stop drains the subscriptions, keeps tasks still
-// waiting for a slot from starting (counting them in worker.tasks.dropped
-// with reason "worker_stopping"), and waits for running tasks until its
-// context ends.
+// work subscription puts each task in the worker's queue (see Sharing the
+// Worker Between Jobs), and a scheduler goroutine starts the task whose turn
+// it is on its own goroutine whenever a slot is free. Retry and abandon
+// handling stay per task. Stop drains the subscriptions, drops the tasks
+// still queued (counting them in worker.tasks.dropped with reason
+// "worker_stopping"), and waits for running tasks until its context ends.
+//
+// # Sharing the Worker Between Jobs
+//
+// The analysis engine publishes every task of a stage at once, and all
+// tenants' and jobs' tasks reach a worker through the one wildcard queue
+// subscription, in publish order. Started in that order, a small job's tasks
+// would wait behind every task of a large job published before them: a
+// 3 x 3-control job started 20 minutes into a 61 x 219-control job waited
+// more than three hours for its first task.
+//
+// So the worker queues the tasks it receives in one FIFO lane per (tenant,
+// job), keyed by the work subject's tokens, and starts them by turns
+// (fairQueue): turns rotate between tenants with queued tasks and, within a
+// tenant, between its jobs; a turn starts up to worker.tasks_per_turn tasks
+// back to back from one job. A tenant or job that arrives joins the rotation
+// last. A job's tasks still start in publish order, so a stage's grouping by
+// model (internal/analysis, Dispatch Order) holds within each turn; between
+// turns of jobs naming different models, a model server that loads models on
+// demand swaps models, which a larger tasks_per_turn makes rarer.
+//
+// Fairness is two-level on purpose: one tenant running many jobs gets one
+// turn per round, the same as a tenant running one, so it cannot crowd
+// another tenant out; jobs of one tenant share that tenant's turns.
+//
+// Only this worker's queue is shared out. NATS spreads a queue group's
+// tasks across its workers as they are published, and each worker shares
+// its own slots between the jobs it received tasks of. The queue holds at
+// most worker.max_queued_bytes of messages; at the bound, the subscription's
+// delivery goroutine waits for room, so further tasks wait unshared in the
+// NATS client's pending queue as they did before the queue existed. The
+// gauges worker.queue.tasks and worker.queue.bytes report the queue. It is
+// in memory, like the NATS pending queue it drains: a crashed or stopped
+// worker loses it, the stages waiting for those tasks fail by their timeouts,
+// and a resumed job republishes them.
 //
 // # Abandoned Collections
 //
@@ -54,7 +87,8 @@
 //
 // Worker is safe for concurrent use. Tasks run concurrently, up to
 // worker.max_in_flight; the only state they share is the mutex-guarded set of
-// abandoned collections and the in-flight slots of the current Start.
+// abandoned collections and the in-flight slots and queue of the current
+// Start.
 //
 // # Error Handling
 //

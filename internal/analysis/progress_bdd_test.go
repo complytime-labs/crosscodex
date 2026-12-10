@@ -270,6 +270,96 @@ var _ = Describe("Stage progress", func() {
 		Expect(p.Finish(ctx)).To(Succeed())
 		Expect(rig.store.sum("classify").Failed).To(Equal(1))
 	})
+
+	Describe("waiting while the workers run other work", func() {
+		// waits lists the LastWaitingAt of every recorded write that carried
+		// one.
+		waits := func() []time.Time {
+			var out []time.Time
+			for _, c := range rig.store.recorded() {
+				if c.delta.LastWaitingAt != nil {
+					out = append(out, *c.delta.LastWaitingAt)
+				}
+			}
+			return out
+		}
+
+		It("records an interval in which the workers finished only other tasks as a wait ending at its flush, once the next flush confirms it", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 6, 0, 0)
+			p.WorkerTick()
+			p.WorkerTick()
+
+			before := time.Now()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			after := time.Now()
+			Expect(waits()).To(BeEmpty(), "one flush cannot tell other work from a result still on its way")
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+
+			Expect(waits()).To(ConsistOf(And(BeTemporally(">=", before), BeTemporally("<=", after))))
+			Expect(rig.store.sum("classify").Succeeded).To(BeZero(), "a wait is not progress")
+		})
+
+		It("does not take the tick of the stage's own result for other work when the tick is counted before its result", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 2, 0, 0)
+			p.WorkerTick()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			p.WorkerResult()
+			p.TaskSucceeded()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.Finish(rig.ctx)).To(Succeed())
+
+			Expect(waits()).To(BeEmpty())
+			Expect(rig.store.sum("classify").Succeeded).To(Equal(1))
+		})
+
+		It("does not record an interval in which the stage got a result of its own, though other work finished too", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 6, 0, 0)
+			p.WorkerTick()
+			p.WorkerTick()
+			p.WorkerResult()
+			p.TaskSucceeded()
+			p.WorkerTick()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.Finish(rig.ctx)).To(Succeed())
+
+			Expect(waits()).To(BeEmpty())
+		})
+
+		It("records a wait again only for a later interval with other work and no result of the stage's own", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 6, 0, 0)
+			p.WorkerTick()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(waits()).To(HaveLen(1))
+
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(waits()).To(HaveLen(1), "an interval with no other work is no wait")
+
+			p.WorkerTick()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(waits()).To(HaveLen(2))
+		})
+
+		It("keeps a wait from a failed write for the next one", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 6, 0, 0)
+			p.WorkerTick()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			rig.store.failWith(errors.New("database unavailable"))
+			Expect(p.ExportFlush(rig.ctx)).To(MatchError(ContainSubstring("database unavailable")))
+			Expect(waits()).To(BeEmpty())
+
+			rig.store.failWith(nil)
+			Expect(p.Finish(rig.ctx)).To(Succeed())
+			Expect(waits()).To(HaveLen(1))
+		})
+	})
 })
 
 // progressStub returns a stub analyzer generating tasks and aggregating an

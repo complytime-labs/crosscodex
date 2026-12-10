@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -22,9 +23,14 @@ import (
 // Succeeded+Failed. Succeeded includes CacheHits and other pre-built
 // results. LastSuccessAt is the latest worker success in the delta, nil when
 // there was none; results served without a worker never set it.
+// LastWaitingAt is the latest time the stage was seen waiting: the end of a
+// flush interval in which the workers finished tasks that were not the
+// stage's and the stage got no result of its own (see stageProgress); nil
+// when the delta saw none.
 type ProgressDelta struct {
 	Total, Succeeded, Failed, Retried, CacheHits int
 	LastSuccessAt                                *time.Time
+	LastWaitingAt                                *time.Time
 }
 
 // ProgressStore persists stage progress deltas. The tenant comes from ctx.
@@ -44,6 +50,13 @@ type ProgressObserver interface {
 	TaskFailed()
 	// TaskRetried reports one retry attempt of a task.
 	TaskRetried()
+	// WorkerResult reports a result message from a worker on the
+	// collection's result subject, whether or not the collection still
+	// expects that task.
+	WorkerResult()
+	// WorkerTick reports a worker progress tick: a worker in the pool
+	// finished a task, the collection's own or any other.
+	WorkerTick()
 }
 
 // defaultProgressFlushInterval is used when WithProgressStore is given no
@@ -80,6 +93,18 @@ func newProgressMetrics(mp metric.MeterProvider) progressMetrics {
 // them to a ProgressStore as deltas: on a ticker while the stage runs and
 // once at Finish. A failed write keeps its delta for the next one, so no
 // event is lost or counted twice. It implements ProgressObserver.
+//
+// It also tells when the stage is waiting while the workers run other
+// work. Every worker result is followed by one tenant-free tick, so ticks
+// beyond the stage's own worker results are tasks that were not the stage's.
+// Each flush samples both counts. An interval between two flushes is a wait
+// when the stage got no result of its own in it and the excess of ticks over
+// results grew in it and is still above its start at the next flush: a tick
+// can be handled just before the result it follows, so growth that the next
+// sample takes back was the stage's own result on its way. The wait is
+// recorded (LastWaitingAt, the interval's end) at that next flush, one
+// interval late. The stage learns nothing else about the other work: not its
+// tenant, job or count.
 type stageProgress struct {
 	store    ProgressStore
 	jobID    string
@@ -92,6 +117,13 @@ type stageProgress struct {
 	mu      sync.Mutex
 	pending ProgressDelta
 	dirty   bool
+
+	// ticks and results count WorkerTick and WorkerResult calls. The
+	// samples are what flush saw of them: before is the start of the last
+	// interval, after its end (at flushed); only flush uses them.
+	ticks, results atomic.Int64
+	before, after  waitSample
+	flushed        time.Time
 
 	// stop ends the ticker goroutine, which closes done on exit.
 	stop       chan struct{}
@@ -169,6 +201,32 @@ func (p *stageProgress) TaskRetried() {
 	p.dirty = true
 }
 
+func (p *stageProgress) WorkerResult() { p.results.Add(1) }
+
+func (p *stageProgress) WorkerTick() { p.ticks.Add(1) }
+
+// waitSample is what one flush saw of a stage's worker results and the
+// excess of ticks over them.
+type waitSample struct{ results, excess int64 }
+
+// noteWaiting samples the counts and records the last interval as a wait in
+// the pending delta when it was one (see stageProgress). Only flush calls it.
+func (p *stageProgress) noteWaiting() {
+	results := p.results.Load()
+	now := waitSample{results: results, excess: p.ticks.Load() - results}
+	last := p.flushed
+	waited := !last.IsZero() && p.after.results == p.before.results &&
+		min(p.after.excess, now.excess) > p.before.excess
+	p.before, p.after, p.flushed = p.after, now, time.Now()
+	if !waited {
+		return
+	}
+	p.mu.Lock()
+	p.pending.LastWaitingAt = &last
+	p.dirty = true
+	p.mu.Unlock()
+}
+
 // Finish stops the ticker and writes what is pending. It returns the final
 // write's error, so the caller can mark the stage's record stale; later calls
 // do nothing and return nil. The write runs detached from ctx's
@@ -192,6 +250,7 @@ func (p *stageProgress) Finish(ctx context.Context) error {
 // error is counted and returned. Only the ticker goroutine and, after
 // it has stopped, Finish call flush, so two writes never overlap.
 func (p *stageProgress) flush(ctx context.Context) error {
+	p.noteWaiting()
 	p.mu.Lock()
 	if !p.dirty {
 		p.mu.Unlock()
@@ -233,6 +292,9 @@ func (p *stageProgress) flush(ctx context.Context) error {
 	p.pending.CacheHits += d.CacheHits
 	if p.pending.LastSuccessAt == nil {
 		p.pending.LastSuccessAt = d.LastSuccessAt
+	}
+	if p.pending.LastWaitingAt == nil {
+		p.pending.LastWaitingAt = d.LastWaitingAt
 	}
 	p.dirty = true
 	p.mu.Unlock()

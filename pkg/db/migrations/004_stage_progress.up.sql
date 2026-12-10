@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS job_stage_progress (
     tasks_retried    INTEGER NOT NULL DEFAULT 0 CHECK (tasks_retried >= 0),
     tasks_cache_hits INTEGER NOT NULL DEFAULT 0 CHECK (tasks_cache_hits >= 0),
     last_success_at  TIMESTAMPTZ,
+    -- When a running stage was last seen waiting: a progress flush interval in
+    -- which the workers finished only tasks that were not its own, so
+    -- `run status` can say a stage is waiting for its turn on the shared
+    -- workers. A timestamp only: the row names no other job or tenant.
+    last_waiting_at  TIMESTAMPTZ,
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, job_id, stage_name),
     CONSTRAINT job_stage_progress_done_check CHECK (tasks_done = tasks_succeeded + tasks_failed),

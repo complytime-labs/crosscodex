@@ -39,3 +39,12 @@ var ErrAlreadyStarted = errors.New("worker: already started")
 // ErrNoInFlightLimit indicates Start was called on a worker whose
 // WorkerConfig.MaxInFlight is not positive, so it could never run a task.
 var ErrNoInFlightLimit = errors.New("worker: no in-flight task limit")
+
+// ErrNoQueueLimit indicates Start was called on a worker whose
+// WorkerConfig.MaxQueuedBytes is not positive, so it could hold no task
+// waiting for a slot.
+var ErrNoQueueLimit = errors.New("worker: no queued bytes limit")
+
+// ErrNoTasksPerTurn indicates Start was called on a worker whose
+// WorkerConfig.TasksPerTurn is not positive, so no job could take a turn.
+var ErrNoTasksPerTurn = errors.New("worker: no tasks per turn")

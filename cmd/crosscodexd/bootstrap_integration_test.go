@@ -210,7 +210,7 @@ func baseTestConfig(suDSN string) *config.Config {
 		// Validation keeps both positive; analysis stages and the worker
 		// refuse to run without them.
 		Pipeline: config.PipelineConfig{StageTimeout: time.Hour},
-		Worker:   config.WorkerConfig{MaxAbandonedCollections: 10, MaxInFlight: 1},
+		Worker:   config.WorkerConfig{MaxAbandonedCollections: 10, MaxInFlight: 1, MaxQueuedBytes: 1 << 20, TasksPerTurn: 8},
 		// Built without the loader, so no default applies; an empty list
 		// would make the parser read no requirement part.
 		Catalog: config.CatalogConfig{RequirementPartNames: oscal.DefaultRequirementPartNames},

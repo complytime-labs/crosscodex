@@ -13,3 +13,7 @@ func WaitForTasks(w *Worker) {
 		run.tasks.Wait()
 	}
 }
+
+// ExportMessageSize is what a queued message counts against
+// WorkerConfig.MaxQueuedBytes.
+var ExportMessageSize = messageSize

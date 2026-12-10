@@ -40,9 +40,10 @@
 // The Engine dispatches a stage's tasks grouped by the model alias each
 // payload names, in the analyzer's panel order (analyzer.Panelled), then
 // any other model in first-seen order, keeping generated order within a
-// model. Workers consume the queue in order, and a model server that loads
-// models on demand pays a model swap whenever consecutive tasks name
-// different models; analyzers generate a panel's tasks per pair or control,
+// model. Workers start one job's tasks in the order they were published
+// (other jobs' tasks take turns between them; see internal/worker, Sharing
+// the Worker Between Jobs), and a model server that loads models on demand
+// pays a model swap whenever consecutive tasks name different models; analyzers generate a panel's tasks per pair or control,
 // every model in turn, so the generated order swaps on nearly every task.
 // Only the queue order changes: the collection expects the same tasks, and
 // results are collected in arrival order as before.

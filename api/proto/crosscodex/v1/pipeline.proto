@@ -297,6 +297,16 @@ message StageProgress {
   // When a worker last completed a task successfully. Results served without
   // a worker, such as cache hits, do not move it. Unset when none has.
   google.protobuf.Timestamp last_success_at = 7;
+  // When the stage was last seen waiting for the workers: the end of a
+  // progress flush interval (analysis.engine.progress_flush_interval) in
+  // which the workers finished tasks that were not the stage's (other jobs'
+  // of any tenant, or this job's other stages') and the stage got no result
+  // of its own. Workers share their slots between jobs by turns, so a
+  // running stage with unfinished tasks whose last_waiting_at is later than
+  // its last_success_at is waiting for its turn. Recorded one interval late;
+  // it says nothing about the other work but that it ran. Unset when the
+  // stage has not been seen waiting.
+  google.protobuf.Timestamp last_waiting_at = 8;
 }
 
 // PanelProvenance is what the panel diversity check found for one panel

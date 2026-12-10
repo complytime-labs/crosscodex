@@ -661,7 +661,7 @@ var _ = Describe("Service cancellation against PGStore", func() {
 })
 
 var _ = Describe("PGStore stage progress integration", func() {
-	It("accumulates deltas onto a stage's row, takes the latest total and keeps the latest success, as the restricted role", func() {
+	It("accumulates deltas onto a stage's row, takes the latest total and keeps the latest success and wait, as the restricted role", func() {
 		store, _, tenantID, ctx := setupPGStore()
 		job := newITJob(tenantID)
 		Expect(store.CreateJob(ctx, job)).To(Succeed())
@@ -669,11 +669,12 @@ var _ = Describe("PGStore stage progress integration", func() {
 		first := time.Now().UTC().Truncate(time.Microsecond)
 		earlier := first.Add(-time.Minute)
 		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{
-			Total: 10, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &first,
+			Total: 10, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &first, LastWaitingAt: &first,
 		})).To(Succeed())
-		// A resumed stage: a new total, and a success older than the stored one.
+		// A resumed stage: a new total, and a success and a wait older
+		// than the stored ones.
 		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{
-			Total: 8, Succeeded: 2, Failed: 2, Retried: 1, LastSuccessAt: &earlier,
+			Total: 8, Succeeded: 2, Failed: 2, Retried: 1, LastSuccessAt: &earlier, LastWaitingAt: &earlier,
 		})).To(Succeed())
 		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{Total: 8, Failed: 1})).To(Succeed())
 		Expect(store.AddStageProgress(ctx, job.JobID, "requires", analysis.ProgressDelta{Total: 4})).To(Succeed())
@@ -684,7 +685,10 @@ var _ = Describe("PGStore stage progress integration", func() {
 		classify := got["classify"]
 		Expect(classify.LastSuccessAt).NotTo(BeNil())
 		Expect(*classify.LastSuccessAt).To(BeTemporally("==", first))
+		Expect(classify.LastWaitingAt).NotTo(BeNil())
+		Expect(*classify.LastWaitingAt).To(BeTemporally("==", first))
 		classify.LastSuccessAt = nil
+		classify.LastWaitingAt = nil
 		Expect(classify).To(Equal(pipeline.StageProgress{
 			Total: 8, Done: 9, Succeeded: 5, Failed: 4, Retried: 3, CacheHits: 1,
 		}))

@@ -1134,6 +1134,26 @@ type WorkerConfig struct {
 	// default 1 (sequential). Global-only: one worker serves every tenant.
 	MaxInFlight int `yaml:"max_in_flight" json:"max_in_flight"`
 
+	// MaxQueuedBytes bounds the message bytes (subject, headers, payload) of
+	// the tasks each worker has received but not started. The worker holds
+	// them in one queue per job and starts them by turns (TasksPerTurn), so
+	// a small job is not stuck behind a large one's backlog. Tasks beyond the
+	// bound wait in the worker's NATS subscription in arrival order, where
+	// they get no turn until there is room. Range [1 MiB, MaxQueuedBytesLimit];
+	// default DefaultWorkerMaxQueuedBytes (64 MiB). Global-only: one worker
+	// serves every tenant.
+	MaxQueuedBytes int64 `yaml:"max_queued_bytes" json:"max_queued_bytes"`
+
+	// TasksPerTurn is how many tasks a worker starts, back to back, from one
+	// job's queue before the turn passes on. Turns rotate between tenants
+	// with queued tasks and, within a tenant, between its jobs. Lower is
+	// fairer: a job arriving behind others waits for at most one turn of
+	// each. Higher means fewer model swaps when jobs name different models,
+	// which a model server that loads models on demand pays for. Range
+	// [1, MaxTasksPerTurnLimit]; default DefaultWorkerTasksPerTurn.
+	// Global-only: one worker serves every tenant.
+	TasksPerTurn int `yaml:"tasks_per_turn" json:"tasks_per_turn"`
+
 	// LLM holds the global LLM configuration with optional per-tenant overrides.
 	// Wired from the top-level LLMConfig at the service layer; not duplicated here.
 	// Set by the service binary via ServiceConfig().Worker.LLM = cfg.LLM.
@@ -1160,8 +1180,40 @@ func (c *WorkerConfig) validate(tracker *sourceTracker) error {
 			"match it to the model server's parallel slots, or use the default 1 to run tasks one at a time: %w",
 			c.MaxInFlight, formatSource(tracker, "worker.max_in_flight"), MaxInFlightLimit, ErrInvalidConfig)
 	}
+	if c.MaxQueuedBytes < MinQueuedBytes || c.MaxQueuedBytes > MaxQueuedBytesLimit {
+		p.add("worker.max_queued_bytes", "worker.max_queued_bytes %d%s must be in range [%d, %d]: it bounds the bytes of the tasks each worker holds waiting for a slot, "+
+			"which it starts by turns between jobs; use the default %d (64 MiB), and raise it if large jobs still delay small ones while worker.queue.bytes stays at the limit: %w",
+			c.MaxQueuedBytes, formatSource(tracker, "worker.max_queued_bytes"), MinQueuedBytes, MaxQueuedBytesLimit, DefaultWorkerMaxQueuedBytes, ErrInvalidConfig)
+	}
+	if c.TasksPerTurn < 1 || c.TasksPerTurn > MaxTasksPerTurnLimit {
+		p.add("worker.tasks_per_turn", "worker.tasks_per_turn %d%s must be in range [1, %d]: it is how many tasks a worker starts from one job before turning to the next; "+
+			"use the default %d, lower for fairer sharing between jobs, higher for fewer model swaps: %w",
+			c.TasksPerTurn, formatSource(tracker, "worker.tasks_per_turn"), MaxTasksPerTurnLimit, DefaultWorkerTasksPerTurn, ErrInvalidConfig)
+	}
 	return p.err()
 }
+
+// DefaultWorkerMaxQueuedBytes is the default worker.max_queued_bytes, 64 MiB:
+// the NATS client's default pending limit for one subscription, which was the
+// worker's only bound on waiting tasks before it queued them per job.
+const DefaultWorkerMaxQueuedBytes = 64 << 20
+
+// MinQueuedBytes and MaxQueuedBytesLimit are the accepted range of
+// worker.max_queued_bytes: below 1 MiB a few large tasks fill the queue and
+// the rest wait unshared; 1 GiB caps the memory one worker spends on waiting
+// tasks.
+const (
+	MinQueuedBytes      = 1 << 20
+	MaxQueuedBytesLimit = 1 << 30
+)
+
+// DefaultWorkerTasksPerTurn is the default worker.tasks_per_turn.
+const DefaultWorkerTasksPerTurn = 8
+
+// MaxTasksPerTurnLimit is the largest accepted worker.tasks_per_turn; beyond
+// it a turn lasts long enough that a small job waits as if there were no
+// turns.
+const MaxTasksPerTurnLimit = 1024
 
 // MaxAbandonedCollectionsLimit is the largest accepted
 // worker.max_abandoned_collections; it keeps one worker's abandoned set

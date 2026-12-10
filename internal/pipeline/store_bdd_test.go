@@ -985,8 +985,9 @@ var _ = Describe("PGStore stage progress", func() {
 				},
 			}
 
+			other := last.Add(time.Minute)
 			Expect(store.AddStageProgress(ctx, "job-1", "classify", analysis.ProgressDelta{
-				Total: 10, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last,
+				Total: 10, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last, LastWaitingAt: &other,
 			})).To(Succeed())
 
 			Expect(mockDB.Tx.Execs()[0].Args).To(ConsistOf("tenant-1"), "enters the ctx tenant first")
@@ -994,7 +995,8 @@ var _ = Describe("PGStore stage progress", func() {
 			Expect(query).To(ContainSubstring("tasks_total = EXCLUDED.tasks_total"))
 			Expect(query).To(ContainSubstring("tasks_succeeded = job_stage_progress.tasks_succeeded + EXCLUDED.tasks_succeeded"))
 			Expect(query).To(ContainSubstring("GREATEST(job_stage_progress.last_success_at, EXCLUDED.last_success_at)"))
-			Expect(args).To(Equal([]any{"tenant-1", "job-1", "classify", 10, 4, 3, 1, 2, 1, &last}),
+			Expect(query).To(ContainSubstring("GREATEST(job_stage_progress.last_waiting_at, EXCLUDED.last_waiting_at)"))
+			Expect(args).To(Equal([]any{"tenant-1", "job-1", "classify", 10, 4, 3, 1, 2, 1, &last, &other}),
 				"done is succeeded plus failed")
 			Expect(mockDB.Tx.Commits()).To(Equal(1))
 		})
@@ -1036,14 +1038,15 @@ var _ = Describe("PGStore stage progress", func() {
 	Describe("GetStageProgress", func() {
 		It("returns each stage's counts keyed by stage name, in the ctx tenant", func() {
 			last := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+			other := last.Add(time.Minute)
 			var args []any
 			mockDB.Tx = &dbtest.Tx{
 				ExecFunc: acceptExec,
 				QueryFunc: func(_ context.Context, _ string, a ...any) (db.Rows, error) {
 					args = a
 					return dbtest.Rows(nil,
-						[]any{"classify", 10, 4, 3, 1, 2, 1, &last},
-						[]any{"requires", 5, 0, 0, 0, 0, 0, (*time.Time)(nil)},
+						[]any{"classify", 10, 4, 3, 1, 2, 1, &last, &other},
+						[]any{"requires", 5, 0, 0, 0, 0, 0, (*time.Time)(nil), (*time.Time)(nil)},
 					), nil
 				},
 			}
@@ -1052,7 +1055,7 @@ var _ = Describe("PGStore stage progress", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(args).To(Equal([]any{"job-1", "tenant-1"}))
 			Expect(got).To(Equal(map[string]pipeline.StageProgress{
-				"classify": {Total: 10, Done: 4, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last},
+				"classify": {Total: 10, Done: 4, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last, LastWaitingAt: &other},
 				"requires": {Total: 5},
 			}))
 		})

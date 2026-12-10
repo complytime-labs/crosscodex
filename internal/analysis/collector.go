@@ -197,6 +197,12 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 
 	// Subscribe to result subject with handler
 	handler := func(handlerCtx context.Context, msg *natsbus.Message) error {
+		// Every message on the result subject is a worker's result, and
+		// was followed by a tick; the observer tells other work from the
+		// excess of ticks.
+		if req.Progress != nil {
+			req.Progress.WorkerResult()
+		}
 		taskID := getHeader(msg.Headers, headerTaskID)
 		if taskID == "" {
 			c.logger.Warn("result message missing task ID", "subject", msg.Subject)
@@ -392,6 +398,9 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 	// buffer drops the tick instead of blocking the NATS callback.
 	progress := make(chan struct{}, 1)
 	progressSub, err := c.bus.SubscribeWorkerProgress(ctx, func() {
+		if req.Progress != nil {
+			req.Progress.WorkerTick()
+		}
 		select {
 		case progress <- struct{}{}:
 		default:

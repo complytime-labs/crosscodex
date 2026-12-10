@@ -669,6 +669,7 @@ var _ = Describe("Service", func() {
 
 		Describe("stage progress", func() {
 			lastSuccess := time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC)
+			lastWait := lastSuccess.Add(time.Minute)
 			BeforeEach(func() {
 				now := time.Now()
 				Expect(store.CreateJob(ctx, &pipeline.Job{
@@ -677,7 +678,8 @@ var _ = Describe("Service", func() {
 				})).To(Succeed())
 				Expect(store.CreateStages(ctx, "job-progress", []string{"classify", "relationship", "synthesis"})).To(Succeed())
 				store.setStageProgress("job-progress", "classify", pipeline.StageProgress{
-					Total: 10, Done: 9, Succeeded: 8, Failed: 1, Retried: 3, CacheHits: 2, LastSuccessAt: &lastSuccess})
+					Total: 10, Done: 9, Succeeded: 8, Failed: 1, Retried: 3, CacheHits: 2, LastSuccessAt: &lastSuccess,
+					LastWaitingAt: &lastWait})
 				store.setStageProgress("job-progress", "relationship", pipeline.StageProgress{Total: 4})
 			})
 
@@ -688,10 +690,11 @@ var _ = Describe("Service", func() {
 				Expect(stages).To(HaveLen(3))
 				Expect(proto.Equal(stages[0].GetProgress(), &pb.StageProgress{
 					TasksTotal: 10, TasksDone: 9, TasksSucceeded: 8, TasksFailed: 1, TasksRetried: 3, TasksCacheHits: 2,
-					LastSuccessAt: timestamppb.New(lastSuccess)})).To(BeTrue(), "classify: %v", stages[0].GetProgress())
+					LastSuccessAt: timestamppb.New(lastSuccess), LastWaitingAt: timestamppb.New(lastWait)})).To(BeTrue(), "classify: %v", stages[0].GetProgress())
 				Expect(proto.Equal(stages[1].GetProgress(), &pb.StageProgress{TasksTotal: 4})).To(BeTrue(),
 					"relationship: %v", stages[1].GetProgress())
 				Expect(stages[1].GetProgress().GetLastSuccessAt()).To(BeNil())
+				Expect(stages[1].GetProgress().GetLastWaitingAt()).To(BeNil())
 				Expect(stages[2].GetProgress()).To(BeNil())
 			})
 

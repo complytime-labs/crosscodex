@@ -460,6 +460,8 @@ func newE2EEnv(opts e2eOptions) *e2eEnv {
 	w := worker.New(bus, env.workerLLM, config.WorkerConfig{
 		MaxAbandonedCollections: 10,
 		MaxInFlight:             1,
+		MaxQueuedBytes:          1 << 20,
+		TasksPerTurn:            8,
 		LLM:                     llmCfg,
 	}, worker.WithAbandonTTL(time.Hour))
 	Expect(w.Start(context.Background())).To(Succeed(), "start worker")

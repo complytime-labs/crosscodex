@@ -857,6 +857,9 @@ func StageProgressToProto(p StageProgress) *pb.StageProgress {
 	if p.LastSuccessAt != nil {
 		out.LastSuccessAt = timestamppb.New(*p.LastSuccessAt)
 	}
+	if p.LastWaitingAt != nil {
+		out.LastWaitingAt = timestamppb.New(*p.LastWaitingAt)
+	}
 	return out
 }
 

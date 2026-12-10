@@ -96,8 +96,11 @@ type SynthesisExecutor interface {
 // CacheHits; Retried counts retry attempts, not tasks. Counts accumulate
 // across a resumed stage's runs, and Total is the latest run's task count.
 // LastSuccessAt is the latest worker success, nil before the first one;
-// cache hits never set it.
+// cache hits never set it. LastWaitingAt is when the stage was last seen
+// waiting while the workers ran other work (analysis.ProgressDelta), nil when
+// it has not been.
 type StageProgress struct {
 	Total, Done, Succeeded, Failed, Retried, CacheHits int
 	LastSuccessAt                                      *time.Time
+	LastWaitingAt                                      *time.Time
 }
