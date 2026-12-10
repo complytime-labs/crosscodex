@@ -86,7 +86,7 @@ type catalogCollector struct {
 // Postgres connection. Only catalogs whose retention has expired are returned;
 // their classifications, controls, and embeddings are purged as dependents.
 // The connection's role must be able to SELECT catalog_documents (app_user
-// can; see migration 002).
+// can; see migration 001_initial_schema).
 func NewCatalogCollector(conn db.Connection) Collector {
 	return &catalogCollector{conn: conn}
 }

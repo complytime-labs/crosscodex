@@ -27,7 +27,7 @@ import (
 // confines it to the tenant in ctx, which must equal the tenantID argument.
 // The connection's role is the restricted application role, so that a
 // compromised daemon can only append votes and determinations, never
-// rewrite or remove them (see migration 003_mapping_feedback).
+// rewrite or remove them (see migration 001_initial_schema).
 type PGStore struct {
 	conn     db.TenantConnection
 	tracer   trace.Tracer          // optional, nil-safe

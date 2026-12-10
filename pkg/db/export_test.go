@@ -265,3 +265,11 @@ func ExportNewRecordingPool() (Pool, func() []string) {
 func ExportIdentityEventsWithPageSize(ctx context.Context, a *TenantAdmin, pageSize int, fn func(IdentityEvent) error) error {
 	return a.exportIdentityEvents(ctx, pageSize, fn)
 }
+
+// ExportVersionAheadError exposes versionAheadError for unit tests.
+func ExportVersionAheadError(version int64, latest uint) error {
+	return versionAheadError(version, latest)
+}
+
+// ExportLastPreReleaseVersion exposes lastPreReleaseVersion.
+const ExportLastPreReleaseVersion int64 = lastPreReleaseVersion

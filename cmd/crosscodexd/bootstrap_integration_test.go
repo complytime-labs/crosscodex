@@ -25,6 +25,7 @@ import (
 	"github.com/complytime-labs/crosscodex/internal/testspecs"
 	"github.com/complytime-labs/crosscodex/pkg/authn"
 	"github.com/complytime-labs/crosscodex/pkg/config"
+	dbpkg "github.com/complytime-labs/crosscodex/pkg/db"
 	"github.com/complytime-labs/crosscodex/pkg/db/dbtest"
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 )
@@ -679,6 +680,28 @@ var _ = Describe("buildSharedResources refuses an unrestricted or unmigrated dat
 		var rows int
 		Expect(suDB.QueryRowContext(ctx, "SELECT count(*) FROM schema_migrations").Scan(&rows)).To(Succeed())
 		Expect(rows).To(BeZero(), "the daemon must not migrate")
+	})
+
+	// Pre-release migrations were folded into the baseline, so a database an
+	// earlier pre-release build migrated reports a version this binary lacks.
+	It("refuses a database an earlier pre-release build migrated", func() {
+		cfg := baseTestConfig(suDSN)
+		before := schemaState()
+		_, err := suDB.ExecContext(ctx, "UPDATE schema_migrations SET version = 4")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			_, err := suDB.ExecContext(context.Background(),
+				"UPDATE schema_migrations SET version = $1, dirty = $2", before.version, before.dirty)
+			Expect(err).NotTo(HaveOccurred(), "restore the schema version")
+		})
+
+		_, err = buildSharedResources(ctx, cfg, requiredResources{db: true})
+		Expect(err).To(MatchError(dbpkg.ErrPreReleaseSchema))
+		Expect(err).To(MatchError(ContainSubstring(
+			"the database was migrated by an earlier pre-release build of crosscodexd: its schema is at version 4, " +
+				"and that build's migrations are now folded into the baseline (version 1), so it cannot be upgraded. " +
+				"Recreate it (for the compose deployment, `task deploy:down VOLUMES=1`), then run `crosscodexd migrate` and start crosscodexd again")))
+		Expect(schemaState()).To(Equal(schemaVersion{version: 4, dirty: before.dirty}), "the daemon must not migrate")
 	})
 
 	// defaultTenantConfig configures a gateway-serving role so bootstrap

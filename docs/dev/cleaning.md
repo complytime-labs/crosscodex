@@ -11,8 +11,7 @@ Code: `pkg/cleaning` (detection, planning, store, engine, graph operations),
 `cmd/crosscodex/admin_cleaning.go` (CLI), `api/proto/crosscodex/v1/cleaning.proto`
 (contract) and the `edge_cleaning_runs` / `edge_findings` /
 `edge_finding_decisions` tables in
-`pkg/db/migrations/001_initial_schema.up.sql` (the `stale` status and verdict
-are added in `003_mapping_feedback.up.sql`).
+`pkg/db/migrations/001_initial_schema.up.sql`.
 
 ## Overview
 

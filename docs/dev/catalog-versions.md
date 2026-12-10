@@ -20,12 +20,13 @@ row, a **version**.
 | `catalogs.supersedes_catalog_id` | The version that was current when this one was imported; NULL for a document's first version. |
 | `catalogs.link_method` | How `supersedes_catalog_id` was established. `CHECK (link_method IN ('declared','metadata','name'))`. |
 
-Migration `002` (`pkg/db/migrations/002_catalog_documents.up.sql`, applied only by `crosscodexd
-migrate`) adds all of this. Both lineage references are composite
+The baseline migration `001_initial_schema` (applied only by `crosscodexd
+migrate`) creates all of this. Both lineage references are composite
 `(catalog_id, tenant_id)` foreign keys onto `catalogs`, so a cross-tenant link
-is impossible by construction. The migration was edited in place, as migration
-`001` was before release: a development database already at version 2 from an
-earlier build must be recreated (see README Upgrading).
+is impossible by construction. It was a separate migration, `002`, until it
+was folded into the baseline before release: a development database an
+earlier build migrated to version 2 or later must be recreated (see README
+Upgrading).
 
 ### Document slug versus `catalog_id`
 

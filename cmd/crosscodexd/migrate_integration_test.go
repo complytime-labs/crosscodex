@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/complytime-labs/crosscodex/pkg/config"
+	dbpkg "github.com/complytime-labs/crosscodex/pkg/db"
 	"github.com/complytime-labs/crosscodex/pkg/db/dbtest"
 )
 
@@ -134,5 +135,42 @@ var _ = Describe("crosscodexd migrate", Ordered, func() {
 		Expect(migrateDatabase(ctx, cfg, &out)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("database.graph_dsn has no password; left graph_user's password unchanged"))
 		Expect(pingAs(ctx, withRole(suDSN, "graph_user", graphPW))).To(Succeed(), "graph_user's old password still authenticates")
+	})
+
+	It("refuses a database an earlier pre-release build migrated and changes nothing", func() {
+		suDB, err := sql.Open("pgx", suDSN)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(suDB.Close)
+		var latest int64
+		Expect(suDB.QueryRowContext(ctx, "SELECT version FROM schema_migrations").Scan(&latest)).To(Succeed())
+		DeferCleanup(func() {
+			_, err := suDB.ExecContext(context.Background(), "UPDATE schema_migrations SET version = $1, dirty = false", latest)
+			Expect(err).NotTo(HaveOccurred(), "restore the schema version")
+		})
+		_, err = suDB.ExecContext(ctx, "UPDATE schema_migrations SET version = 4")
+		Expect(err).NotTo(HaveOccurred())
+		newGraphPW, err := dbtest.NewRolePassword()
+		Expect(err).NotTo(HaveOccurred())
+		cfg := newConfig(newGraphPW)
+		cfg.Tenants.DefaultTenant = "migrate-prerelease-tenant"
+
+		var out bytes.Buffer
+		err = migrateDatabase(ctx, cfg, &out)
+		Expect(err).To(MatchError(dbpkg.ErrPreReleaseSchema))
+		Expect(err).To(MatchError(
+			"run migrations: the database was migrated by an earlier pre-release build of crosscodexd: its schema is at version 4, " +
+				"and that build's migrations are now folded into the baseline (version 1), so it cannot be upgraded. " +
+				"Recreate it (for the compose deployment, `task deploy:down VOLUMES=1`), then run `crosscodexd migrate` and start crosscodexd again"))
+		Expect(out.String()).To(BeEmpty())
+
+		var version int64
+		var dirty bool
+		Expect(suDB.QueryRowContext(ctx, "SELECT version, dirty FROM schema_migrations").Scan(&version, &dirty)).To(Succeed())
+		Expect([]any{version, dirty}).To(Equal([]any{int64(4), false}), "the refused run leaves the version as it was")
+		var tenants int
+		Expect(suDB.QueryRowContext(ctx, "SELECT count(*) FROM tenants WHERE tenant_id = 'migrate-prerelease-tenant'").Scan(&tenants)).To(Succeed())
+		Expect(tenants).To(BeZero(), "the refused run provisions no tenant")
+		Expect(pingAs(ctx, withRole(suDSN, "graph_user", graphPW))).To(Succeed(), "graph_user's old password still authenticates")
+		Expect(pingAs(ctx, withRole(suDSN, "graph_user", newGraphPW))).NotTo(Succeed(), "the refused run must not set the new password")
 	})
 })

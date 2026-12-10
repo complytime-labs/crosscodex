@@ -1,6 +1,6 @@
 # Stage task progress
 
-How `run status` knows how many tasks a stage has finished. User-facing meaning of the counts is in the README ("Seeing progress"). Table: `job_stage_progress` (migration `004_stage_progress`, see [migrations.md](migrations.md)). Metrics: [telemetry.md](telemetry.md).
+How `run status` knows how many tasks a stage has finished. User-facing meaning of the counts is in the README ("Seeing progress"). Table: `job_stage_progress` (baseline migration `001_initial_schema`, see [migrations.md](migrations.md)). Metrics: [telemetry.md](telemetry.md).
 
 ## Flow
 
@@ -34,7 +34,7 @@ The store has no idempotency key. If a write commits but the response is lost (t
 
 ## Waiting while the workers run other work
 
-`last_waiting_at` (a column of `004_stage_progress`) tells `run status` that a running stage is waiting for its turn on workers busy with other work (workers share their slots between jobs by turns; see the package doc of `internal/worker`, "Sharing the Worker Between Jobs"). The collector reports two more events to the observer: `WorkerResult` for every message on the collection's result subject, and `WorkerTick` for every worker progress tick (`natsbus.WorkerProgressSubject`, tenant-free, one per result any worker publishes). Ticks beyond the stage's own results are tasks that were not the stage's.
+`last_waiting_at` (a column of `job_stage_progress`) tells `run status` that a running stage is waiting for its turn on workers busy with other work (workers share their slots between jobs by turns; see the package doc of `internal/worker`, "Sharing the Worker Between Jobs"). The collector reports two more events to the observer: `WorkerResult` for every message on the collection's result subject, and `WorkerTick` for every worker progress tick (`natsbus.WorkerProgressSubject`, tenant-free, one per result any worker publishes). Ticks beyond the stage's own results are tasks that were not the stage's.
 
 - **Sampling.** Each flush samples the stage's result count and the excess of ticks over it. The interval between two flushes was a wait when the stage got no result in it and the excess grew in it and is still above the interval's start at the next flush. The second check is needed because a tick can be handled just before the result it follows (different subscriptions): growth the next sample takes back was the stage's own result on its way. The wait is recorded at the next flush, as `LastWaitingAt` = the interval's end, so it is one interval late.
 - **Why "no result in the interval".** A stage that shares the workers gets results between other jobs' tasks; recording other work alone would make every sharing stage look stuck. Requiring a whole interval without a result of its own also keeps `last_waiting_at` comparable with `last_success_at`: no success can fall inside a recorded wait.
@@ -47,9 +47,9 @@ The store has no idempotency key. If a write commits but the response is lost (t
 
 - **Embedded mode** builds no analysis engine (`localPipelineBackend` records jobs and runs nothing), so it writes no progress rows itself. Its `GetJob` still shows the rows an engine already wrote to the same database.
 - Without a `ProgressStore` (`WithProgressStore` not given) the engine builds no observer and the collector's progress hook is nil.
-- Jobs that ran before migration `004` have no rows, and stay without.
+- Jobs that ran before `job_stage_progress` existed have no rows, and stay without.
 
 ## Changing it
 
-- A new count is a new column: in a new migration after the first release; before it, in place in `004` plus an entry in `baselineColumns` (`pkg/db/role_check.go`), as for `last_waiting_at` ([migrations.md](migrations.md#editing-policy)), a field of `ProgressDelta` and `pb.StageProgress`, a term in the `SET` list of `AddStageProgress`, and a field of `stageProgressJSON` and `writeProgressLines` in `cmd/crosscodex`. Keep count columns `NOT NULL DEFAULT 0` with a `>= 0` check, and keep `tasks_done = tasks_succeeded + tasks_failed` (a table constraint).
+- A new count is a new column: in a new migration after the first release; before it, in place in `001_initial_schema` plus an entry in `baselineColumns` (`pkg/db/role_check.go`), as for `last_waiting_at` ([migrations.md](migrations.md#editing-policy)), a field of `ProgressDelta` and `pb.StageProgress`, a term in the `SET` list of `AddStageProgress`, and a field of `stageProgressJSON` and `writeProgressLines` in `cmd/crosscodex`. Keep count columns `NOT NULL DEFAULT 0` with a `>= 0` check, and keep `tasks_done = tasks_succeeded + tasks_failed` (a table constraint).
 - Keep the observer's methods non-blocking: they run on the collector's result and retry goroutines and, for `WorkerTick`, on the NATS callback of the worker progress subscription.

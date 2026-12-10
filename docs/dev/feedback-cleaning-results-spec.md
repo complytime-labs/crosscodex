@@ -91,7 +91,7 @@ operations and verdict read, as the #272 design note asks. *Rejected:*
 recording determinations as cleaning findings of a new signal; it would bend
 the finding lifecycle (a signal no pass detects) to save code.
 
-### Storage (migration `003_mapping_feedback`)
+### Storage (migration `001_initial_schema`)
 
 - `mapping_votes`, `mapping_determinations`: append-only (`refuse_change`
   triggers, `app_user` `SELECT, INSERT`), RLS on `app.current_tenant`.

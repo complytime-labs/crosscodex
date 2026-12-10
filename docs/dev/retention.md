@@ -156,7 +156,7 @@ therefore performed under a dedicated, sanctioned credential:
   `job_stages`, `vote_summaries` and `classifications` have immutability delete
   triggers, which accept `purge_user` through its `retention_purge` membership;
   the other tables have none, so the grant alone suffices.
-- **Version lineage.** The lineage foreign keys of migration `002`
+- **Version lineage.** The lineage foreign keys
   (`catalogs.supersedes_catalog_id` and `catalog_documents.current_catalog_id`)
   are `ON DELETE NO ACTION`, so a catalog that another version supersedes, or
   that is a document's current version, cannot simply be deleted. Before the
@@ -167,12 +167,12 @@ therefore performed under a dedicated, sanctioned credential:
   (NULL for a first version), which keeps the chain intact. A scheduled scan
   never reaches that refusal for a version that was current when it was
   collected: `catalogCollector` joins `catalog_documents` (app_user's `SELECT`
-  grant from migration `002`) and returns an expired current version with
+  grant) and returns an expired current version with
   `Candidate.Protected` set, which `Engine.Scan` skips like a held candidate
   (counted in `held`; no archive, purge, audit record or error). It purges an
   expired superseded version. The purge refusal remains as defence in depth
-  for a version that became current after collection. Migration
-  `002` grants `purge_user` exactly what this needs: `SELECT` on
+  for a version that became current after collection. The baseline
+  grants `purge_user` exactly what this needs: `SELECT` on
   `catalog_documents` and `UPDATE (supersedes_catalog_id)` on `catalogs`.
 - `Purge` handles one candidate per transaction. `PurgeBatch` deletes several
   relational candidates of one tenant in a single transaction, all or none; it

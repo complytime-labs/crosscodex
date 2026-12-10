@@ -23,7 +23,7 @@ policy would otherwise confine a non-admin to the jobs it created, and reviewers
 other users' jobs. The reviewer or admin role gate is in `Service`, so the read
 is tenant-wide only for those callers.
 
-## Tables (migration `003_mapping_feedback`)
+## Tables (migration `001_initial_schema`)
 
 | Table | Rows | Grants for `app_user` | Notes |
 |---|---|---|---|
@@ -33,8 +33,8 @@ is tenant-wide only for those callers.
 
 `refuse_change` triggers keep the two append-only tables append-only. RLS keys
 off `app.current_tenant` on all three. None is purged by retention: they are
-audit records, like `edge_findings`. The migration also adds `stale` to
-`edge_findings.status` and `edge_finding_decisions.verdict`, and the view
+audit records, like `edge_findings`. The baseline also allows `stale` in
+`edge_findings.status` and `edge_finding_decisions.verdict`, and creates the view
 `mapping_cleaning_states` (`security_invoker`, so RLS applies), which results
 and feedback both read to learn a mapping's latest cleaning or determination
 change. `PGStore` refuses a vote or determination at write time unless the

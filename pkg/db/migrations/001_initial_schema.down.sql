@@ -62,12 +62,18 @@ DROP FUNCTION IF EXISTS public.list_tenants();
 DROP FUNCTION IF EXISTS public.set_tenant_status(text, text);
 DROP FUNCTION IF EXISTS public.provision_tenant(text, text);
 
+-- The view reads edge_findings and mapping_reviews, so it goes first.
+DROP VIEW IF EXISTS mapping_cleaning_states;
+
 -- Tables (reverse dependency order). DROP TABLE fires no row or TRUNCATE
 -- trigger, so the refusal triggers do not block it; they go with their
 -- tables.
 DROP TABLE IF EXISTS job_cache_stats;
 DROP TABLE IF EXISTS job_cache_entries;
 DROP TABLE IF EXISTS llm_result_cache;
+DROP TABLE IF EXISTS mapping_reviews;
+DROP TABLE IF EXISTS mapping_determinations;
+DROP TABLE IF EXISTS mapping_votes;
 DROP TABLE IF EXISTS edge_finding_decisions;
 DROP TABLE IF EXISTS edge_findings;
 DROP TABLE IF EXISTS edge_cleaning_runs;
@@ -77,6 +83,7 @@ DROP TABLE IF EXISTS catalog_containers;
 DROP TABLE IF EXISTS controls;
 DROP TABLE IF EXISTS embeddings;
 DROP TABLE IF EXISTS classifications;
+DROP TABLE IF EXISTS catalog_documents;
 DROP TABLE IF EXISTS catalogs;
 DROP TABLE IF EXISTS relationship_candidates;
 DROP TABLE IF EXISTS analysis_results;
@@ -84,6 +91,7 @@ DROP TABLE IF EXISTS requires_consensus;
 DROP TABLE IF EXISTS requires_votes;
 DROP TABLE IF EXISTS requires_candidates;
 DROP TABLE IF EXISTS vote_summaries;
+DROP TABLE IF EXISTS job_stage_progress;
 DROP TABLE IF EXISTS job_stages;
 DROP TABLE IF EXISTS jobs;
 DROP TABLE IF EXISTS reviewers;

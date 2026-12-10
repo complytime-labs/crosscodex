@@ -15,6 +15,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/types"
 	"go.opentelemetry.io/otel"
 
 	"github.com/complytime-labs/crosscodex/internal/testspecs"
@@ -560,6 +561,54 @@ var _ = Describe("Database Integration", Ordered, Serial, func() {
 			Expect(err).To(HaveOccurred())
 			Expect(errors.Is(err, db.ErrMigrationDirty)).To(BeTrue(), "expected error to wrap db.ErrMigrationDirty, got: %v", err)
 		})
+
+		// golang-migrate alone fails on a version it has no file for with a
+		// bare "no migration found for version N".
+		DescribeTable("refuses Up on a database ahead of the embedded migrations, leaving it unchanged",
+			func(version int64, dirty bool, want types.GomegaMatcher) {
+				ctx := context.Background()
+				suDB, err := sql.Open("pgx", suDSN)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() { suDB.Close() })
+				latest, err := db.LatestMigrationVersion()
+				Expect(err).NotTo(HaveOccurred())
+				// Registered first so the shared database is restored even
+				// when an assertion fails; cleanups run LIFO, before suDB.Close.
+				DeferCleanup(func() {
+					_, err := suDB.ExecContext(ctx, "UPDATE schema_migrations SET version = $1, dirty = false", latest)
+					Expect(err).NotTo(HaveOccurred())
+				})
+				_, err = suDB.ExecContext(ctx, "UPDATE schema_migrations SET version = $1, dirty = $2", version, dirty)
+				Expect(err).NotTo(HaveOccurred())
+				state := func() string {
+					var v int64
+					var d bool
+					var tables int
+					Expect(suDB.QueryRowContext(ctx, `SELECT version, dirty,
+						(SELECT count(*) FROM pg_tables WHERE schemaname = 'public') FROM schema_migrations`).Scan(&v, &d, &tables)).To(Succeed())
+					return fmt.Sprintf("version %d dirty %t tables %d", v, d, tables)
+				}
+				before := state()
+
+				migrator, err := db.NewMigrator(suDSN)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(migrator.Close)
+				err = migrator.Up(ctx)
+				Expect(err).To(want)
+				Expect(err).NotTo(MatchError(ContainSubstring("no migration found")))
+				Expect(state()).To(Equal(before), "a refused Up changes nothing")
+			},
+			Entry("version 4, from an earlier pre-release build", int64(4), false, And(
+				MatchError(db.ErrPreReleaseSchema),
+				MatchError(ContainSubstring("its schema is at version 4")),
+				MatchError(ContainSubstring("task deploy:down VOLUMES=1")))),
+			Entry("version 2, dirty, from an earlier pre-release build", int64(2), true, And(
+				MatchError(db.ErrPreReleaseSchema),
+				MatchError(ContainSubstring("its schema is at version 2")))),
+			Entry("a version newer than any pre-release build", db.ExportLastPreReleaseVersion+1, false, And(
+				MatchError(ContainSubstring("newer than this crosscodexd")),
+				MatchError(ContainSubstring("Upgrade crosscodexd")))),
+		)
 	})
 
 	// ===================================================================

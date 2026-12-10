@@ -39,7 +39,27 @@ func (mg *pgMigrator) Up(ctx context.Context) error {
 	_, span := otel.GetTracerProvider().Tracer("crosscodex/pkg/db").Start(ctx, "db.MigrateUp")
 	defer span.End()
 
-	err := mg.m.Up()
+	// golang-migrate fails on a recorded version it has no file for with a
+	// bare "no migration found"; refuse such a database first, untouched.
+	latest, err := LatestMigrationVersion()
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return err
+	}
+	version, _, err := mg.m.Version()
+	switch {
+	case errors.Is(err, migrate.ErrNilVersion):
+	case err != nil:
+		span.SetStatus(codes.Error, err.Error())
+		return fmt.Errorf("read the schema version: %w", err)
+	default:
+		if err := versionAheadError(int64(version), latest); err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return err
+		}
+	}
+
+	err = mg.m.Up()
 	if err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		if _, dirty, vErr := mg.m.Version(); vErr == nil && dirty {
 			span.SetStatus(codes.Error, "dirty migration")
