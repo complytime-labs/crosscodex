@@ -178,7 +178,6 @@ var _ = Describe("VerifyDirWith per-service requirements", func() {
 		Expect(err).To(MatchError(ContainSubstring("server-key.pem")))
 		Expect(err).To(MatchError(ContainSubstring("new CA")))
 		Expect(err).To(MatchError(ContainSubstring("client certificate")))
-		Expect(err).To(MatchError(ContainSubstring("attestation")))
 		after, err := testcerts.ComputeFingerprint(legacyDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(after).To(Equal(before))

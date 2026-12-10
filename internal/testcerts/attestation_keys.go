@@ -25,10 +25,8 @@ const (
 // as EnsureOptions.WriteExtra. AttestationKeyFile holds the SEC1 "EC PRIVATE
 // KEY" that attestation.FileKeyProvider parses with x509.ParseECPrivateKey;
 // AttestationPubFile holds the PKIX "PUBLIC KEY" it parses with
-// x509.ParsePKIXPublicKey. These keys are deliberately outside the
-// fingerprint: they are only ever written together with a new CA (which
-// changes the fingerprint and forces a reload), and VerifyAttestationKeypair
-// guards their presence and pairing.
+// x509.ParsePKIXPublicKey. Like every *.pem in the set they are covered by
+// the fingerprint; VerifyAttestationKeypair guards their presence and pairing.
 func WriteAttestationKeypair(dir string) error {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -89,4 +87,33 @@ func VerifyAttestationKeypair(dir string) error {
 		return fmt.Errorf("%s does not match %s", AttestationPubFile, AttestationKeyFile)
 	}
 	return nil
+}
+
+// KeepOrWriteAttestationKeypair returns an EnsureOptions.WriteExtra that
+// copies the keypair in live (the set Ensure is replacing) into the staging
+// directory, byte for byte, when VerifyAttestationKeypair accepts it, and
+// otherwise writes a new pair. The keypair is a signing identity, not a TLS
+// credential: result-cache checkpoints and attestation bundles signed with it
+// verify only against its public key, so a certificate regeneration must not
+// replace it. Ensure calls WriteExtra under its lock, so live cannot change
+// while it is read.
+func KeepOrWriteAttestationKeypair(live string) func(staging string) error {
+	return func(staging string) error {
+		if VerifyAttestationKeypair(live) != nil {
+			return WriteAttestationKeypair(staging)
+		}
+		for _, f := range []struct {
+			name string
+			perm os.FileMode
+		}{{AttestationKeyFile, 0o600}, {AttestationPubFile, 0o644}} {
+			data, err := os.ReadFile(filepath.Join(live, f.name))
+			if err != nil {
+				return fmt.Errorf("keep attestation keypair: read %s: %w", f.name, err)
+			}
+			if err := os.WriteFile(filepath.Join(staging, f.name), data, f.perm); err != nil {
+				return fmt.Errorf("keep attestation keypair: write %s: %w", f.name, err)
+			}
+		}
+		return nil
+	}
 }

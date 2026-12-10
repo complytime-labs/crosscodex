@@ -34,9 +34,51 @@ testcases:
           - result.systemout ShouldContainSubstring CERTS_DIR=ROOT/.local/crosscodex/pki
           - result.systemout ShouldContainSubstring OUT_DIR=ROOT/.local/crosscodex
           - result.systemout ShouldContainSubstring LLM_GATEWAY=litellm
+          # The reviewer mapping drop-in and a generated tenant_admin DSN;
+          # retention stays off.
+          - result.systemout ShouldContainSubstring LOCAL_OVERLAYS=ROOT/deploy/compose.local.yaml
+          - result.systemout ShouldNotContainSubstring compose.retention.yaml
+          - result.systemout ShouldContainSubstring CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=role:tenant_admin
+          - result.systemout ShouldNotContainSubstring role:purge_user
           # The bring-up failed (stub exit 3), so the CLI is not built.
           - result.systemout ShouldNotContainSubstring "go build"
           - result.systemout ShouldNotContainSubstring task_exit=0
+
+  - name: deploy:local RETENTION=1 adds the retention overlay and a generated purge_user DSN, and passes REPLACE_PKI on
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:local RETENTION=1 REPLACE_PKI=1
+        assertions:
+          - result.systemout ShouldContainSubstring ran=local_up.sh
+          - result.systemout ShouldContainSubstring "LOCAL_OVERLAYS=ROOT/deploy/compose.local.yaml ROOT/deploy/compose.retention.yaml"
+          - result.systemout ShouldContainSubstring CROSSCODEX_DATABASE_PURGE_DSN=role:purge_user
+          - result.systemout ShouldContainSubstring CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=role:tenant_admin
+          - result.systemout ShouldContainSubstring REPLACE_PKI=1
+
+  - name: deploy:local keeps a tenant_admin DSN the operator set instead of generating one
+    steps:
+      - type: exec
+        script: CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=postgres://tenant_admin:operator-chosen@db:5432/crosscodex bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:local
+        assertions:
+          - result.systemout ShouldContainSubstring CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=postgres://tenant_admin:operator-chosen@db:5432/crosscodex
+
+  - name: deploy:local refuses a RETENTION value other than 0 or 1 before starting anything
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:local RETENTION=yes
+        assertions:
+          - result.systemout ShouldNotContainSubstring task_exit=0
+          - result.systemout ShouldContainSubstring RETENTION
+          - result.systemout ShouldNotContainSubstring ran=
+
+  - name: deploy:local:down RETENTION=1 also loads the retention overlay, with the purge DSN it needs to parse
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:local:down RETENTION=1
+        assertions:
+          - result.systemout ShouldContainSubstring task_exit=0
+          - result.systemout ShouldContainSubstring "ROOT/deploy/compose.local.yaml ROOT/deploy/compose.retention.yaml"
+          - result.systemout ShouldContainSubstring CROSSCODEX_DATABASE_PURGE_DSN=role:purge_user
 
   - name: deploy:local and deploy:smoke:up share no project, volume, port or PKI dir
     steps:

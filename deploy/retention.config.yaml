@@ -1,0 +1,10 @@
+# Mounted at /etc/crosscodex/conf.d/50-retention.yaml by compose.retention.yaml.
+# database.purge_dsn comes from CROSSCODEX_DATABASE_PURGE_DSN (it holds a
+# password). The archive keeps a copy of what a purge or catalog retire
+# removes, in the crosscodex-archive volume. Tiers and the scan schedule keep
+# their defaults: no scan runs unless an operator starts one.
+retention:
+  archive:
+    backend: local
+    local:
+      path: /var/lib/crosscodex/archive

@@ -19,7 +19,7 @@ trap 'rm -rf "$d"' EXIT
 mkdir -p "$d/scripts" "$d/test/deploy" "$d/deploy" "$d/bin"
 cp "${root}/Taskfile.yml" "$d/"
 cp -r "${root}/.taskfiles" "$d/"
-cp "${root}"/deploy/*.yaml "${root}/deploy/.env.example" "$d/deploy/"
+cp "${root}"/deploy/*.yaml "${root}/deploy/.env.example" "${root}/deploy/local_roles.sh" "$d/deploy/"
 cp "${root}/test/deploy/podman_env.sh" "$d/test/deploy/"
 cp "${root}/scripts/in-container.sh" "$d/scripts/"
 if [ "$with_env" = yes ]; then
@@ -29,8 +29,13 @@ cat >"$d/bin/identity" <<'STUB'
 #!/usr/bin/env bash
 for k in COMPOSE_PROJECT_NAME CROSSCODEX_CERTS_VOLUME CROSSCODEX_CLIENT_CERTS_VOLUME \
 	CROSSCODEX_ATTESTATION_KEYS_VOLUME CROSSCODEX_GATEWAY_PORT CERTS_DIR OUT_DIR \
-	LLM_GATEWAY COMPOSE_OVERLAY CROSSCODEX_GATEWAY_CONFIG_DIR; do
+	LLM_GATEWAY COMPOSE_OVERLAY CROSSCODEX_GATEWAY_CONFIG_DIR LOCAL_OVERLAYS REPLACE_PKI; do
 	echo "$k=${!k-<unset>}" | sed "s#${SCRATCH}#ROOT#g"
+done
+# The role DSNs carry passwords: print only the role they name.
+for k in CROSSCODEX_DATABASE_TENANT_ADMIN_DSN CROSSCODEX_DATABASE_PURGE_DSN; do
+	v="${!k-}"
+	echo "$k=${v:+$(printf '%s' "$v" | sed -E 's#^postgres://([a-z_]+):[0-9a-f]{48}@db:5432/.*#role:\1#')}"
 done
 STUB
 printf '#!/bin/sh\necho "ran=local_up.sh"\nidentity\nexit 3\n' >"$d/deploy/local_up.sh"

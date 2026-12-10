@@ -39,6 +39,7 @@ database:
   dsn: ""
   migration_dsn: ""
   graph_dsn: ""
+  purge_dsn: ""
   tenant_admin_dsn: ""
   extensions: []
   max_conns: 10

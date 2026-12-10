@@ -203,6 +203,34 @@ var _ = Describe("ensurePKI", func() {
 		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o700)))
 	})
 
+	It("keeps the attestation key pair when it regenerates corrupted certs, so the result cache and earlier bundles stay verifiable", func() {
+		pkiDir := filepath.Join(GinkgoT().TempDir(), "pki")
+		Expect(ensurePKI(pkiDir)).To(Succeed())
+		key, err := os.ReadFile(filepath.Join(pkiDir, testcerts.AttestationKeyFile))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(pkiDir, "ca.pem"), []byte("corrupted"), 0o644)).To(Succeed())
+
+		Expect(ensurePKI(pkiDir)).To(Succeed())
+
+		Expect(os.ReadFile(filepath.Join(pkiDir, testcerts.AttestationKeyFile))).To(Equal(key))
+		Expect(testcerts.VerifyDir(pkiDir)).To(Succeed())
+	})
+
+	It("refuses a generated set holding a file it does not manage, naming it, and changes nothing", func() {
+		pkiDir := filepath.Join(GinkgoT().TempDir(), "pki")
+		Expect(ensurePKI(pkiDir)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(pkiDir, "mine.pem"), []byte("mine"), 0o600)).To(Succeed())
+		before, err := testcerts.ReadFingerprint(pkiDir)
+		Expect(err).NotTo(HaveOccurred())
+
+		err = ensurePKI(pkiDir)
+
+		Expect(err).To(MatchError(testcerts.ErrForeignFiles))
+		Expect(err.Error()).To(And(ContainSubstring("mine.pem"), ContainSubstring("sibling directory")))
+		Expect(testcerts.ReadFingerprint(pkiDir)).To(Equal(before))
+		Expect(os.ReadFile(filepath.Join(pkiDir, "mine.pem"))).To(Equal([]byte("mine")))
+	})
+
 	// expectOneBootstrappedSet asserts pkiDir holds one complete, verifying,
 	// fingerprinted set and that no staging or set-aside dirs remain beside it.
 	expectOneBootstrappedSet := func(pkiDir string) {

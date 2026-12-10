@@ -23,6 +23,9 @@
 # LLM_GATEWAY=praxis also needs SMOKE_PRAXIS_PORT (compose.offline-praxis.yaml).
 # INGESTION_OVERLAYS (optional): space-separated compose files appended after
 # the offline overlay; the deploy:local task sets it from INGESTION.
+# LOCAL_OVERLAYS (optional): space-separated compose files appended after
+# those; the deploy:local task sets it (compose.local.yaml, plus
+# compose.retention.yaml with RETENTION=1).
 set -euo pipefail
 
 ROOT_DIR="${ROOT_DIR:-$(git rev-parse --show-toplevel)}"
@@ -196,6 +199,9 @@ bash "${ROOT_DIR}/scripts/generate-llm-gateway-config.sh" all \
 
 if [ -n "${INGESTION_OVERLAYS:-}" ]; then
 	COMPOSE_OVERLAY="${COMPOSE_OVERLAY} ${INGESTION_OVERLAYS}"
+fi
+if [ -n "${LOCAL_OVERLAYS:-}" ]; then
+	COMPOSE_OVERLAY="${COMPOSE_OVERLAY} ${LOCAL_OVERLAYS}"
 fi
 
 task deploy:up

@@ -14,7 +14,7 @@ testcases:
         script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:local
         assertions:
           - result.systemout ShouldContainSubstring task_exit=0
-          - "result.systemout ShouldContainSubstring \"compose: -f ROOT/deploy/compose.yaml -f ROOT/deploy/compose.gateway-litellm.yaml -f ROOT/deploy/compose.offline.yaml up -d\""
+          - "result.systemout ShouldContainSubstring \"compose: -f ROOT/deploy/compose.yaml -f ROOT/deploy/compose.gateway-litellm.yaml -f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.local.yaml up -d\""
           - result.systemout ShouldNotContainSubstring compose.ingestion.yaml
           - result.systemout ShouldNotContainSubstring compose.rustfs.yaml
 
@@ -24,7 +24,7 @@ testcases:
         script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:local INGESTION=1
         assertions:
           - result.systemout ShouldContainSubstring task_exit=0
-          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml up -d\""
+          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml -f ROOT/deploy/compose.local.yaml up -d\""
           - result.systemout ShouldNotContainSubstring compose.rustfs.yaml
 
   - name: INGESTION=rustfs loads the ingestion overlay, then the RustFS overlay
@@ -33,7 +33,7 @@ testcases:
         script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:local INGESTION=rustfs
         assertions:
           - result.systemout ShouldContainSubstring task_exit=0
-          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml -f ROOT/deploy/compose.rustfs.yaml up -d\""
+          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml -f ROOT/deploy/compose.rustfs.yaml -f ROOT/deploy/compose.local.yaml up -d\""
 
   - name: An unknown INGESTION value is refused before anything is built or started
     steps:
@@ -50,7 +50,7 @@ testcases:
         script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:local:down INGESTION=rustfs VOLUMES=1
         assertions:
           - result.systemout ShouldContainSubstring task_exit=0
-          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml -f ROOT/deploy/compose.rustfs.yaml down --volumes\""
+          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml -f ROOT/deploy/compose.local.yaml -f ROOT/deploy/compose.rustfs.yaml down --volumes\""
 
   - name: deploy:local:down without INGESTION still loads the ingestion overlay, but not RustFS's
     steps:
@@ -58,7 +58,7 @@ testcases:
         script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:local:down
         assertions:
           - result.systemout ShouldContainSubstring task_exit=0
-          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml down\""
+          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml -f ROOT/deploy/compose.local.yaml down\""
           - result.systemout ShouldNotContainSubstring compose.rustfs.yaml
 
   - name: deploy:local:down INGESTION=1 loads the ingestion overlay, but not RustFS's
@@ -67,7 +67,7 @@ testcases:
         script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:local:down INGESTION=1
         assertions:
           - result.systemout ShouldContainSubstring task_exit=0
-          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml down\""
+          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml -f ROOT/deploy/compose.local.yaml down\""
           - result.systemout ShouldNotContainSubstring compose.rustfs.yaml
 
   - name: The production deploy:up ignores INGESTION

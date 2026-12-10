@@ -388,8 +388,8 @@ func rejectSharedServerFiles(dir string) error {
 			return fmt.Errorf("stat %s: %w", name, err)
 		}
 		return fmt.Errorf("%w: %s exists (earlier releases shared server.pem and server-key.pem), so every TLS service shares one key and a compromised service can impersonate all the others. "+
-			"Each service needs its own key. Replacing the set mints a new CA, a new client certificate and a new attestation keypair: "+
-			"point clients at the new ca.pem and client.pem, and note that attestations signed with the old key do not verify against the new public key",
+			"Each service needs its own key. Replacing the set mints a new CA and a new client certificate: "+
+			"point clients at the new ca.pem and client.pem",
 			ErrSharedServerKey, name)
 	}
 	return nil

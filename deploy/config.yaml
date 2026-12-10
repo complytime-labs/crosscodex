@@ -72,6 +72,9 @@ tenants:
 # O CrossCodex) as admin. Recording a cleaning decision needs the reviewer
 # role, which admin does not include: give each reviewer a certificate of
 # their own and a mapping with roles [reviewer].
+# deploy/local.config.yaml restates the admin mapping below (a conf.d drop-in
+# replaces a list); test/tooling/deploy-config-copies.venom.yml fails if the
+# two differ, so change both together.
 auth:
   x509_mappings:
     - match:

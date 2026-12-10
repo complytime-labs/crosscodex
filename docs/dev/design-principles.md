@@ -328,6 +328,16 @@ Every TLS server in the deploy stack (`db`, `nats`, `litellm`, `praxis`, `crossc
 - **Other PKIs.** `testcerts.Generate` and the embedded CLI PKI keep one shared server cert, since the process holding it is the same one that serves and verifies, but it is serverAuth-only so it never doubles as a client identity. Callers present `client.pem` as the client identity (`test/e2e/run-daemon.sh`, the daemon integration config).
 - **NATS authorization by client identity** is a separate question, deferred until per-role client certificates exist: [ADR 0002](adr/0002-nats-client-authorization.md).
 
+### A Persistent PKI Is Never Replaced Silently
+
+A generated cert directory is a persistent identity: its CA vouches for every client certificate issued from it, and its attestation keypair signs result-cache checkpoints and attestation bundles, which verify only against that key. `testcerts.Ensure` therefore:
+
+- **Refuses foreign files.** A dir holding anything it does not write (`managedNames`: the CA, client and server pairs, each service's pair, `.fingerprint`, `EnsureOptions.ExtraFiles`) fails with `ErrForeignFiles`, naming the files, before verification. Ignoring them would only defer the loss to the next regeneration, which swaps in a whole new directory. A supplied set kept under `KeepUnmanaged` is exempt, since Ensure never replaces it.
+- **Asks before minting a new CA.** With `KeepExisting` (`deploy/certgen/gen.go` without `--replace`, i.e. every deploy task without `REPLACE_PKI=1`) a non-empty set that fails verification is not replaced (`ErrReplaceRefused`); the generator prints what a replacement loses. Ephemeral sets (the smoke stack, `internal/testcerts/gen.go`, the embedded CLI, whose CA vouches for nothing outside the CLI) still regenerate on their own.
+- **Keeps the signing identity.** `KeepOrWriteAttestationKeypair` copies a valid attestation keypair into the replacement set; only a missing or broken one is replaced. There is no trust list of retired keys, so a new key would silently end cache reuse and the verifiability of earlier bundles.
+
+Client certificates for people (`testcerts.IssueClient`, `gen.go --issue-client`, `task deploy:local:reviewer`) go to a sibling directory, refuse the stack's own admin name `client`, and are never overwritten.
+
 ### No Partial Success on Safety-Critical Operations
 
 When a batch operation (UPDATE, DELETE) touches rows with mixed protection states (some completed, some not), the entire statement must fail — not silently succeed for the unprotected rows. PostgreSQL's per-row BEFORE triggers provide this guarantee, but tests must verify it explicitly because it's the kind of behavior that breaks silently if someone refactors triggers into rules or policies.

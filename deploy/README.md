@@ -67,20 +67,23 @@ Each server certificate's Subject Alternative Names (SANs) name only its own ser
 
 `localhost` and `127.0.0.1` appear only on the two services a host process dials: the gateway (the CLI, `curl`) and Praxis (the smoke test's direct probes of its published port). A certificate is therefore rejected for every other service's hostname. The list is `services` in `deploy/certgen/gen.go`.
 
-`deploy/certs/` holds only generated material: when the set fails verification (a file missing, a key that doesn't match its certificate, a SAN missing or one naming another service, a server certificate that also permits client authentication, a key shared by two certificates, the shared `server.pem` of earlier releases, or less than a day of validity left) the next `task deploy:certs` replaces the whole directory, and anything else in it is lost. A valid set is kept. Concurrent runs are safe: one generates, the rest reuse its set. `go run deploy/certgen/gen.go --verify deploy/certs` reports the first problem and why.
+`deploy/certs/` holds only generated material. A valid set is kept. Concurrent runs are safe: one generates, the rest reuse its set. `go run deploy/certgen/gen.go --verify deploy/certs` reports the first problem and why.
 
-A regeneration mints a new CA, so the whole set changes:
-- **New client certificates.** `client.pem` and `client-key.pem` are reissued under the new CA, and the old pair is rejected. Point the CLI at the new files (`--tls-cert`/`--tls-key`, or `crosscodex config set tls.cert` and `tls.key`), and replace any copies of the old ones. Trust the new `ca.pem` wherever the old one was pinned.
-- **New attestation keypair.** Attestations signed with the old key do not verify against the new `attestation-pub.pem`. Regeneration is automatic (`task deploy:up` runs it), so before upgrading, and before running `task deploy:up` after an upgrade, back up `deploy/certs/` (at least `attestation-pub.pem`) if you need to verify attestations signed earlier.
+- **A file the generator does not manage** in `deploy/certs/` (a client certificate you issued yourself, a note) makes `task deploy:certs` fail, naming the file, and change nothing, whether or not the set is valid. Move the file to a sibling directory and rerun. Regenerating would otherwise discard it, and an extra `*.pem` breaks the fingerprint.
+- **A set that fails verification** (a file missing, a key that doesn't match its certificate, a SAN missing or one naming another service, a server certificate that also permits client authentication, a key shared by two certificates, the shared `server.pem` of earlier releases, or less than a day of validity left) is not replaced unless you pass `REPLACE_PKI=1` (`task deploy:up REPLACE_PKI=1`, `task deploy:certs REPLACE_PKI=1`, or `go run deploy/certgen/gen.go --replace deploy/certs`). Without it the run fails, says why the set fails and what a replacement loses, and changes nothing. If the set was damaged, restoring `deploy/certs/` from a backup avoids the replacement.
 
-A SAN change after an upgrade triggers this: a release that adds or changes a name in `services` makes the existing set fail verification, and `task deploy:up` (which depends on `certs`) regenerates it.
+A replacement mints a new CA, so most of the set changes:
+- **New client certificates.** `client.pem` and `client-key.pem` are reissued under the new CA, and the old pair is rejected. Every other client certificate issued from the old CA (for example reviewer certificates) stops working too and must be issued again. Point the CLI at the new files (`--tls-cert`/`--tls-key`, or `crosscodex config set tls.cert` and `tls.key`), and replace any copies of the old ones. Trust the new `ca.pem` wherever the old one was pinned.
+- **The attestation keypair is kept** when it is valid, so cached analysis results stay reusable and earlier attestation bundles still verify against `attestation-pub.pem`. Only a missing, damaged or mismatched keypair is replaced; the refusal message says so before you pass `REPLACE_PKI=1`. Copy `attestation-pub.pem` out first if it exists, to keep verifying bundles signed with the old key; results the old key signed are then recomputed rather than reused.
+
+A SAN change after an upgrade needs this: a release that adds or changes a name in `services` makes the existing set fail verification, and `task deploy:up` (which depends on `certs`) refuses until you run it with `REPLACE_PKI=1`.
 
 ### Upgrading from a shared server key (issue #298)
 
 Releases before per-service keys issued one `server.pem` and `server-key.pem` (SANs for every service) that `db`, `nats`, the LLM gateway and the `crosscodexd` listener all shared. Any one of them could present a valid certificate for any other. After upgrading:
 
 1. Back up `deploy/certs/attestation-pub.pem` if you need to verify attestations signed so far.
-2. Run `task deploy:up` (or `task deploy:certs`). `--verify` fails on the old set with an error naming the shared `server.pem`, and the generator replaces the whole directory: it prints a `NOTICE` first, then mints a new CA, a client certificate, an attestation keypair and the per-service keys, and loads each into its own volume.
+2. Run `task deploy:up REPLACE_PKI=1` (or `task deploy:certs REPLACE_PKI=1`). `--verify` fails on the old set with an error naming the shared `server.pem`; without `REPLACE_PKI=1` the run stops there and changes nothing. With it the generator replaces the whole directory: it prints a `NOTICE` first, then mints a new CA, a client certificate and the per-service keys, keeps a valid attestation keypair (or writes a new one), and loads each into its own volume.
 3. Re-point every client at the new `ca.pem`, `client.pem` and `client-key.pem` (see above).
 4. Remove the volume the old layout used, which still holds the old shared key: `podman volume rm crosscodex-certs` (or `docker volume rm`). `task deploy:down VOLUMES=1` removes it too, along with the data volumes. The old key is no longer trusted by the new CA, but removing it leaves no copy of it on the host.
 
@@ -274,7 +277,7 @@ Praxis AI support is a spike: Praxis is alpha software (v0.8.0, configuration ma
 - `GET /v1/models` is off by default. `PRAXIS_MODELS_ENDPOINT=true` turns it on: for example, `task deploy:up LLM_GATEWAY=praxis PRAXIS_MODELS_ENDPOINT=true` (or set both in `deploy/.env`, and pass the same values to `deploy:logs` if you don't). Praxis then starts on `praxis/config.models.yaml`. The endpoint drops query strings and refuses (HTTP 400) a request that carries a body. To serve `/v1/models` there, that config disables Praxis's startup check for conflicting cluster selectors (`insecure_options.skip_pipeline_checks.conflicting_cluster_selectors`), so a later config edit that introduces a real conflict won't be caught at startup. Keep `config.models.yaml` in sync with `config.yaml`. The flag has no effect with `litellm` (which always serves the endpoint) or with `deploy:smoke`.
 - Retries and double billing: `retry_policy` retries only 429, 503 and connection failures before the request was sent, with jittered backoff (up to 1 s, then up to 2 s); it does not retry resets or other 5xx, and it ignores `Retry-After`. Praxis does still replay a request that fails on a stale pooled upstream connection, so a POST can be billed twice. `idle_timeout_ms: 1` in `praxis/config.yaml` narrows that window at the cost of about one TLS handshake per request, but under concurrent load a replay (and a second charge) remains possible. The daemon's analysis engine also re-dispatches failed tasks (`analysis.engine.max_retries`), which multiplies upstream attempts (tracked in issue #237). The comments in `praxis/config.yaml` are the source of truth for the proxy side.
 - A request for a model not in the Praxis config fails with an empty HTTP 500 (LiteLLM returns a 4xx). See [Troubleshooting](#empty-http-500-from-praxis).
-- The server certificate must name `praxis`. Certificates generated before Praxis support don't; `deploy:up` detects that and regenerates them, so run `task deploy:down`, then `task deploy:up LLM_GATEWAY=praxis`. Data volumes are kept. The consequences of a regeneration (new CA, new client certificates, new attestation keypair) are described under [Generate TLS certificates](#2-generate-tls-certificates).
+- The server certificate must name `praxis`. Certificates generated before Praxis support don't; `deploy:up` detects that and refuses to replace them without consent, so run `task deploy:down`, then `task deploy:up LLM_GATEWAY=praxis REPLACE_PKI=1`. Data volumes are kept. The consequences of a regeneration (new CA and client certificates; the attestation keypair is kept while valid) are described under [Generate TLS certificates](#2-generate-tls-certificates).
 - The smoke test on Praxis supports only the local baked Ollama (no `OLLAMA_HOST` override). It also probes the Praxis listener directly, published on `127.0.0.1:${SMOKE_PRAXIS_PORT}` (default 54443): a trusted client certificate must be served, and no certificate, an untrusted-CA certificate and an unmapped model must all be refused. The unmapped-model probe sends a model that Ollama serves but Praxis doesn't map, so a pass-through regression would fail the smoke.
 - The image is amd64 only.
 
@@ -321,7 +324,44 @@ When the gateway is healthy, the task builds the CLI into `.local/crosscodex/bin
   catalog list
 ```
 
-`.local/crosscodex/pki` also holds the stack's CA private key, which can mint client certificates the stack accepts as `admin`; it is gitignored, keep it to yourself. CPU-only inference on the baked model is slow: expect an analysis of a small catalog to take minutes.
+`.local/crosscodex/pki` also holds the stack's CA private key, which can mint client certificates the stack accepts as `admin` or, with OU `reviewer`, as `reviewer`; it is gitignored, keep it to yourself. Put nothing else in it: the next `task deploy:local` refuses to run while it holds a file the generator does not manage, and names the file (see [Generate TLS certificates](#2-generate-tls-certificates)). A PKI that fails verification is replaced only with `task deploy:local REPLACE_PKI=1`. CPU-only inference on the baked model is slow: expect an analysis of a small catalog to take minutes.
+
+`deploy:local` also gives the daemon two things the production stack does not get by default: `compose.local.yaml` mounts `local.config.yaml` as a `conf.d` drop-in, which maps client certificates with O `CrossCodex` and OU `reviewer` to the `reviewer` role, and the `tenant_admin` DSN is set, with a password generated once into `.local/crosscodex/role-passwords.env` (mode 0600) unless you set `CROSSCODEX_DATABASE_TENANT_ADMIN_DSN` yourself in `deploy/.env` or the environment.
+
+#### A reviewer identity
+
+Votes (`crosscodex results vote`) need a client certificate mapped to `reviewer`, which `admin` does not include; determinations (`crosscodex results determine`) and cleaning decisions (`crosscodex admin cleaning decide`) also need the reviewer registered. With the stack running:
+
+```bash
+task deploy:local:reviewer REVIEWER=alice        # optional: BY=<operator> REASON="<text>"
+```
+
+It issues a certificate with CN `alice`, O `CrossCodex`, OU `reviewer` and client authentication only, from the stack's CA, into `.local/crosscodex/reviewers/alice.pem` and `alice-key.pem` (beside the PKI, never in it), registers `alice` as a reviewer of the stack's tenant (`tenants.default_tenant` in `config.yaml`) with `crosscodexd admin reviewer add`, recording `BY` (default: your OS user) and `REASON`, and prints the CLI flags that use the certificate. That certificate has `reviewer` only; keep using `client.pem` for admin commands. The task is idempotent: a valid certificate is kept and re-registering changes nothing. It never overwrites a reviewer key: if the files exist but cannot be kept (for example the PKI was replaced since), it stops and tells you to remove both. `REVIEWER` must be a lowercase letter followed by lowercase letters or digits, and not `client`. A stack started before this task existed lacks the drop-in and the DSN; the task says so, and rerunning `task deploy:local` adds both and keeps the data.
+
+#### Retention purges and catalog retire (`RETENTION`)
+
+`crosscodex catalog retire` and a non-dry-run `crosscodex admin retention scan` need the `purge_user` connection and a retention archive. They are off by default, on `deploy:local` too, because `retention scan` purges unless given `--dry-run` and the local stack keeps its data across runs. Turn them on with:
+
+```bash
+task deploy:local RETENTION=1
+task deploy:local:down RETENTION=1   # loads the same overlay, so VOLUMES=1 also drops the archive volume
+```
+
+That loads `compose.retention.yaml`, with a `purge_user` DSN whose password is generated into `.local/crosscodex/role-passwords.env` unless you set `CROSSCODEX_DATABASE_PURGE_DSN`; see [Retention purges](#retention-purges-and-catalog-retire) for what it adds.
+
+#### Trust the local-stack additions add
+
+Each addition widens who or what the stack trusts. None is in the production stack (`compose.yaml` plus `config.yaml`) unless you copy it there.
+
+| Addition | Trust it adds | Scope |
+| --- | --- | --- |
+| `gen.go --issue-client <output-dir> <client-dir> <name> <org-unit>` | Mints a client certificate from the stack's CA with a caller-chosen CN and OU (O is always `CrossCodex`), valid for 365 days. Whether the stack accepts it depends only on the role mappings: `config.yaml` maps CN `client` plus O `CrossCodex` to `admin` whatever the OU, so `--issue-client ... client <any-ou>` yields an admin certificate. The generator does not refuse that name; `local_reviewer.sh` does. | Needs the CA private key, which exists only in the PKI directory (gitignored `.local/crosscodex/pki` for `deploy:local`). Whoever can read that directory can already mint any certificate. It only issues from a PKI that verifies, and never overwrites a key it cannot keep. |
+| `local.config.yaml` reviewer mapping | Any certificate from the stack's CA with O `CrossCodex` and OU `reviewer` gets the `reviewer` role (records votes and cleaning decisions), whatever its CN. | A `conf.d` drop-in mounted only by `compose.local.yaml`, so only `deploy:local`. It restates the admin mapping because a drop-in replaces a list; `test/tooling/deploy-config-copies.venom.yml` fails if the two copies differ. |
+| `task deploy:local:reviewer` (`local_reviewer.sh`) | Issues a reviewer-only certificate (clientAuth) and registers the reviewer, using the generated `tenant_admin` DSN. | Local trial stack only: it needs the running `deploy:local` containers, refuses an ID that is not plain lowercase letters and digits and refuses `client`, so no certificate holds both roles. Keys go to `.local/crosscodex/reviewers/`, outside the PKI. |
+| `purge_user` DSN (`CROSSCODEX_DATABASE_PURGE_DSN`) | A database credential for `purge_user`, which holds SELECT and DELETE grants for purges and catalog retire (no INSERT or UPDATE). | Absent unless set; `deploy:local` generates it only with `RETENTION=1`, into `.local/crosscodex/role-passwords.env` (mode 0600). The daemon refuses to start with it if the role is superuser, BYPASSRLS or an owner, like the other roles. |
+| `compose.retention.yaml` | Enables purges and `catalog retire`, which are irreversible in the database and object store: data is copied to the archive volume first, but nothing restores it into the stack. | Opt-in overlay: loaded only with `COMPOSE_OVERLAY=compose.retention.yaml` or `RETENTION=1`, and compose refuses it while the DSN is unset. Nothing is purged until an admin runs a non-dry-run `retention scan` or a retire. |
+
+Do not carry the reviewer mapping, a CA-signed certificate with an arbitrary OU, or the purge DSN into a shared or production deployment without a decision on who holds the CA key and who may run purges.
 
 Stop the stack and keep its data for the next `task deploy:local`:
 
@@ -621,6 +661,15 @@ Postgres is captured first and is authoritative. The objects and JetStream steps
 | `verify` reports `FAILURE` under WAL CHECK                  | An archived WAL segment is missing: point-in-time recovery across the gap is impossible. Take a new `backup run` to restart the WAL chain. A gap within the newest `WALG_UPLOAD_CONCURRENCY` segments (default 16) instead reports `WARNING` ("probably uploading") and does not fail verify.                                                                                                                                       |
 | `backup is disabled`                                        | `backup.destination.backend` is empty. Set it to `local` or `s3` and set `backup.dsn` (or `CROSSCODEX_BACKUP_DSN`), then retry.                                                                                                                                                                                                                                                                                                     |
 
+## Retention purges and catalog retire
+
+The stack has no purge credential and no retention archive unless you load `compose.retention.yaml`, so `crosscodex catalog retire` and a `crosscodex admin retention scan` without `--dry-run` fail with `FailedPrecondition`; dry-run scans, stats and legal holds work either way. To enable both:
+
+1. Set `CROSSCODEX_DATABASE_PURGE_DSN` in `deploy/.env` (see `.env.example`; a hex password from `openssl rand -hex 24`). `migrate` sets `purge_user`'s password from it.
+2. Load the overlay on every compose call, e.g. `task deploy:up COMPOSE_OVERLAY=compose.retention.yaml` and `task deploy:down COMPOSE_OVERLAY=compose.retention.yaml`. Compose refuses the overlay while the DSN is unset.
+
+The overlay passes the DSN to `migrate` and `crosscodexd` (`database.purge_dsn`), mounts `retention.config.yaml` as a `conf.d` drop-in that sets `retention.archive` to the local backend at `/var/lib/crosscodex/archive`, and adds the `crosscodex-archive` volume there. Tiers and the scan schedule keep their defaults, so nothing is purged until an admin runs a scan or a retire. A purge copies the data into the archive and then deletes it from the database and object store; [Data Retention & Legal Holds](../README.md#data-retention--legal-holds) describes the tiers. `task deploy:local RETENTION=1` does all of this for the local stack.
+
 ## Tenant administration
 
 `crosscodexd admin tenant` creates, lists, suspends, resumes, deletes and restores tenants, and `crosscodexd admin reviewer` registers the people who record verdicts, as the `tenant_admin` role. That role holds no table privileges; it can only call the `SECURITY DEFINER` tenant administration functions of the initial schema.
@@ -695,7 +744,7 @@ If the CLI fails to connect from the host:
 The daemon could not connect to `llm.gateway_url` at startup. Likely causes:
 
 - The gateway fragment wasn't loaded. This happens with hand-run compose commands that name only `compose.yaml`; add `-f compose.gateway-litellm.yaml` or `-f compose.gateway-praxis.yaml` (plus `-f compose.gateway-praxis-models.yaml` with `PRAXIS_MODELS_ENDPOINT=true`). `task deploy:*` loads the right fragment itself.
-- The server certificate doesn't name the gateway (`praxis` or `litellm`). `task deploy:up` regenerates such certificates; if you started the stack another way, run `task deploy:certs` first (see [Praxis gateway](#praxis-gateway)).
+- The server certificate doesn't name the gateway (`praxis` or `litellm`). `task deploy:up REPLACE_PKI=1` regenerates such certificates; if you started the stack another way, run `task deploy:certs REPLACE_PKI=1` first (see [Praxis gateway](#praxis-gateway)).
 - The gateway is down or failed to start: `task deploy:logs -- praxis` (or `litellm`, `litellm-tls`).
 
 ### A stage stops: "tasks got no answer from the model within their max_tokens budget"
