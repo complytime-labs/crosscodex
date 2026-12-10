@@ -1,0 +1,83 @@
+internal/graph/rpc_errors_bdd_test.go
+  s_f81416f9e7e4f6::t_5607ccfaba0d92 171-173
+docs/dev/design-principles.md
+  s_f81416f9e7e4f6::t_18d563414b3387 90
+internal/testspecs/graphdb_contract.go
+  s_f81416f9e7e4f6::t_83674342073569 794-814,818-844
+  s_f81416f9e7e4f6::t_712dd0ce3f8226 460-464
+  s_f81416f9e7e4f6::t_02f5490796d5ee 815-817
+pkg/graphdb/agedriver/graphdb_integration_bdd_test.go
+  s_f81416f9e7e4f6::t_782f6f8ae9aecf 692-740
+  s_f81416f9e7e4f6::t_519ad008396b39 22
+pkg/graphdb/agedriver/export_test.go
+  s_f81416f9e7e4f6::t_3a99eff609e534 24
+pkg/graphdb/agedriver/cypher.go
+  s_f81416f9e7e4f6::t_79720bb3d76416 376,379,406-413,419,421-422,423,431
+  s_f81416f9e7e4f6::t_1ec8da9ee9759c 13
+pkg/graphdb/agedriver/graphdb_bdd_test.go
+  s_f81416f9e7e4f6::t_ee921666036866 1244-1270,1316-1333
+  s_f81416f9e7e4f6::t_ff91379c2b1bd1 14
+pkg/graphdb/agedriver/client.go
+  s_f81416f9e7e4f6::t_590f2bd80675b0 912-916
+  s_f81416f9e7e4f6::t_a34e33174f1934 954-958,963-966,968,970-994,996-1000,1002-1021,1027,1029,1037,1047
+pkg/graphdb/interface.go
+  s_f81416f9e7e4f6::t_bb7ba038800e26 172-179
+pkg/graphdb/agedriver/testhelpers_test.go
+  s_f81416f9e7e4f6::t_e51e2be8944ffc 40-55
+pkg/graphdb/agedriver/commit_integration_bdd_test.go
+  s_f81416f9e7e4f6::t_bda9af98f311d2 217-220
+cmd/crosscodex/results.go
+  s_f81416f9e7e4f6::t_722a08e6c47a7b 954-957
+  s_f81416f9e7e4f6::t_070f05efaaa259 882-949,959-964,979
+  s_f81416f9e7e4f6::t_d0097870d96a86 958
+README.md
+  s_f81416f9e7e4f6::t_44ee87ca2b5af4 22
+  s_f81416f9e7e4f6::t_3d9d3a70f1872b 21
+  s_f81416f9e7e4f6::t_6acb984d28ea9d 641-643
+  s_f81416f9e7e4f6::t_82f51f6cbd3c2f 23-24
+  s_f81416f9e7e4f6::t_69352d0870aed8 22
+  s_f81416f9e7e4f6::t_a1d71f597a4c70 645-646
+api/proto/crosscodex/v1/graph.proto
+  s_f81416f9e7e4f6::t_03f42d4116eabc 200-202,266
+cmd/crosscodex/catalog.go
+  s_f81416f9e7e4f6::t_b48350e01b29e3 849,1233-1237
+  s_f81416f9e7e4f6::t_e8428efa660a8a 759,798-814,845-848,850,1085-1094,1102-1104,1116,1119,1201-1202
+cmd/crosscodex/catalog_content_hash_bdd_test.go
+  s_f81416f9e7e4f6::t_317dd23532272f 74-102
+cmd/crosscodex/catalog_import_bdd_test.go
+  s_f81416f9e7e4f6::t_f5ecb83ebccb98 959-984
+cmd/crosscodex/embedded_integration_bdd_test.go
+  s_f81416f9e7e4f6::t_4d56063c542bfc 562
+cmd/crosscodex/main_bdd_test.go
+  s_f81416f9e7e4f6::t_10b1eaae108fab 594-606
+internal/catalog/catalog_bdd_test.go
+  s_f81416f9e7e4f6::t_6ec4cbb58f251f 1053
+internal/catalog/service.go
+  s_f81416f9e7e4f6::t_17112f2a555104 974-975,980
+cmd/crosscodex/embedded.go
+  s_f81416f9e7e4f6::t_5e878ec5937b3d 314,320
+internal/pipeline/service_bdd_test.go
+  s_f81416f9e7e4f6::t_954331b5d0ccfe 704-705,951-970,972-994
+internal/pipeline/service_impl.go
+  s_f81416f9e7e4f6::t_25334870684700 222,349-350,352,363,373-376,391-407,427
+cmd/crosscodex/results_query_bdd_test.go
+  s_f81416f9e7e4f6::t_d3581eb8cdffa4 1-139
+cmd/crosscodexd/pipeline_role_integration_test.go
+  s_f81416f9e7e4f6::t_9317ab15e3367e 179,185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c0d0b5b57d1a772985c15534361a79d7586f07ce",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
