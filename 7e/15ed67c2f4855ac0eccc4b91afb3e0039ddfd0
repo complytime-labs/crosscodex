@@ -1,0 +1,40 @@
+cmd/crosscodexd/telemetry_wiring_bdd_test.go
+  s_f81416f9e7e4f6::t_4e806fa2e6673b 84-85
+internal/worker/doc.go
+  s_f81416f9e7e4f6::t_0ced44c46148df 102-109
+internal/worker/handler.go
+  s_f81416f9e7e4f6::t_b08b4122c29cca 167
+  s_f81416f9e7e4f6::t_72ffb6a00b154f 302-304,307-308,312
+  s_f81416f9e7e4f6::t_c128b0bbac3ff8 264-265,268,271-288
+  s_f81416f9e7e4f6::t_a08637363799e2 166
+  s_f81416f9e7e4f6::t_606d4e5c43b4d5 289-291
+  s_f17fe31b56b559::t_400160154270c3 84,104,126,146,152,252,324,341,345,361
+internal/worker/handler_bdd_test.go
+  s_f81416f9e7e4f6::t_85e03ea3d9564e 492
+internal/worker/result_delivery_bdd_test.go
+  s_f81416f9e7e4f6::t_761e59c2e64cee 1-152
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7e15ed67c2f4855ac0eccc4b91afb3e0039ddfd0",
+  "prompts": {},
+  "sessions": {
+    "s_f17fe31b56b559": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-af9e37bb889d18911",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    },
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
