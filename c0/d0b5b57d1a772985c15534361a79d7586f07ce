@@ -36,16 +36,16 @@ README.md
   s_f81416f9e7e4f6::t_6acb984d28ea9d 641-643
   s_f81416f9e7e4f6::t_82f51f6cbd3c2f 23-24
   s_f81416f9e7e4f6::t_69352d0870aed8 22
-  s_f81416f9e7e4f6::t_a1d71f597a4c70 645-646
+  s_f81416f9e7e4f6::t_a1d71f597a4c70 639,645-646
 api/proto/crosscodex/v1/graph.proto
   s_f81416f9e7e4f6::t_03f42d4116eabc 200-202,266
 cmd/crosscodex/catalog.go
   s_f81416f9e7e4f6::t_b48350e01b29e3 849,1233-1237
-  s_f81416f9e7e4f6::t_e8428efa660a8a 759,798-814,845-848,850,1085-1094,1102-1104,1116,1119,1201-1202
+  s_f81416f9e7e4f6::t_e8428efa660a8a 759,786,794-814,845-848,850,1085-1094,1102-1104,1116,1119,1201-1202
 cmd/crosscodex/catalog_content_hash_bdd_test.go
   s_f81416f9e7e4f6::t_317dd23532272f 74-102
 cmd/crosscodex/catalog_import_bdd_test.go
-  s_f81416f9e7e4f6::t_f5ecb83ebccb98 959-984
+  s_f81416f9e7e4f6::t_f5ecb83ebccb98 913,959-984
 cmd/crosscodex/embedded_integration_bdd_test.go
   s_f81416f9e7e4f6::t_4d56063c542bfc 562
 cmd/crosscodex/main_bdd_test.go
