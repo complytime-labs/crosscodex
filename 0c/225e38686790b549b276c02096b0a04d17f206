@@ -1,0 +1,22 @@
+cmd/crosscodex/connect_bdd_test.go
+  s_1a8f4c32b15576::t_8cc427cd8512be 298-302,304,310-312,315-323
+  s_1a8f4c32b15576::t_7b1bdce8b981ad 10
+internal/pipeline/service_bdd_test.go
+  s_1a8f4c32b15576::t_1dd7eba899be73 1120-1141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0c225e38686790b549b276c02096b0a04d17f206",
+  "prompts": {},
+  "sessions": {
+    "s_1a8f4c32b15576": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "816c4d46-1777-4284-8b22-ee9a45bea90c",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
