@@ -257,7 +257,8 @@ var _ = Describe("Server", func() {
 				Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
 				Expect(err.Error()).To(ContainSubstring(fmt.Sprintf(`request names tenant %q`, requested)))
 				Expect(err.Error()).To(ContainSubstring(`authenticates tenant "acme"`))
-				Expect(err.Error()).To(ContainSubstring("Drop the tenant from the request"))
+				Expect(err.Error()).To(ContainSubstring(`Name your certificate's tenant in the request (--tenant "acme"), or omit the tenant where it is optional`))
+				Expect(err.Error()).To(ContainSubstring(fmt.Sprintf(`certificate issued for tenant %q`, requested)))
 				Expect(err.Error()).NotTo(ContainSubstring("catalog backend not configured"))
 			},
 			Entry("a different tenant", "globex"),

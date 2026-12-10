@@ -3057,6 +3057,61 @@ var _ = Describe("WorkerConfig", func() {
 		Entry("negative", "-1"),
 		Entry("above the maximum", "257"),
 	)
+
+	It("defaults max_queued_bytes to 64 MiB and tasks_per_turn to 8", func() {
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+
+		cfg, err := config.NewLoader().Load(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Worker.MaxQueuedBytes).To(Equal(int64(64 << 20)))
+		Expect(cfg.Worker.TasksPerTurn).To(Equal(8))
+	})
+
+	It("accepts max_queued_bytes and tasks_per_turn overrides within range and carries them into DaemonConfig", func() {
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+		cfgFile := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		writeTestFile(cfgFile, "worker:\n  max_queued_bytes: 1073741824\n  tasks_per_turn: 1\n")
+
+		cfg, err := config.NewLoader().Load(context.Background(), config.WithConfigPath(cfgFile))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.ServiceConfig().Worker.MaxQueuedBytes).To(Equal(int64(1 << 30)))
+		Expect(cfg.ServiceConfig().Worker.TasksPerTurn).To(Equal(1))
+	})
+
+	DescribeTable("rejects max_queued_bytes outside [1 MiB, 1 GiB] with an actionable error",
+		func(value string) {
+			GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+			cfgFile := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+			writeTestFile(cfgFile, "worker:\n  max_queued_bytes: "+value+"\n")
+
+			_, err := config.NewLoader().Load(context.Background(), config.WithConfigPath(cfgFile))
+			Expect(err).To(MatchError(config.ErrInvalidConfig))
+			Expect(err).To(MatchError(ContainSubstring("worker.max_queued_bytes " + value + " (set in " + cfgFile + ") must be in range [1048576, 1073741824]")))
+			Expect(err).To(MatchError(ContainSubstring("use the default 67108864 (64 MiB)")))
+			expectOnlyFieldError(err, "worker.max_queued_bytes")
+		},
+		Entry("zero", "0"),
+		Entry("negative", "-1"),
+		Entry("below the minimum", "1048575"),
+		Entry("above the maximum", "1073741825"),
+	)
+
+	DescribeTable("rejects tasks_per_turn outside [1, 1024] with an actionable error",
+		func(value string) {
+			GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+			cfgFile := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+			writeTestFile(cfgFile, "worker:\n  tasks_per_turn: "+value+"\n")
+
+			_, err := config.NewLoader().Load(context.Background(), config.WithConfigPath(cfgFile))
+			Expect(err).To(MatchError(config.ErrInvalidConfig))
+			Expect(err).To(MatchError(ContainSubstring("worker.tasks_per_turn " + value + " (set in " + cfgFile + ") must be in range [1, 1024]")))
+			Expect(err).To(MatchError(ContainSubstring("lower for fairer sharing between jobs, higher for fewer model swaps")))
+			expectOnlyFieldError(err, "worker.tasks_per_turn")
+		},
+		Entry("zero", "0"),
+		Entry("negative", "-1"),
+		Entry("above the maximum", "1025"),
+	)
 })
 
 var _ = Describe("SynthesisConfig validation", func() {

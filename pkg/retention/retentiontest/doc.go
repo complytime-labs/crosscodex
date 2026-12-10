@@ -13,21 +13,23 @@
 //     touches state or runs a Func.
 //   - Row-level security. A hold is visible to a call when its Scope.TenantID
 //     is the ctx tenant or empty (a global hold). List and Active return only
-//     visible holds; Release only touches visible ones. Create refuses a hold
-//     whose Scope.TenantID is not the ctx tenant, global holds included (the
-//     table's WITH CHECK clause), and Release returns an error for a visible
-//     global hold for the same reason. Global holds therefore exist only
+//     visible holds; Release only touches the ctx tenant's own. Create refuses
+//     a hold whose Scope.TenantID is not the ctx tenant, global holds included
+//     (the table's WITH CHECK clause). Global holds therefore exist only
 //     through Fake.Seed, as they do in production (a privileged path).
 //   - Create returns the hold as the database would store it: Fake-assigned ID
 //     ("hold-1", "hold-2", ...), CreatedAt from Fake.Now, the caller's name,
 //     scope, CreatedBy and ExpiresAt, and no release data. Caller-supplied ID,
 //     CreatedAt, ReleasedAt and ReleasedBy are ignored, as the INSERT ignores
-//     them. A second Create of a name that has an unreleased hold fails (the
-//     table's partial unique index), even when that hold belongs to another
-//     tenant.
-//   - Release marks every visible unreleased hold with the name as released
-//     at Fake.Now by releasedBy. An unknown name, an already released hold and
-//     another tenant's hold are all a silent no-op, as in production.
+//     them. A second Create of a name that has an unreleased hold of the same
+//     tenant fails (the table's partial unique index on tenant and name) with
+//     an error wrapping retention.ErrHoldNameInUse. Another tenant's hold and
+//     a global hold of that name do not count: names are unique per tenant.
+//   - Release marks the ctx tenant's unreleased hold with the name as
+//     released at Fake.Now by releasedBy. An unknown name, an already released
+//     hold, another tenant's hold and a name only a global hold has release
+//     nothing and fail with an error wrapping retention.ErrHoldNotFound, the
+//     same error for all, as in production.
 //   - List returns visible holds, released ones included. Active returns the
 //     visible holds for which retention.Hold.ActiveAt(now) is true. Both order
 //     newest CreatedAt first; holds with equal CreatedAt come back most
@@ -36,10 +38,11 @@
 // HoldStoreContract registers the specs that define the behaviors above which
 // Postgres also exhibits: tenant required (db.ErrTenantRequired) with nothing
 // changed; row-level-security visibility; Create refusing another tenant's or
-// a global scope; the unique unreleased name, across tenants; Create ignoring
-// caller-supplied ID, CreatedAt and release data; Release marking the hold,
-// being a silent no-op for unknown, released and foreign holds, and failing
-// for a visible global hold; Active dropping released and expired holds (a
+// a global scope; the unique unreleased name per tenant, which another
+// tenant's or a global hold does not block; Create ignoring caller-supplied
+// ID, CreatedAt and release data; Release marking only the caller's own hold,
+// failing with retention.ErrHoldNotFound for unknown, released, foreign and
+// global-only names; Active dropping released and expired holds (a
 // hold expiring exactly at now is expired); newest-CreatedAt-first ordering.
 // retentiontest's own suite runs it against Fake and
 // pkg/retention/hold_store_integration_bdd_test.go runs it against the

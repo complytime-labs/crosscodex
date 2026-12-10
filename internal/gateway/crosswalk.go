@@ -165,10 +165,9 @@ func (s *Service) lookupCrosswalkCatalog(ctx context.Context, identity *authn.Id
 			"Run \"crosscodex catalog list\" to find the ID of an imported catalog", id))
 }
 
-// listCompletedJobs returns every completed job of the tenant, oldest
-// completion first (ties by job ID). It calls the pipeline backend, not the
-// ListJobs handler: crosswalk data is tenant-scoped, not owner-scoped, as the
-// mappings are.
+// listCompletedJobs returns every completed job the caller may read, oldest
+// completion first (ties by job ID): every one of the tenant for an admin,
+// else the caller's own, as the jobs RLS policy scopes the pipeline's list.
 func (s *Service) listCompletedJobs(ctx context.Context, tc *pb.TenantContext) ([]crosswalkJob, error) {
 	var jobs []crosswalkJob
 	token := ""

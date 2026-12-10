@@ -198,6 +198,22 @@ func dirEntries(dir string) []string {
 	return names
 }
 
+// snapshotDir returns every file in dir by name (a subdirectory as nil), so
+// specs can assert a set was not touched.
+func snapshotDir(dir string) map[string][]byte {
+	files := map[string][]byte{}
+	for _, name := range dirEntries(dir) {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.IsDir() {
+			files[name] = nil
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		Expect(err).NotTo(HaveOccurred())
+		files[name] = data
+	}
+	return files
+}
+
 // storedFingerprint reads dir's .fingerprint, failing the spec if absent.
 func storedFingerprint(dir string) string {
 	fp, err := testcerts.ReadFingerprint(dir)
@@ -296,6 +312,7 @@ var _ = Describe("Ensure", func() {
 
 	It("writes caller-owned files into the set and regenerates when they fail verification", func() {
 		opts := strictEnsure
+		opts.ExtraFiles = []string{"extra.pem"}
 		opts.WriteExtra = func(d string) error {
 			return os.WriteFile(filepath.Join(d, "extra.pem"), []byte("extra"), 0o600)
 		}
@@ -372,50 +389,39 @@ var _ = Describe("Ensure", func() {
 			opts.KeepUnmanaged = true
 		})
 
-		// snapshot returns every file in dir by name, so specs can assert a set was not touched.
-		snapshot := func(dir string) map[string][]byte {
-			files := map[string][]byte{}
-			for _, name := range dirEntries(dir) {
-				data, err := os.ReadFile(filepath.Join(dir, name))
-				Expect(err).NotTo(HaveOccurred())
-				files[name] = data
-			}
-			return files
-		}
-
 		It("keeps a valid set it did not generate, without adding a fingerprint", func() {
 			p, err := testcerts.Generate()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(p.WriteToDir(dir)).To(Succeed())
-			before := snapshot(dir)
+			before := snapshotDir(dir)
 
 			generated, err := testcerts.Ensure(dir, opts)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(generated).To(BeFalse())
-			Expect(snapshot(dir)).To(Equal(before))
+			Expect(snapshotDir(dir)).To(Equal(before))
 		})
 
 		It("keeps a set it did not generate that is valid now but inside the renewal margin, since it cannot renew it", func() {
 			writeOnly := generateWith(pkigen.WithValidDuration(time.Hour), pkigen.WithDNSNames("localhost", "db", "nats"),
 				pkigen.WithIPs(net.IPv4(127, 0, 0, 1)))
 			Expect(writeOnly.WriteToDir(dir)).To(Succeed())
-			before := snapshot(dir)
+			before := snapshotDir(dir)
 
 			generated, err := testcerts.Ensure(dir, opts)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(generated).To(BeFalse())
-			Expect(snapshot(dir)).To(Equal(before))
+			Expect(snapshotDir(dir)).To(Equal(before))
 		})
 
 		It("keeps a supplied set whose server cert is dual-use even when ServerAuthOnly is required, since the certificate policy is the supplier's", func() {
 			Expect(generateWith(pkigen.WithDNSNames("localhost", "db", "nats"), pkigen.WithIPs(net.IPv4(127, 0, 0, 1))).WriteToDir(dir)).To(Succeed())
-			before := snapshot(dir)
+			before := snapshotDir(dir)
 			opts.Verify.ServerAuthOnly = true
 
 			generated, err := testcerts.Ensure(dir, opts)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(generated).To(BeFalse())
-			Expect(snapshot(dir)).To(Equal(before))
+			Expect(snapshotDir(dir)).To(Equal(before))
 		})
 
 		It("refuses to replace an invalid set it did not generate and leaves it unchanged", func() {
@@ -425,14 +431,14 @@ var _ = Describe("Ensure", func() {
 			Expect(err).NotTo(HaveOccurred())
 			p.ServerKey = other.ServerKey
 			Expect(p.WriteToDir(dir)).To(Succeed())
-			before := snapshot(dir)
+			before := snapshotDir(dir)
 
 			_, err = testcerts.Ensure(dir, opts)
 			Expect(err).To(MatchError(testcerts.ErrUnmanagedDir))
 			Expect(err).To(MatchError(And(
 				ContainSubstring("server-key.pem does not match server.pem"),
 				ContainSubstring("remove the directory"))))
-			Expect(snapshot(dir)).To(Equal(before))
+			Expect(snapshotDir(dir)).To(Equal(before))
 		})
 
 		It("still regenerates a set it generated that has gone stale", func() {
@@ -452,6 +458,134 @@ var _ = Describe("Ensure", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(generated).To(BeTrue())
 		})
+	})
+
+	It("keeps a valid attestation keypair when it regenerates the certificates", func() {
+		opts := strictEnsure
+		opts.ExtraFiles = []string{testcerts.AttestationKeyFile, testcerts.AttestationPubFile}
+		opts.WriteExtra = testcerts.KeepOrWriteAttestationKeypair(dir)
+		opts.Verify.VerifyExtra = testcerts.VerifyAttestationKeypair
+		_, err := testcerts.Ensure(dir, opts)
+		Expect(err).NotTo(HaveOccurred())
+		before := snapshotDir(dir)
+		Expect(os.WriteFile(filepath.Join(dir, "ca.pem"), []byte("corrupted"), 0o644)).To(Succeed())
+
+		generated, err := testcerts.Ensure(dir, opts)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(generated).To(BeTrue())
+		after := snapshotDir(dir)
+		Expect(after["ca.pem"]).NotTo(Equal(before["ca.pem"]))
+		Expect(after[testcerts.AttestationKeyFile]).To(Equal(before[testcerts.AttestationKeyFile]))
+		Expect(after[testcerts.AttestationPubFile]).To(Equal(before[testcerts.AttestationPubFile]))
+	})
+
+	Describe("with files it does not manage in the directory", func() {
+		DescribeTable("refuses, names every such file, and changes nothing",
+			func(prepare func(dir string), foreign []string) {
+				_, err := testcerts.Ensure(dir, strictEnsure)
+				Expect(err).NotTo(HaveOccurred())
+				prepare(dir)
+				before := snapshotDir(dir)
+
+				generated, err := testcerts.Ensure(dir, strictEnsure)
+
+				Expect(err).To(MatchError(testcerts.ErrForeignFiles))
+				for _, name := range foreign {
+					Expect(err.Error()).To(ContainSubstring(name))
+				}
+				Expect(err.Error()).To(And(ContainSubstring("nothing was changed"), ContainSubstring("sibling directory")))
+				Expect(generated).To(BeFalse())
+				Expect(snapshotDir(dir)).To(Equal(before))
+			},
+			Entry("a client certificate and key saved next to a valid set", func(dir string) {
+				Expect(os.WriteFile(filepath.Join(dir, "reviewer.pem"), []byte("cert"), 0o644)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(dir, "reviewer-key.pem"), []byte("key"), 0o600)).To(Succeed())
+			}, []string{"reviewer.pem", "reviewer-key.pem"}),
+			Entry("a note saved next to a set that has gone stale", func(dir string) {
+				Expect(os.WriteFile(filepath.Join(dir, "ca.pem"), []byte("corrupted"), 0o644)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("mine"), 0o644)).To(Succeed())
+			}, []string{"notes.txt"}),
+			Entry("a subdirectory", func(dir string) {
+				Expect(os.Mkdir(filepath.Join(dir, "clients"), 0o700)).To(Succeed())
+			}, []string{"clients"}),
+		)
+
+		It("accepts the files ExtraFiles names", func() {
+			opts := strictEnsure
+			opts.ExtraFiles = []string{"extra.pem"}
+			opts.WriteExtra = func(d string) error {
+				return os.WriteFile(filepath.Join(d, "extra.pem"), []byte("extra"), 0o600)
+			}
+			_, err := testcerts.Ensure(dir, opts)
+			Expect(err).NotTo(HaveOccurred())
+
+			generated, err := testcerts.Ensure(dir, opts)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(generated).To(BeFalse())
+		})
+
+		It("accepts the shared server files of earlier releases in a per-service set, so it can replace that layout", func() {
+			services := []testcerts.ServiceIdentity{{Name: "db", DNSNames: []string{"db"}}}
+			opts := testcerts.EnsureOptions{
+				Verify: testcerts.VerifyOptions{Services: services, RequireFingerprint: true},
+				Generate: func() (*testcerts.PKI, error) {
+					return testcerts.GenerateServices("Test", 24*time.Hour*30, services)
+				},
+			}
+			_, err := testcerts.Ensure(dir, strictEnsure)
+			Expect(err).NotTo(HaveOccurred())
+
+			generated, err := testcerts.Ensure(dir, opts)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(generated).To(BeTrue())
+			Expect(dirEntries(dir)).NotTo(ContainElement("server.pem"))
+		})
+	})
+
+	Describe("with KeepExisting", func() {
+		var opts testcerts.EnsureOptions
+
+		BeforeEach(func() {
+			opts = strictEnsure
+			opts.KeepExisting = true
+		})
+
+		It("keeps a valid set", func() {
+			_, err := testcerts.Ensure(dir, strictEnsure)
+			Expect(err).NotTo(HaveOccurred())
+			before := snapshotDir(dir)
+
+			generated, err := testcerts.Ensure(dir, opts)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(generated).To(BeFalse())
+			Expect(snapshotDir(dir)).To(Equal(before))
+		})
+
+		It("refuses to replace a set that fails verification, says why, and changes nothing", func() {
+			_, err := testcerts.Ensure(dir, strictEnsure)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(filepath.Join(dir, "ca.pem"), []byte("corrupted"), 0o644)).To(Succeed())
+			before := snapshotDir(dir)
+
+			generated, err := testcerts.Ensure(dir, opts)
+
+			Expect(err).To(MatchError(testcerts.ErrReplaceRefused))
+			Expect(err.Error()).To(ContainSubstring("ca.pem"))
+			Expect(generated).To(BeFalse())
+			Expect(snapshotDir(dir)).To(Equal(before))
+		})
+
+		DescribeTable("generates where there is no set to lose",
+			func(prepare func(dir string)) {
+				prepare(dir)
+				generated, err := testcerts.Ensure(dir, opts)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(generated).To(BeTrue())
+			},
+			Entry("a missing directory", func(string) {}),
+			Entry("an empty directory", func(dir string) { Expect(os.MkdirAll(dir, 0o700)).To(Succeed()) }),
+		)
 	})
 
 	It("generates exactly once when many goroutines ensure the same directory", func() {

@@ -1,0 +1,7 @@
+# deploy:local only: the trial stack's daemon drop-in (local.config.yaml),
+# which maps reviewer certificates from `task deploy:local:reviewer` to the
+# reviewer role. The production stack (`task deploy:up`) never loads this.
+services:
+  crosscodexd:
+    volumes:
+      - ./local.config.yaml:/etc/crosscodex/conf.d/40-local.yaml:ro

@@ -2,6 +2,7 @@ package retentiontest_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -112,8 +113,8 @@ var _ = Describe("Property Specifications", Ordered, func() {
 			if _, err := fake.Create(ownerCtx, retention.Hold{Name: "h", Scope: retention.HoldScope{TenantID: owner}}); err != nil {
 				t.Fatalf("Create: %v", err)
 			}
-			if err := fake.Release(otherCtx, "h", "intruder"); err != nil {
-				t.Fatalf("Release by other tenant: %v", err)
+			if err := fake.Release(otherCtx, "h", "intruder"); !errors.Is(err, retention.ErrHoldNotFound) {
+				t.Fatalf("Release by other tenant = %v; want ErrHoldNotFound", err)
 			}
 			seen, err := fake.List(otherCtx)
 			if err != nil || len(seen) != 0 {

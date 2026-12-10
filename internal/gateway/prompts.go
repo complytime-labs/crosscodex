@@ -23,7 +23,7 @@ import (
 // That NotFound is returned unchanged, to anyone. Every other answer about a
 // job, a render or a refusal (which can tell of the job's catalogs, its
 // verdicts or whether it ran), reaches only the owner or an admin; anyone
-// else gets PermissionDenied. Rendering calls no LLM.
+// else gets the NotFound of a missing job. Rendering calls no LLM.
 func (s *Service) RenderPrompt(ctx context.Context, req *connect.Request[pb.RenderPromptRequest]) (*connect.Response[pb.RenderPromptResponse], error) {
 	start := time.Now()
 	identity := identityFromContext(ctx)

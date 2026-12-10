@@ -44,11 +44,13 @@
 // Every tenant-scoped operation must go through a transaction. The
 // TenantPool sets app.current_tenant via public.enter_tenant (which
 // refuses deleted tenants) and optionally app.current_user via SET LOCAL.
-// PostgreSQL reverts both on rollback or commit. Direct Query/Exec calls on TenantPool return ErrTenantRequired
+// It leaves app.current_user unset when the context's authn.Identity is that
+// user, of that tenant, with the admin role: an admin acts on every job of
+// its tenant. PostgreSQL reverts both on rollback or commit. Direct Query/Exec calls on TenantPool return ErrTenantRequired
 // because SET LOCAL has no effect outside a transaction.
 //
 //	ctx, err := tenant.WithTenant(ctx, tenantID)
-//	ctx  = tenant.WithUser(ctx, userID)  // optional: limits to user's own jobs
+//	ctx  = tenant.WithUser(ctx, userID)  // optional: limits a non-admin to its own jobs
 //
 //	tx, err := tenantConn.Begin(ctx)
 //	if err != nil { return err }

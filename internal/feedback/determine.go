@@ -117,7 +117,8 @@ func (s *Service) RecordDetermination(ctx context.Context, req *connect.Request[
 	}
 	if finalType != "" && finalType != m.RelationshipType {
 		return nil, invalid("final_type %s is not mapping %s's type %s, and a determination cannot change a mapping's type. "+
-			"Record is_valid=false and re-run the analysis; nothing was recorded", finalType, m.ID, m.RelationshipType)
+			"Record is_valid=false ('crosscodex results determine %s %s --invalid --rationale <why>') and re-run the analysis; nothing was recorded",
+			finalType, m.ID, m.RelationshipType, m.JobID, m.ID)
 	}
 
 	resp, err := s.determine(ctx, tenantID, identity.Subject, m, msg.GetIsValid(), finalType, rationale, msg.GetEvidence())
@@ -150,8 +151,9 @@ func (s *Service) determine(ctx context.Context, tenantID, reviewer string, m Ma
 	key := cleaning.VerdictKey{JobID: m.JobID, SourceID: m.SourceID, TargetID: m.TargetID}
 	switch {
 	case !isValid && reviewed && prev.Status == ReviewInvalid:
-		return nil, fmt.Errorf("mapping %s is already invalid by determination %s; record is_valid=true to restore it. Nothing was recorded: %w",
-			m.ID, prev.DeterminationID, ErrAlreadyInvalid)
+		return nil, fmt.Errorf("mapping %s is already invalid by determination %s; record is_valid=true to restore it "+
+			"('crosscodex results determine %s %s --valid --rationale <why>'). Nothing was recorded: %w",
+			m.ID, prev.DeterminationID, m.JobID, m.ID, ErrAlreadyInvalid)
 	case !isValid:
 		outcome = ReviewInvalid
 		live, err := s.verdicts.VerdictEdges(ctx, tenantID, []cleaning.VerdictKey{key})

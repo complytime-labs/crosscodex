@@ -43,9 +43,36 @@ func LatestMigrationVersion() (uint, error) {
 	return latest, nil
 }
 
+// lastPreReleaseVersion is the highest schema version a pre-release build
+// ever recorded. Pre-release migrations were folded into the baseline
+// (001_initial_schema) twice, retiring versions 2 to 13 and later 2 to 4, so
+// a database at one of them was migrated by an earlier pre-release build and
+// cannot be upgraded. Remove it, and the refusal in versionAheadError, when
+// the first migration after the baseline is added: that migration reuses
+// version 2.
+const lastPreReleaseVersion = 13
+
+// versionAheadError returns the refusal for a database whose recorded schema
+// version is above latest, the newest embedded migration, or nil when it is
+// not. Both the startup check and the migrator use it, so neither starts on,
+// nor touches, such a database.
+func versionAheadError(version int64, latest uint) error {
+	switch {
+	case version <= int64(latest):
+		return nil
+	case version <= lastPreReleaseVersion:
+		return fmt.Errorf("%w: its schema is at version %d, and that build's migrations are now folded into the baseline (version %d), so it cannot be upgraded. "+
+			"Recreate it (for the compose deployment, `task deploy:down VOLUMES=1`), then run `crosscodexd migrate` and start crosscodexd again",
+			ErrPreReleaseSchema, version, latest)
+	default:
+		return fmt.Errorf("the database schema is at version %d, newer than this crosscodexd (version %d). Upgrade crosscodexd; do not run an older binary against a newer schema", version, latest)
+	}
+}
+
 // CheckSchemaVersion refuses a database whose schema is not at
-// LatestMigrationVersion, whose last migration failed (dirty), or that was
-// created from an earlier edition of the baseline (baselineColumns). The daemon
+// LatestMigrationVersion (ErrPreReleaseSchema for one an earlier pre-release
+// build migrated past the baseline), whose last migration failed (dirty), or that was
+// created from an earlier edition of the baseline (baselineColumns, baselineIndexes). The daemon
 // never migrates; `crosscodexd migrate` does, as the schema owner. Call it on
 // the app_user (database.dsn) connection; other restricted roles lack the
 // SELECT grant on schema_migrations.
@@ -59,13 +86,16 @@ func CheckSchemaVersion(ctx context.Context, q RowQueryer) error {
 	if err := q.QueryRowContext(ctx, "SELECT version, dirty FROM schema_migrations").Scan(&version, &dirty); err != nil {
 		return fmt.Errorf("cannot read the schema version (%w). Run `crosscodexd migrate` with database.migration_dsn set to the schema owner, then start crosscodexd again", err)
 	}
+	// A database ahead of this binary is refused whether or not it is dirty:
+	// recreating it or upgrading crosscodexd is the remedy either way.
+	if err := versionAheadError(version, want); err != nil {
+		return err
+	}
 	switch {
 	case dirty:
 		return fmt.Errorf("%w: schema migration %d failed part-way. Inspect and repair the database as the schema owner, then rerun `crosscodexd migrate`", ErrMigrationDirty, version)
 	case version < int64(want):
 		return fmt.Errorf("the database schema is at version %d but this crosscodexd needs version %d. Run `crosscodexd migrate` with database.migration_dsn set to the schema owner, then start crosscodexd again", version, want)
-	case version > int64(want):
-		return fmt.Errorf("the database schema is at version %d, newer than this crosscodexd (version %d). Upgrade crosscodexd; do not run an older binary against a newer schema", version, want)
 	}
 	for _, c := range baselineColumns {
 		var present bool
@@ -89,6 +119,16 @@ func CheckSchemaVersion(ctx context.Context, q RowQueryer) error {
 			return staleBaselineError(version, c.function+"() column "+c.column)
 		}
 	}
+	for _, c := range baselineIndexes {
+		var present bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_indexes
+			WHERE schemaname = 'public' AND tablename = $1 AND indexname = $2)`, c.table, c.index).Scan(&present); err != nil {
+			return fmt.Errorf("cannot check the schema for index %s (%w). Check the database connection, then start crosscodexd again", c.index, err)
+		}
+		if !present {
+			return staleBaselineError(version, "index "+c.index)
+		}
+	}
 	return nil
 }
 
@@ -107,7 +147,12 @@ func staleBaselineError(version int64, what string) error {
 // release). Such a database reports the current version but lacks them, so
 // CheckSchemaVersion looks for each; the daemon would otherwise start and
 // fail at its first write. Add a column here when folding one into the
-// baseline; the list empties once migrations are append-only.
+// baseline (an index: baselineIndexes); the list empties once migrations are append-only.
+//
+// A database migrated past the baseline by an earlier build is refused by
+// its version instead (versionAheadError). catalogs.document_slug marks a
+// version-1 database created before the catalog document, mapping feedback
+// and stage progress migrations were folded in: it lacks all of them.
 var baselineColumns = []struct{ table, column string }{
 	{"jobs", "error_class"},
 	{"job_stages", "cache_attempt"},
@@ -120,15 +165,24 @@ var baselineColumns = []struct{ table, column string }{
 	{"catalog_containers", "container_key"},
 	{"catalog_containers", "label"},
 	{"controls", "container_key"},
+	{"catalogs", "document_slug"},
 	{"edge_findings", "finding_id"},
 	{"edge_finding_decisions", "decision_id"},
 	{"edge_cleaning_runs", "plan_token"},
+	{"job_stage_progress", "last_waiting_at"},
 }
 
 // baselineFunctionColumns are result columns of set-returning functions
 // folded into the baseline the same way.
 var baselineFunctionColumns = []struct{ function, column string }{
 	{"resumable_jobs", "error_class"},
+}
+
+// baselineIndexes are indexes folded into the baseline the same way, where
+// the old edition had a different index (or none) and the database would
+// otherwise keep running with it, silently.
+var baselineIndexes = []struct{ table, index string }{
+	{"retention_holds", "retention_holds_tenant_name_active_uidx"},
 }
 
 // CheckRestrictedRole refuses a connection whose role bypasses row-level

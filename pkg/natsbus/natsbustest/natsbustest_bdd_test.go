@@ -134,6 +134,37 @@ var _ = Describe("Fake", func() {
 			Expect(fake.Published()).To(BeEmpty())
 		})
 
+		It("records PublishConfirmed with Confirmed set, and no other publish method does", func() {
+			Expect(fake.PublishWithHeaders(ctx, "a", []byte("one"), nil)).To(Succeed())
+			Expect(fake.PublishConfirmed(ctx, "b", []byte("two"), map[string][]string{"K": {"v"}})).To(Succeed())
+
+			Expect(fake.Published()).To(Equal([]natsbustest.Publication{
+				{Subject: "a", Data: []byte("one")},
+				{Subject: "b", Data: []byte("two"), Headers: map[string][]string{"K": {"v"}}, Confirmed: true},
+			}))
+		})
+
+		It("lets PublishConfirmedFunc alone decide the result and still records the call, which was published", func() {
+			fake.PublishConfirmedFunc = func(context.Context, string, []byte, map[string][]string) error {
+				return natsbus.ErrNotConfirmed
+			}
+			Expect(fake.PublishConfirmed(ctx, "s", []byte("d"), nil)).To(MatchError(natsbus.ErrNotConfirmed))
+			Expect(fake.Published()).To(HaveLen(1))
+		})
+
+		It("rejects a confirmed publish without a tenant or after Close, before the Func and without recording", func() {
+			reached := false
+			fake.PublishConfirmedFunc = func(context.Context, string, []byte, map[string][]string) error {
+				reached = true
+				return nil
+			}
+			Expect(fake.PublishConfirmed(context.Background(), "s", nil, nil)).To(MatchError(tenant.ErrNoTenant))
+			Expect(fake.Close()).To(Succeed())
+			Expect(fake.PublishConfirmed(ctx, "s", nil, nil)).To(MatchError(natsbus.ErrConnectionClosed))
+			Expect(reached).To(BeFalse())
+			Expect(fake.Published()).To(BeEmpty())
+		})
+
 		It("rejects a publish without a tenant in the context, before the Func and without recording", func() {
 			reached := false
 			fake.PublishFunc = func(context.Context, string, []byte) error { reached = true; return nil }

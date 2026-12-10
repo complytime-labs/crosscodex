@@ -1050,7 +1050,7 @@ var _ = Describe("Service", func() {
 					Expect(err).To(HaveOccurred())
 					Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
 					Expect(err.Error()).To(ContainSubstring("unsupported catalog format"))
-					Expect(err.Error()).To(ContainSubstring("Only OSCAL JSON catalogs can be imported"))
+					Expect(err.Error()).To(ContainSubstring("only OSCAL JSON catalogs can be imported"))
 					Expect(err.Error()).To(ContainSubstring(advice))
 					Expect(err.Error()).NotTo(ContainSubstring(wrongAdvice))
 					Expect(err.Error()).NotTo(ContainSubstring("structurer"))

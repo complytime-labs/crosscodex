@@ -67,7 +67,7 @@ var _ = Describe("RecipeHash", func() {
 
 	It("ignores the settings that do not change the result", func() {
 		o := testOptions()
-		o.Concurrency, o.MaxChunks, o.Timeout = 1, 99, time.Hour
+		o.Concurrency, o.MaxChunks, o.Timeout, o.TimeoutRetries = 1, 99, time.Hour, 3
 		Expect(llmextract.RecipeHash("input-1", p, "rev-1", o)).To(Equal(base()))
 	})
 })

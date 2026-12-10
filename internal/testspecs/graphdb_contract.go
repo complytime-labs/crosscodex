@@ -457,7 +457,11 @@ func timePtr(t time.Time) *time.Time { return &t }
 // Three clauses are tested per driver instead of here:
 //   - ExecuteQuery's query-execution clauses (whole-token $name
 //     substitution; ErrNotSupported from drivers without an openCypher
-//     engine), because the in-memory driver cannot execute Cypher.
+//     engine; ErrInvalidCypher for a syntax error), because the in-memory
+//     driver cannot execute Cypher. The read-only clause is the exception:
+//     every driver runs "ExecuteQuery refuses a query that writes", and a
+//     driver without an engine passes it by returning ErrNotSupported and
+//     changing nothing.
 //   - Concurrent first-time CreateGraph, because agedriver's restricted
 //     graph_user cannot create a graph (the tenant trigger does), so the
 //     shared specs run against a provisioned tenant.
@@ -785,6 +789,57 @@ func GraphDBContractBehavior(setup GraphDBSetup) func() {
 				mustEdge("a", "c", graphdb.Edge{ID: "e1", Label: "MAPS_TO_2", ValidFrom: contractT0, Properties: map[string]any{"kind_1": "x"}})
 				gomega.Expect(relEdgeIDs(currentEdges(graphdb.RelationshipQuery{TargetLabel: "_Control_2", EdgeLabel: "MAPS_TO_2", Properties: map[string]any{"kind_1": "x"}}))).To(gomega.Equal([]string{"e1"}))
 			})
+		})
+
+		ginkgo.Describe("ExecuteQuery refuses a query that writes", func() {
+			ginkgo.BeforeEach(func() {
+				gomega.Expect(db.CreateNode(ctx, tenant, graphdb.Node{ID: "a", Label: "Control", ValidFrom: contractT0, Properties: map[string]any{"title": "original"}})).To(gomega.Succeed())
+				mustNode("b", "Control")
+				mustNode("c", "Control")
+				mustEdge("a", "b", graphdb.Edge{ID: "e1", Label: "MAPS", ValidFrom: contractT0, Properties: map[string]any{"kind": "original"}})
+			})
+
+			// Node c has no edges, so deleting it needs no DETACH: it is the
+			// write a driver must catch without help from an edge check.
+			ginkgo.DescribeTable("with ErrReadOnlyViolation and an actionable message, and changes nothing",
+				func(cypher string) {
+					before := map[string]*graphdb.Node{}
+					for _, id := range []string{"a", "b", "c"} {
+						n, err := db.GetNode(ctx, tenant, id)
+						gomega.Expect(err).NotTo(gomega.HaveOccurred())
+						before[id] = n
+					}
+
+					rows, err := db.ExecuteQuery(ctx, tenant, cypher, nil)
+					gomega.Expect(rows).To(gomega.BeNil())
+					// A driver without an openCypher engine runs no query and
+					// returns ErrNotSupported; every other driver must refuse.
+					if !errors.Is(err, graphdb.ErrNotSupported) {
+						gomega.Expect(err).To(gomega.MatchError(graphdb.ErrReadOnlyViolation))
+						gomega.Expect(err.Error()).To(gomega.ContainSubstring("ExecuteQuery is read-only; write with CreateNode, CreateEdge, BulkCreateEdges or SupersedeFact instead"))
+					}
+
+					_, err = db.GetNode(ctx, tenant, "bad")
+					gomega.Expect(err).To(gomega.MatchError(graphdb.ErrNodeNotFound))
+					for _, id := range []string{"a", "b", "c"} {
+						n, err := db.GetNode(ctx, tenant, id)
+						gomega.Expect(err).NotTo(gomega.HaveOccurred(), "node %s was deleted", id)
+						gomega.Expect(n).To(gomega.Equal(before[id]), "node %s changed", id)
+					}
+					rels := currentEdges(graphdb.RelationshipQuery{})
+					gomega.Expect(relEdgeIDs(rels)).To(gomega.Equal([]string{"e1"}))
+					gomega.Expect(rels[0].Edge.Properties).To(gomega.HaveKeyWithValue("kind", "original"))
+				},
+				ginkgo.Entry("SET on a node", "MATCH (n:Control) WHERE n.id = 'a' SET n.title = 'changed' RETURN n.id"),
+				ginkgo.Entry("SET on an edge", "MATCH ()-[r:MAPS]->() SET r.kind = 'changed' RETURN r.id"),
+				ginkgo.Entry("REMOVE", "MATCH (n:Control) WHERE n.id = 'a' REMOVE n.title RETURN n.id"),
+				ginkgo.Entry("DELETE of a node without edges", "MATCH (n:Control) WHERE n.id = 'c' DELETE n"),
+				ginkgo.Entry("DELETE of a node with edges", "MATCH (n:Control) WHERE n.id = 'a' DELETE n"),
+				ginkgo.Entry("DELETE of an edge", "MATCH ()-[r:MAPS]->() DELETE r"),
+				ginkgo.Entry("DETACH DELETE", "MATCH (n:Control) DETACH DELETE n"),
+				ginkgo.Entry("CREATE", "CREATE (n:Control {id: 'bad'}) RETURN n.id"),
+				ginkgo.Entry("MERGE", "MERGE (n:Control {id: 'bad'}) RETURN n.id"),
+			)
 		})
 
 		ginkgo.Describe("nodes", func() {

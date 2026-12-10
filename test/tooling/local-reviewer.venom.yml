@@ -1,0 +1,90 @@
+name: deploy:local:reviewer issues a reviewer-only certificate beside the PKI and registers the reviewer, idempotently
+
+vars:
+  root: "."
+
+testcases:
+  - name: a running local stack gets a reviewer certificate, a registration and the CLI flags, and a rerun keeps the certificate
+    steps:
+      - type: exec
+        script: |
+          export STUB_PS=stubproj_crosscodexd_1
+          export STUB_MOUNTS="/certs /etc/crosscodex/config.yaml /etc/crosscodex/conf.d/40-local.yaml"
+          export STUB_ENV="CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=postgres://tenant_admin:x@db:5432/crosscodex"
+          REVIEWER=alice BY=tester REASON="trial review" bash {{.root}}/test/tooling/lib/local-reviewer.sh {{.root}} 2
+        timeout: 300
+        assertions:
+          - result.systemout ShouldContainSubstring "Client certificate written to SCRATCH/out/reviewers/alice.pem"
+          - result.systemout ShouldContainSubstring "Client certificate SCRATCH/out/reviewers/alice.pem is valid; kept"
+          - result.systemout ShouldContainSubstring "exec=stubproj_crosscodexd_1 /crosscodexd admin reviewer add --tenant default --reviewer alice --by tester --reason trial review"
+          - result.systemout ShouldContainSubstring "--tls-cert SCRATCH/out/reviewers/alice.pem --tls-key SCRATCH/out/reviewers/alice-key.pem"
+          - result.systemout ShouldContainSubstring "--endpoint https://localhost:50999"
+          - result.systemout ShouldContainSubstring run1_exit=0
+          - result.systemout ShouldContainSubstring run2_exit=0
+          - result.systemout ShouldContainSubstring "reviewers=[alice-key.pem alice.pem ]"
+          - result.systemout ShouldContainSubstring pki_unchanged=yes
+
+  - name: the admin certificate's name is refused, so no certificate holds both roles
+    steps:
+      - type: exec
+        script: |
+          export STUB_PS=stubproj_crosscodexd_1
+          REVIEWER=client REASON=r bash {{.root}}/test/tooling/lib/local-reviewer.sh {{.root}} 1
+        timeout: 300
+        assertions:
+          - result.systemout ShouldContainSubstring "must not hold both roles"
+          - result.systemout ShouldContainSubstring run1_exit=1
+          - result.systemout ShouldNotContainSubstring exec=
+          - result.systemout ShouldContainSubstring "reviewers=[]"
+
+  - name: a reviewer ID that is not plain lowercase letters and digits is refused before any command runs
+    steps:
+      - type: exec
+        script: |
+          export STUB_PS=stubproj_crosscodexd_1
+          REVIEWER='a;b' REASON=r bash {{.root}}/test/tooling/lib/local-reviewer.sh {{.root}} 1
+        timeout: 300
+        assertions:
+          - result.systemout ShouldContainSubstring "is not a valid reviewer ID"
+          - result.systemout ShouldContainSubstring run1_exit=1
+          - result.systemout ShouldNotContainSubstring exec=
+
+  - name: a stack started without the reviewer drop-in is told to rerun deploy:local, and nothing is issued
+    steps:
+      - type: exec
+        script: |
+          export STUB_PS=stubproj_crosscodexd_1
+          export STUB_MOUNTS="/certs /etc/crosscodex/config.yaml"
+          export STUB_ENV="CROSSCODEX_DATABASE_TENANT_ADMIN_DSN="
+          REVIEWER=alice REASON=r bash {{.root}}/test/tooling/lib/local-reviewer.sh {{.root}} 1
+        timeout: 300
+        assertions:
+          - result.systemout ShouldContainSubstring "Rerun 'task deploy:local'"
+          - result.systemout ShouldContainSubstring run1_exit=1
+          - result.systemout ShouldNotContainSubstring exec=
+          - result.systemout ShouldContainSubstring "reviewers=[]"
+
+  - name: with no stack running it says to start one
+    steps:
+      - type: exec
+        script: REVIEWER=alice REASON=r bash {{.root}}/test/tooling/lib/local-reviewer.sh {{.root}} 1
+        timeout: 300
+        assertions:
+          - result.systemout ShouldContainSubstring "Start the stack with 'task deploy:local'"
+          - result.systemout ShouldContainSubstring run1_exit=1
+
+  - name: an existing reviewer key it did not issue is refused, never overwritten, and the reviewer is not registered
+    steps:
+      - type: exec
+        script: |
+          export STUB_PS=stubproj_crosscodexd_1
+          export STUB_MOUNTS="/etc/crosscodex/conf.d/40-local.yaml"
+          export STUB_ENV="CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=postgres://tenant_admin:x@db:5432/crosscodex"
+          REVIEWER=alice REASON=r bash {{.root}}/test/tooling/lib/local-reviewer.sh {{.root}} 1 foreign-key
+        timeout: 300
+        assertions:
+          - result.systemout ShouldContainSubstring "cannot be kept"
+          - result.systemout ShouldContainSubstring "remove both files"
+          - result.systemout ShouldContainSubstring run1_exit=1
+          - result.systemout ShouldNotContainSubstring exec=
+          - result.systemout ShouldContainSubstring "reviewers=[alice-key.pem ]"

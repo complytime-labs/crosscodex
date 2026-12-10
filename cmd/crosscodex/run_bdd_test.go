@@ -424,7 +424,7 @@ var _ = Describe("run status", func() {
 			Expect(got.Stages).To(HaveLen(2))
 			Expect(got.Stages[0]).To(HaveKeyWithValue("progress", map[string]any{
 				"tasks_total": 10.0, "tasks_done": 9.0, "tasks_succeeded": 8.0, "tasks_failed": 1.0,
-				"tasks_retried": 3.0, "tasks_cache_hits": 2.0, "last_success_at": "2026-11-24T09:30:00Z"}))
+				"tasks_retried": 3.0, "tasks_cache_hits": 2.0, "last_success_at": "2026-11-24T09:30:00Z", "last_waiting_at": ""}))
 			Expect(got.Stages[1]).NotTo(HaveKey("progress"))
 		})
 
@@ -474,6 +474,68 @@ var _ = Describe("run status", func() {
 				"Task progress:\n  "+intanalyzer.CleanDisplay("evil\x1b[2J\nfake", maxUntrustedDisplayBytes)+
 					"  RUNNING  0/0  ok 0  cached 0  failed 0  retried 0  last success never\n"),
 		)
+
+		Describe("waiting for workers", func() {
+			now := lastSuccess.Add(42 * time.Second)
+			const waitingHeader = "Waiting for workers:\n"
+
+			// waitingStage is a running stage with 6 tasks, done of them
+			// finished, whose last success and last wait are the given times.
+			waitingStage := func(name string, status pb.JobStatus, done int32, last, other *time.Time) *pb.JobStage {
+				p := &pb.StageProgress{TasksTotal: 6, TasksDone: done, TasksSucceeded: done}
+				if last != nil {
+					p.LastSuccessAt = timestamppb.New(*last)
+				}
+				if other != nil {
+					p.LastWaitingAt = timestamppb.New(*other)
+				}
+				return &pb.JobStage{StageName: name, Status: status, Progress: p}
+			}
+			at := func(d time.Duration) *time.Time { t := lastSuccess.Add(d); return &t }
+
+			It("says which running stages wait while the workers run other work, and since when", func() {
+				var buf strings.Builder
+				writeProgressLines(&buf, []*pb.JobStage{
+					waitingStage("classify", pb.JobStatus_JOB_STATUS_RUNNING, 0, nil, at(30*time.Second)),
+					waitingStage("embedding", pb.JobStatus_JOB_STATUS_RUNNING, 2, at(0), at(40*time.Second)),
+				}, now)
+
+				Expect(buf.String()).To(HaveSuffix(waitingHeader +
+					"  classify   6 tasks unfinished, no result while the workers ran other work, last seen 12s ago (other jobs, or this job's other stages); jobs take turns on the workers\n" +
+					"  embedding  4 tasks unfinished, no result while the workers ran other work, last seen 2s ago (other jobs, or this job's other stages); jobs take turns on the workers\n"))
+			})
+
+			DescribeTable("says nothing of waiting for a stage that is not waiting",
+				func(stage *pb.JobStage) {
+					var buf strings.Builder
+					writeProgressLines(&buf, []*pb.JobStage{stage}, now)
+					Expect(buf.String()).To(HavePrefix("Task progress:\n"))
+					Expect(buf.String()).NotTo(ContainSubstring("Waiting"))
+				},
+				Entry("never seen waiting", waitingStage("classify", pb.JobStatus_JOB_STATUS_RUNNING, 0, nil, nil)),
+				Entry("a success after the last wait", waitingStage("classify", pb.JobStatus_JOB_STATUS_RUNNING, 2, at(40*time.Second), at(30*time.Second))),
+				Entry("every task finished", waitingStage("classify", pb.JobStatus_JOB_STATUS_RUNNING, 6, nil, at(30*time.Second))),
+				Entry("a stage no longer running", waitingStage("classify", pb.JobStatus_JOB_STATUS_FAILED, 0, nil, at(30*time.Second))),
+			)
+
+			It("gives the last wait in --json as last_waiting_at, empty when unset", func() {
+				job := jobWithProgress()
+				job.Stages = append(job.Stages, waitingStage("embedding", pb.JobStatus_JOB_STATUS_RUNNING, 0, nil, at(30*time.Second)))
+				var got struct {
+					Stages []map[string]any `json:"stages"`
+				}
+				Expect(json.Unmarshal([]byte(runStatus(job, "--json")), &got)).To(Succeed())
+				Expect(got.Stages[0]).To(HaveKeyWithValue("progress", HaveKeyWithValue("last_waiting_at", "")))
+				Expect(got.Stages[2]).To(HaveKeyWithValue("progress", HaveKeyWithValue("last_waiting_at", "2026-11-24T09:30:30Z")))
+			})
+
+			It("explains in its help when a stage is waiting for workers", func() {
+				out, _, err := execute(newRunCmd(&cliState{}), "status", "--help")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(out).To(ContainSubstring("Waiting for workers"))
+				Expect(out).To(ContainSubstring("last_waiting_at"))
+			})
+		})
 	})
 
 	It("gives an empty stages list for a job without stages", func() {

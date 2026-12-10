@@ -59,6 +59,17 @@ type LLMExtractionConfig struct {
 	// record is deleted, importing its document calls the LLM again, and the
 	// model's output can differ, so the catalog may get a new ID.
 	MaxStored int `yaml:"max_stored" json:"max_stored"`
+	// TimeoutRetries is how many times one chunk's call is sent again after
+	// it outlasted llm.timeout, 0 to 3; 0 (the default) never re-sends. A
+	// timed-out call may already have been processed, and billed, by the
+	// model's provider, so each re-send may bill it again; and a model server
+	// may keep working on the abandoned call, so a re-send adds to its queue.
+	// Enable it for a model server that is sometimes busy with other work
+	// (such as analysis jobs) and whose calls cost nothing extra. Re-sends are
+	// counted in the import's LLM calls, so one import makes at most
+	// chunks x (2 + timeout_retries) calls. catalog.llm_extraction.timeout
+	// still bounds the whole extraction.
+	TimeoutRetries int `yaml:"timeout_retries" json:"timeout_retries"`
 	// Concurrency is how many chunks are sent at once, 1 to 16. Global-only.
 	// The default is 1, like worker.max_in_flight: match it to the model
 	// server's parallel slots, because a call beyond them queues there and
@@ -83,6 +94,7 @@ type LLMExtractionOverride struct {
 	MaxTokens           *int     `yaml:"max_tokens" json:"max_tokens"`
 	Temperature         *float64 `yaml:"temperature" json:"temperature"`
 	MaxStored           *int     `yaml:"max_stored" json:"max_stored"`
+	TimeoutRetries      *int     `yaml:"timeout_retries" json:"timeout_retries"`
 }
 
 // LLMExtractionTenantConfig holds the resolved LLM extraction settings for a
@@ -96,6 +108,7 @@ type LLMExtractionTenantConfig struct {
 	MaxTokens           int
 	Temperature         float64
 	MaxStored           int
+	TimeoutRetries      int
 	Concurrency         int
 	Timeout             time.Duration
 }
@@ -107,7 +120,7 @@ func (c *LLMExtractionConfig) ForTenant(tenantID string) LLMExtractionTenantConf
 	tc := LLMExtractionTenantConfig{
 		Enabled: c.Enabled, Model: c.Model, ChunkChars: c.ChunkChars, MaxChunks: c.MaxChunks,
 		MaxControlsPerChunk: c.MaxControlsPerChunk, MaxTokens: c.MaxTokens, Temperature: c.Temperature,
-		MaxStored: c.MaxStored, Concurrency: c.Concurrency, Timeout: c.Timeout,
+		MaxStored: c.MaxStored, TimeoutRetries: c.TimeoutRetries, Concurrency: c.Concurrency, Timeout: c.Timeout,
 	}
 	if o, ok := c.TenantOverrides[tenantID]; ok {
 		if o.Enabled != nil {
@@ -133,6 +146,9 @@ func (c *LLMExtractionConfig) ForTenant(tenantID string) LLMExtractionTenantConf
 		}
 		if o.MaxStored != nil {
 			tc.MaxStored = *o.MaxStored
+		}
+		if o.TimeoutRetries != nil {
+			tc.TimeoutRetries = *o.TimeoutRetries
 		}
 	}
 	return tc
@@ -176,6 +192,8 @@ var llmExtractionIntFields = []llmExtractionIntField{
 		func(c *LLMExtractionConfig) int { return c.MaxTokens }, func(o LLMExtractionOverride) *int { return o.MaxTokens }},
 	{"max_stored", "the most extraction records one tenant keeps; past it the oldest is deleted, and importing its document again calls the LLM again (default 256)", 1, 100000,
 		func(c *LLMExtractionConfig) int { return c.MaxStored }, func(o LLMExtractionOverride) *int { return o.MaxStored }},
+	{"timeout_retries", "how many times a chunk's call that outlasted llm.timeout is sent again; each re-send may bill it again (default 0)", 0, 3,
+		func(c *LLMExtractionConfig) int { return c.TimeoutRetries }, func(o LLMExtractionOverride) *int { return o.TimeoutRetries }},
 	{"concurrency", "how many chunks are sent at once; global-only (default 1)", 1, 16,
 		func(c *LLMExtractionConfig) int { return c.Concurrency }, nil},
 }

@@ -158,10 +158,22 @@ total is the tasks the stage dispatched. done is ok plus failed: the tasks
 that finished. ok includes the cached tasks, answered from the result cache
 instead of the model. retried counts retry attempts, not tasks: a task
 retried twice counts 2. last success is the time since a worker last
-completed a task (cache hits do not move it), or never. A resumed stage
-adds to its earlier counts, so done can exceed total. A stage without
+completed a task (cache hits do not move it), or never. A stage that runs
+again in the same job (a retry from failure, a resumed job) shows its
+latest run only; done never exceeds total. A stage without
 recorded progress (not started, or a job from before progress was recorded)
-has no row, and no "progress" object in --json.`,
+has no row, and no "progress" object in --json.
+
+Jobs running at the same time take turns on the workers. A stage is seen
+waiting when, over a progress flush interval, the workers finished only
+other work (other jobs, of any user or tenant, or this job's other stages)
+and the stage got no result. A running stage with unfinished tasks, seen
+waiting since its last success, is listed under "Waiting for workers" with
+the time since it was last seen waiting; its tasks start in turn. In --json
+this is progress.last_waiting_at, "" when never seen: the stage is waiting
+when it is RUNNING, tasks_done is below tasks_total, and last_waiting_at is
+later than last_success_at or last_success_at is "". Nothing about the other
+work is shown but that it ran.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			jobID := args[0]
 			tenant, _ := cmd.Flags().GetString("tenant")

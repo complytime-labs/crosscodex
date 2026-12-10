@@ -55,7 +55,7 @@ testcases:
           - result.systemout ShouldContainSubstring are valid; kept
           - result.systemout ShouldContainSubstring unchanged=yes
 
-  - name: deploy verify rejects the shared-server-key layout of earlier releases and the generator replaces it
+  - name: deploy verify rejects the shared-server-key layout of earlier releases and the generator replaces it only with --replace
     steps:
       - type: exec
         script: |
@@ -65,7 +65,9 @@ testcases:
           go run ./internal/testcerts/gen.go "$d/certs" >/dev/null
           before=$(cat "$d/certs/ca.pem")
           go run ./deploy/certgen/gen.go --verify "$d/certs" 2>&1; echo "stale_verify_exit=$?"
-          go run ./deploy/certgen/gen.go "$d/certs" 2>&1
+          go run ./deploy/certgen/gen.go "$d/certs" 2>&1; echo "plain_exit=$?"
+          [ "$before" = "$(cat "$d/certs/ca.pem")" ] && echo "ca_kept_without_replace=yes" || echo "ca_kept_without_replace=no"
+          go run ./deploy/certgen/gen.go --replace "$d/certs" 2>&1
           go run ./deploy/certgen/gen.go --verify "$d/certs" >/dev/null; echo "fresh_verify_exit=$?"
           [ "$before" != "$(cat "$d/certs/ca.pem")" ] && echo "ca_replaced=yes" || echo "ca_replaced=no"
           [ ! -e "$d/certs/server.pem" ] && [ ! -e "$d/certs/server-key.pem" ] && echo "shared_key_gone=yes" || echo "shared_key_gone=no"
@@ -73,15 +75,99 @@ testcases:
           - result.systemout ShouldContainSubstring "shared server key layout"
           - result.systemout ShouldContainSubstring "can impersonate all the others"
           - result.systemout ShouldContainSubstring "new CA"
-          - result.systemout ShouldContainSubstring "new client certificate"
-          - result.systemout ShouldContainSubstring "new attestation keypair"
-          - result.systemout ShouldContainSubstring regenerate
           - result.systemout ShouldContainSubstring stale_verify_exit=1
+          - result.systemout ShouldContainSubstring plain_exit=1
+          - result.systemout ShouldContainSubstring "Nothing was changed"
+          - result.systemout ShouldContainSubstring "REPLACE_PKI=1"
+          - result.systemout ShouldContainSubstring ca_kept_without_replace=yes
           - result.systemout ShouldContainSubstring NOTICE
           - result.systemout ShouldContainSubstring Certificates written
           - result.systemout ShouldContainSubstring fresh_verify_exit=0
           - result.systemout ShouldContainSubstring ca_replaced=yes
           - result.systemout ShouldContainSubstring shared_key_gone=yes
+
+  - name: the deploy generator refuses a valid set holding a file it does not manage, naming it, and changes no byte
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cd {{.root}}
+          go run ./deploy/certgen/gen.go "$d/certs" >/dev/null
+          echo mine >"$d/certs/reviewer.pem"
+          before=$(cd "$d/certs" && sha256sum $(ls -A) | sha256sum)
+          go run ./deploy/certgen/gen.go "$d/certs" 2>&1; echo "exit=$?"
+          go run ./deploy/certgen/gen.go --replace "$d/certs" 2>&1; echo "replace_exit=$?"
+          after=$(cd "$d/certs" && sha256sum $(ls -A) | sha256sum)
+          [ "$before" = "$after" ] && echo "unchanged=yes" || echo "unchanged=no"
+        assertions:
+          - result.systemout ShouldContainSubstring "does not manage"
+          - result.systemout ShouldContainSubstring reviewer.pem
+          - result.systemout ShouldContainSubstring "sibling directory"
+          - result.systemout ShouldContainSubstring exit=1
+          - result.systemout ShouldContainSubstring replace_exit=1
+          - result.systemout ShouldContainSubstring unchanged=yes
+
+  - name: the deploy generator refuses to replace a damaged set without --replace, and with it keeps the attestation keypair
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cd {{.root}}
+          go run ./deploy/certgen/gen.go "$d/certs" >/dev/null
+          echo corrupted >"$d/certs/db.pem"
+          before=$(cd "$d/certs" && sha256sum $(ls -A) | sha256sum)
+          att=$(cat "$d/certs/attestation-key.pem" "$d/certs/attestation-pub.pem" | sha256sum)
+          ca=$(cat "$d/certs/ca.pem")
+          go run ./deploy/certgen/gen.go "$d/certs" 2>&1; echo "exit=$?"
+          [ "$before" = "$(cd "$d/certs" && sha256sum $(ls -A) | sha256sum)" ] && echo "unchanged=yes" || echo "unchanged=no"
+          go run ./deploy/certgen/gen.go --replace "$d/certs" 2>&1; echo "replace_exit=$?"
+          [ "$ca" != "$(cat "$d/certs/ca.pem")" ] && echo "ca_replaced=yes" || echo "ca_replaced=no"
+          [ "$att" = "$(cat "$d/certs/attestation-key.pem" "$d/certs/attestation-pub.pem" | sha256sum)" ] && echo "attestation_kept=yes" || echo "attestation_kept=no"
+          go run ./deploy/certgen/gen.go --verify "$d/certs" >/dev/null; echo "verify_exit=$?"
+        assertions:
+          - result.systemout ShouldContainSubstring "was not replaced"
+          - result.systemout ShouldContainSubstring db.pem
+          - result.systemout ShouldContainSubstring "stops working"
+          - result.systemout ShouldContainSubstring "attestation signing keypair is valid and is kept"
+          - result.systemout ShouldContainSubstring exit=1
+          - result.systemout ShouldContainSubstring unchanged=yes
+          - result.systemout ShouldContainSubstring replace_exit=0
+          - result.systemout ShouldContainSubstring ca_replaced=yes
+          - result.systemout ShouldContainSubstring attestation_kept=yes
+          - result.systemout ShouldContainSubstring verify_exit=0
+
+  - name: the deploy generator issues a client certificate into a sibling directory, keeps it on rerun and never into the PKI dir
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cd {{.root}}
+          go run ./deploy/certgen/gen.go "$d/certs" >/dev/null
+          go run ./deploy/certgen/gen.go --issue-client "$d/certs" "$d/clients" alice reviewer 2>&1; echo "first_exit=$?"
+          sum=$(cat "$d/clients/alice.pem" "$d/clients/alice-key.pem" | sha256sum)
+          go run ./deploy/certgen/gen.go --issue-client "$d/certs" "$d/clients" alice reviewer 2>&1; echo "second_exit=$?"
+          [ "$sum" = "$(cat "$d/clients/alice.pem" "$d/clients/alice-key.pem" | sha256sum)" ] && echo "kept=yes" || echo "kept=no"
+          echo "subject=$(openssl x509 -in "$d/clients/alice.pem" -noout -subject -nameopt RFC2253)"
+          openssl verify -CAfile "$d/certs/ca.pem" -purpose sslclient "$d/clients/alice.pem"
+          go run ./deploy/certgen/gen.go --issue-client "$d/certs" "$d/certs" bob reviewer 2>&1; echo "into_pki_exit=$?"
+          go run ./deploy/certgen/gen.go --issue-client "$d/certs" "$d/clients" client reviewer 2>&1; echo "admin_name_exit=$?"
+          go run ./deploy/certgen/gen.go --verify "$d/certs" >/dev/null; echo "pki_verify_exit=$?"
+        assertions:
+          - result.systemout ShouldContainSubstring "Client certificate written to"
+          - result.systemout ShouldContainSubstring first_exit=0
+          - result.systemout ShouldContainSubstring "is valid; kept"
+          - result.systemout ShouldContainSubstring second_exit=0
+          - result.systemout ShouldContainSubstring kept=yes
+          - result.systemout ShouldContainSubstring "CN=alice,OU=reviewer,O=CrossCodex"
+          - 'result.systemout ShouldContainSubstring "alice.pem: OK"'
+          - result.systemout ShouldContainSubstring "sibling directory"
+          - result.systemout ShouldContainSubstring into_pki_exit=1
+          - result.systemout ShouldContainSubstring "stack's own admin identity"
+          - result.systemout ShouldContainSubstring admin_name_exit=1
+          - result.systemout ShouldContainSubstring pki_verify_exit=0
 
   - name: deploy verify rejects a service cert that also names another service
     steps:

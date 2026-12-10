@@ -275,6 +275,7 @@ func (s *Service) processDocument(ctx context.Context, start time.Time, input pr
 			"observed_deployments":    slices.Clone(llmReport.GetObservedDeployments()),
 			"chunks":                  llmReport.GetChunks(),
 			"calls":                   llmReport.GetCalls(),
+			"timeout_retries":         llmReport.GetTimeoutRetries(),
 			"controls":                llmReport.GetControls(),
 			"chunks_without_controls": llmReport.GetChunksWithoutControls(),
 			"unassigned_elements":     llmReport.GetUnassignedElements(),

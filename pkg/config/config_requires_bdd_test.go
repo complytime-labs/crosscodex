@@ -3,6 +3,7 @@ package config_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -242,5 +243,52 @@ var _ = Describe("compiled consensus thresholds", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(2.0 / 3).To(BeNumerically(">=", cfg.Analysis.Requires.ConsensusThreshold))
 		Expect(2.0 / 3).To(BeNumerically(">=", cfg.Analysis.ArtifactAdjudication.ConsensusThreshold))
+	})
+})
+
+var _ = Describe("deploy/ daemon drop-ins", func() {
+	// loadDeploy loads deploy/config.yaml as the user config with the named
+	// deploy/ files as conf.d drop-ins, as the compose overlays mount them.
+	loadDeploy := func(dropIns ...string) *config.Config {
+		GinkgoT().Setenv("CROSSCODEX_LLM_DEFAULT_MODEL", "default")
+		GinkgoT().Setenv("CROSSCODEX_LLM_EMBEDDING_MODEL", "embed")
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_CONFIG_HOME", home)
+		confD := filepath.Join(home, "crosscodex", "conf.d")
+		Expect(os.MkdirAll(confD, 0o755)).To(Succeed())
+		base, err := os.ReadFile(filepath.Join(repoRoot, "deploy", "config.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(home, "crosscodex", "config.yaml"), base, 0o644)).To(Succeed())
+		for _, name := range dropIns {
+			data, err := os.ReadFile(filepath.Join(repoRoot, "deploy", name))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(filepath.Join(confD, name), data, 0o644)).To(Succeed())
+		}
+		cfg, err := config.NewLoader().Load(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		return cfg
+	}
+
+	It("local.config.yaml keeps config.yaml's admin mapping first and adds only the reviewer OU mapping", func() {
+		base := loadDeploy()
+		Expect(base.Auth.X509Mappings).To(HaveLen(1))
+
+		local := loadDeploy("local.config.yaml")
+
+		Expect(local.Auth.X509Mappings).To(Equal([]config.X509MappingConfig{
+			base.Auth.X509Mappings[0],
+			{Match: config.X509MatchConfig{Organization: "CrossCodex", OrgUnit: "reviewer"}, Roles: []string{"reviewer"}},
+		}))
+	})
+
+	It("retention.config.yaml enables only the local archive the overlay mounts", func() {
+		base := loadDeploy()
+
+		cfg := loadDeploy("retention.config.yaml")
+
+		Expect(cfg.Retention.Archive.Backend).To(Equal("local"))
+		Expect(cfg.Retention.Archive.Local.Path).To(Equal("/var/lib/crosscodex/archive"))
+		Expect(cfg.Retention.Defaults).To(Equal(base.Retention.Defaults))
+		Expect(cfg.Retention.ScanSchedule).To(BeEmpty())
 	})
 })

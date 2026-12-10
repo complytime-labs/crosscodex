@@ -68,7 +68,9 @@ func pkiPaths(pkiDir string) embeddedTLSPaths {
 // swapped in whole, so none sees a mixed or partial set. A set the CLI did not
 // generate (no .fingerprint) is used if valid and never replaced. A set the CLI
 // generated also carries the attestation signing key pair; one that predates it
-// fails verification and is regenerated whole. A supplied set is TLS-only, so
+// fails verification and is regenerated whole, keeping a valid key pair. A
+// file the CLI does not manage in a generated set fails (testcerts.ErrForeignFiles)
+// rather than being discarded. A supplied set is TLS-only, so
 // it is not required to carry keys (see requireManagedAttestationKeys).
 func ensurePKI(pkiDir string) error {
 	_, err := testcerts.Ensure(pkiDir, testcerts.EnsureOptions{
@@ -83,7 +85,10 @@ func ensurePKI(pkiDir string) error {
 			ServerAuthOnly: true,
 			VerifyExtra:    requireManagedAttestationKeys,
 		},
-		WriteExtra: testcerts.WriteAttestationKeypair,
+		// A regeneration keeps a valid attestation keypair: the embedded
+		// daemon's result cache and attestation bundles are signed with it.
+		WriteExtra: testcerts.KeepOrWriteAttestationKeypair(pkiDir),
+		ExtraFiles: []string{testcerts.AttestationKeyFile, testcerts.AttestationPubFile},
 		Generate: func() (*testcerts.PKI, error) {
 			bundle, err := pkigen.GenerateDevPKI(
 				pkigen.WithOrganization("CrossCodex Embedded"),
@@ -311,13 +316,13 @@ func (b *localPipelineBackend) GetJob(ctx context.Context, req *connectrpc.Reque
 	job, err := b.store.GetJob(ctx, req.Msg.GetJobId())
 	if err != nil {
 		if errors.Is(err, pipeline.ErrNotFound) {
-			return nil, connectrpc.NewError(connectrpc.CodeNotFound, errors.New("job not found"))
+			return nil, connectrpc.NewError(connectrpc.CodeNotFound, gateway.JobNotFoundError(req.Msg.GetJobId()))
 		}
 		return nil, connectrpc.NewError(connectrpc.CodeInternal, fmt.Errorf("get job: %w", err))
 	}
 
 	if job.TenantID != tenantID {
-		return nil, connectrpc.NewError(connectrpc.CodeNotFound, errors.New("job not found"))
+		return nil, connectrpc.NewError(connectrpc.CodeNotFound, gateway.JobNotFoundError(req.Msg.GetJobId()))
 	}
 
 	stages, err := b.store.GetStages(ctx, req.Msg.GetJobId())

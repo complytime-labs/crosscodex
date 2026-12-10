@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	connectrpc "connectrpc.com/connect"
 	. "github.com/onsi/ginkgo/v2"
@@ -860,6 +861,57 @@ var _ = Describe("catalog import under a document", func() {
 			Expect(out).To(MatchRegexp(`cat-u\s+Plain\s+1\s+OSCAL\s*\n`))
 		})
 
+		Describe("a long catalog name", func() {
+			long := strings.Repeat("Security and Privacy Controls for Information Systems ", 4)
+			longCat := func() *pb.Catalog {
+				return &pb.Catalog{CatalogId: "cat-long", Name: long, Format: pb.CatalogFormat_CATALOG_FORMAT_OSCAL, ControlCount: 7}
+			}
+
+			It("is cut with an ellipsis in the text table, so CONTROLS and FORMAT stay on screen, and the ID is never cut", func() {
+				out, err := serve(&importGateway{catalogs: []*pb.Catalog{longCat()}})("list", "--plain")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(out).To(MatchRegexp(`cat-long\s+\S.{0,58}…\s+7\s+OSCAL\s*\n`))
+				Expect(out).NotTo(ContainSubstring(long))
+				for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+					Expect(utf8.RuneCountInString(line)).To(BeNumerically("<", 100), line)
+				}
+			})
+
+			It("leaves a name at the limit and a short name unchanged", func() {
+				exact := strings.Repeat("n", 60)
+				out, err := serve(&importGateway{catalogs: []*pb.Catalog{{CatalogId: "a", Name: exact}, {CatalogId: "b", Name: "Plain"}}})("list", "--plain")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(out).To(ContainSubstring(exact + " "))
+				Expect(out).NotTo(ContainSubstring("…"))
+			})
+
+			It("cuts by characters, not bytes", func() {
+				name := strings.Repeat("é", 80)
+				out, err := serve(&importGateway{catalogs: []*pb.Catalog{{CatalogId: "a", Name: name}}})("list", "--plain")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(out).To(ContainSubstring(strings.Repeat("é", 59) + "…"))
+				Expect(utf8.ValidString(out)).To(BeTrue())
+			})
+
+			It("keeps the full name in --json and in catalog inspect", func() {
+				out, err := serve(&importGateway{catalogs: []*pb.Catalog{longCat()}})("list", "--json")
+				Expect(err).NotTo(HaveOccurred())
+				var got []map[string]any
+				Expect(json.Unmarshal([]byte(out), &got)).To(Succeed())
+				Expect(got[0]).To(HaveKeyWithValue("name", long))
+
+				out, err = serve(&importGateway{catalogs: []*pb.Catalog{longCat()}})("inspect", "--plain", "cat-long")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(out).To(ContainSubstring("Catalog: " + long))
+			})
+
+			It("says in --help that the name is cut and where the full name is", func() {
+				out, err := serve(&importGateway{})("list", "--help")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(out).To(And(ContainSubstring("60 characters"), ContainSubstring("--json"), ContainSubstring("catalog inspect <id>")))
+			})
+		})
+
 		It("marks the current version of a document", func() {
 			out, err := serve(&importGateway{catalogs: cats})("list", "--plain")
 			Expect(err).NotTo(HaveOccurred())
@@ -902,6 +954,32 @@ var _ = Describe("catalog import under a document", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(out).NotTo(ContainSubstring("Document version"))
 			Expect(out).NotTo(ContainSubstring("Current:"))
+		})
+
+		It("lists and inspects a converted document without the raw enum name", func() {
+			converted := []*pb.Catalog{{CatalogId: "cat-c", Name: "Policy", ControlCount: 2}}
+			out, err := serve(&importGateway{catalogs: converted})("list", "--plain")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).NotTo(ContainSubstring("CATALOG_FORMAT"))
+			Expect(out).To(MatchRegexp(`cat-c\s+Policy\s+2\s+converted document\s*\n`))
+
+			out, err = serve(&importGateway{catalogs: converted})("inspect", "--plain", "cat-c")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).To(ContainSubstring("Format: converted document\n"))
+			Expect(out).To(ContainSubstring("Version: not recorded\n"))
+		})
+
+		It("inspects a catalog with a recorded version as before", func() {
+			out, err := serve(&importGateway{catalogs: []*pb.Catalog{{CatalogId: "cat-o", Format: pb.CatalogFormat_CATALOG_FORMAT_OSCAL, Version: "5.1.0"}}})("inspect", "--plain", "cat-o")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).To(ContainSubstring("Format: OSCAL\n"))
+			Expect(out).To(ContainSubstring("Version: 5.1.0\n"))
+		})
+
+		It("keeps the enum name in JSON for a converted document", func() {
+			out, err := serve(&importGateway{catalogs: []*pb.Catalog{{CatalogId: "cat-c"}}})("inspect", "--json", "cat-c")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).To(ContainSubstring("CATALOG_FORMAT_UNSPECIFIED"))
 		})
 
 		It("inspects a catalog with the SHA-256 of its imported bytes in JSON and text", func() {

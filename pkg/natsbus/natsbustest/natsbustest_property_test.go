@@ -156,6 +156,39 @@ var _ = Describe("Property Specifications", Ordered, func() {
 		})
 	})
 
+	It("PublishConfirmed records each tenant-scoped call once with Confirmed true, whatever PublishConfirmedFunc returns", func() {
+		rapid.Check(GinkgoT(), func(t *rapid.T) {
+			ctx, err := tenant.WithTenant(context.Background(), "tenant-a")
+			if err != nil {
+				t.Fatalf("tenant context: %v", err)
+			}
+			subjects := rapid.SliceOf(subjectGen("subject")).Draw(t, "subjects")
+			fail := rapid.Bool().Draw(t, "fail")
+
+			fake := &natsbustest.Fake{PublishConfirmedFunc: func(context.Context, string, []byte, map[string][]string) error {
+				if fail {
+					return natsbus.ErrNotConfirmed
+				}
+				return nil
+			}}
+			for _, s := range subjects {
+				if err := fake.PublishConfirmed(ctx, s, []byte(s), nil); (err != nil) != fail {
+					t.Fatalf("PublishConfirmed: %v, scripted to fail: %v", err, fail)
+				}
+			}
+
+			got := fake.Published()
+			if len(got) != len(subjects) {
+				t.Fatalf("recorded %d publications for %d calls", len(got), len(subjects))
+			}
+			for i, s := range subjects {
+				if got[i].Subject != s || !got[i].Confirmed || got[i].Durable {
+					t.Fatalf("publication %d = %+v, want confirmed publication on %q", i, got[i], s)
+				}
+			}
+		})
+	})
+
 	It("Deliver reaches every live matching subscription and no other", func() {
 		rapid.Check(GinkgoT(), func(t *rapid.T) {
 			ctx := context.Background()

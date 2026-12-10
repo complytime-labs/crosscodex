@@ -21,6 +21,7 @@ var ReturnColumns = returnColumns
 const MaxReturnColumns = maxReturnColumns
 
 var ClassifyErr = classifyErr
+var ClassifyQueryErr = classifyQueryErr
 var CreateLabelEdges = createLabelEdges
 var CypherStringList = cypherStringList
 var AdvisoryKey = advisoryKey

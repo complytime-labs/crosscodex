@@ -45,8 +45,9 @@ type Job struct {
 
 // JobCreator returns the created_by of a job created in ctx: the calling
 // user, else tenantID for a system call that carries no user. The jobs RLS
-// policy refuses a row whose created_by differs from a set app.current_user,
-// and the gateway lists a non-admin only the jobs it created.
+// policy refuses a row whose created_by differs from a set app.current_user
+// (pkg/db leaves it unset for an admin of the tenant), and the gateway lists
+// a non-admin only the jobs it created.
 func JobCreator(ctx context.Context, tenantID string) string {
 	if user := tenant.UserFromContext(ctx); user != "" {
 		return user
@@ -95,8 +96,11 @@ type SynthesisExecutor interface {
 // CacheHits; Retried counts retry attempts, not tasks. Counts accumulate
 // across a resumed stage's runs, and Total is the latest run's task count.
 // LastSuccessAt is the latest worker success, nil before the first one;
-// cache hits never set it.
+// cache hits never set it. LastWaitingAt is when the stage was last seen
+// waiting while the workers ran other work (analysis.ProgressDelta), nil when
+// it has not been.
 type StageProgress struct {
 	Total, Done, Succeeded, Failed, Retried, CacheHits int
 	LastSuccessAt                                      *time.Time
+	LastWaitingAt                                      *time.Time
 }

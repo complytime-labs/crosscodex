@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/complytime-labs/crosscodex/pkg/config"
 	"github.com/complytime-labs/crosscodex/pkg/llmclient"
 	"github.com/complytime-labs/crosscodex/pkg/natsbus"
 )
@@ -39,6 +40,10 @@ type Worker struct {
 	// and task_type; abandonedGauge reports the size of abandoned.
 	droppedCounter metric.Int64Counter
 	abandonedGauge metric.Int64Gauge
+	// queuedTasksGauge and queuedBytesGauge report the tasks waiting for a
+	// slot (fairQueue).
+	queuedTasksGauge metric.Int64Gauge
+	queuedBytesGauge metric.Int64Gauge
 
 	// abandonTTL is how long abandoned remembers a collection; see
 	// WithAbandonTTL.
@@ -59,10 +64,15 @@ type taskRun struct {
 	// slots holds one token per running task; its capacity is
 	// WorkerConfig.MaxInFlight.
 	slots chan struct{}
-	// stopping is closed by Stop, under mu, so no task starts after it.
+	// queue holds the received tasks waiting for a slot and picks which
+	// starts next (see fairQueue).
+	queue *fairQueue
+	// stopping is closed by Stop, under mu, so no task is queued or
+	// started after it.
 	stopping chan struct{}
 	mu       sync.Mutex
-	tasks    sync.WaitGroup
+	// tasks counts the tasks queued or running.
+	tasks sync.WaitGroup
 }
 
 // New creates a Worker with the given dependencies.
@@ -114,6 +124,14 @@ func (w *Worker) Start(ctx context.Context) error {
 		return fmt.Errorf("worker start: worker.max_in_flight is %d, so the worker could never run a task; "+
 			"set it to a positive count such as the default 1: %w", w.cfg.MaxInFlight, ErrNoInFlightLimit)
 	}
+	if w.cfg.MaxQueuedBytes <= 0 {
+		return fmt.Errorf("worker start: worker.max_queued_bytes is %d, so the worker could hold no task waiting for a slot; "+
+			"set it to a positive size such as the default %d: %w", w.cfg.MaxQueuedBytes, config.DefaultWorkerMaxQueuedBytes, ErrNoQueueLimit)
+	}
+	if w.cfg.TasksPerTurn <= 0 {
+		return fmt.Errorf("worker start: worker.tasks_per_turn is %d, so no job could take a turn on the worker; "+
+			"set it to a positive count such as the default %d: %w", w.cfg.TasksPerTurn, config.DefaultWorkerTasksPerTurn, ErrNoTasksPerTurn)
+	}
 
 	controlSub, err := w.bus.Subscribe(ctx, natsbus.AbandonedSubjectFilter, w.handleAbandoned)
 	if err != nil {
@@ -122,10 +140,11 @@ func (w *Worker) Start(ctx context.Context) error {
 
 	run := &taskRun{
 		slots:    make(chan struct{}, w.cfg.MaxInFlight),
+		queue:    newFairQueue(w.cfg.MaxQueuedBytes, w.cfg.TasksPerTurn, w.recordQueue),
 		stopping: make(chan struct{}),
 	}
 	sub, err := w.bus.QueueSubscribe(ctx, workSubjectGlob, queueGroup(&w.cfg), func(ctx context.Context, msg *natsbus.Message) error {
-		w.dispatch(ctx, run, msg)
+		w.enqueue(ctx, run, msg)
 		return nil
 	})
 	if err != nil {
@@ -134,6 +153,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		}
 		return fmt.Errorf("worker start: subscribing to work subjects: %w", err)
 	}
+	go w.schedule(run)
 
 	w.sub = sub
 	w.controlSub = controlSub
@@ -141,31 +161,24 @@ func (w *Worker) Start(ctx context.Context) error {
 	w.logger.Info("worker started",
 		"queue_group", queueGroup(&w.cfg),
 		"max_in_flight", w.cfg.MaxInFlight,
+		"max_queued_bytes", w.cfg.MaxQueuedBytes,
+		"tasks_per_turn", w.cfg.TasksPerTurn,
 		"subject", workSubjectGlob,
 		"control_subject", natsbus.AbandonedSubjectFilter,
 	)
 	return nil
 }
 
-// dispatch runs msg's task on its own goroutine once one of run's
-// WorkerConfig.MaxInFlight slots is free. It blocks the subscription's
-// delivery goroutine while every slot is taken, so later tasks wait in the
-// NATS client's pending queue, and returns once the task has started or been
-// dropped because Stop was called. Each task keeps its own retry and abandon
-// handling (handleMessage); only the start is bounded here.
-func (w *Worker) dispatch(ctx context.Context, run *taskRun, msg *natsbus.Message) {
-	select {
-	case run.slots <- struct{}{}:
-	case <-run.stopping:
-		w.dropStopping(ctx, msg)
-		return
-	}
-
+// enqueue puts msg in run's queue to wait for a slot. It returns at once
+// unless the queue is full (WorkerConfig.MaxQueuedBytes), in which case it
+// blocks the subscription's delivery goroutine until there is room, so later
+// tasks wait in the NATS client's pending queue. A task that arrives after
+// Stop, or is still waiting for room when Stop is called, is dropped.
+func (w *Worker) enqueue(ctx context.Context, run *taskRun, msg *natsbus.Message) {
 	run.mu.Lock()
 	select {
 	case <-run.stopping:
 		run.mu.Unlock()
-		<-run.slots
 		w.dropStopping(ctx, msg)
 		return
 	default:
@@ -173,13 +186,57 @@ func (w *Worker) dispatch(ctx context.Context, run *taskRun, msg *natsbus.Messag
 	run.tasks.Add(1)
 	run.mu.Unlock()
 
-	go func() {
-		defer run.tasks.Done()
-		defer func() { <-run.slots }()
-		if err := w.handleMessage(ctx, msg); err != nil {
-			w.logger.Error("task handler error", "subject", msg.Subject, "error", err)
+	if !run.queue.push(ctx, msg) {
+		w.dropStopping(ctx, msg)
+		run.tasks.Done()
+	}
+}
+
+// schedule starts run's queued tasks, each on its own goroutine, whenever one
+// of the WorkerConfig.MaxInFlight slots is free, taking the task whose turn
+// it is (fairQueue). It returns when Stop closes the queue. Each task keeps
+// its own retry and abandon handling (handleMessage); only the start is
+// scheduled here.
+func (w *Worker) schedule(run *taskRun) {
+	for {
+		select {
+		case run.slots <- struct{}{}:
+		case <-run.stopping:
+			return
 		}
-	}()
+		task, ok := run.queue.pop()
+		if !ok {
+			<-run.slots
+			return
+		}
+		select {
+		case <-run.stopping:
+			// Stop came while this task was being taken: drop it like the
+			// tasks Stop finds queued.
+			<-run.slots
+			w.dropStopping(task.ctx, task.msg)
+			run.tasks.Done()
+			continue
+		default:
+		}
+		go func() {
+			defer run.tasks.Done()
+			defer func() { <-run.slots }()
+			if err := w.handleMessage(task.ctx, task.msg); err != nil {
+				w.logger.Error("task handler error", "subject", task.msg.Subject, "error", err)
+			}
+		}()
+	}
+}
+
+// recordQueue reports the queue's size to the queue gauges.
+func (w *Worker) recordQueue(tasks int, bytes int64) {
+	if w.queuedTasksGauge != nil {
+		w.queuedTasksGauge.Record(context.Background(), int64(tasks))
+	}
+	if w.queuedBytesGauge != nil {
+		w.queuedBytesGauge.Record(context.Background(), bytes)
+	}
 }
 
 // dropStopping records a task that Stop kept from starting. Its stage gets no
@@ -200,8 +257,8 @@ func (w *Worker) dropStopping(ctx context.Context, msg *natsbus.Message) {
 	}
 }
 
-// Stop drains the work and control subscriptions, keeps tasks still waiting
-// for a slot from starting, and waits for running tasks to finish.
+// Stop drains the work and control subscriptions, drops the tasks still
+// queued for a slot, and waits for running tasks to finish.
 //
 // ctx bounds only the wait for running tasks: when it ends first, Stop
 // returns an error wrapping ctx.Err() and the tasks keep running in the
@@ -232,6 +289,10 @@ func (w *Worker) Stop(ctx context.Context) error {
 	run.mu.Lock()
 	close(run.stopping)
 	run.mu.Unlock()
+	for _, task := range run.queue.close() {
+		w.dropStopping(task.ctx, task.msg)
+		run.tasks.Done()
+	}
 	finished := make(chan struct{})
 	go func() {
 		run.tasks.Wait()

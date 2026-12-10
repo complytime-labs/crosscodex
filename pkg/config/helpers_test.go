@@ -23,6 +23,7 @@ func expectOnlyFieldError(err error, path string) {
 // reach that field's validation. Each call returns an independent value.
 func validConfig() *config.Config {
 	return &config.Config{
+		CLI:     config.CLISettings{HealthTimeout: 5 * time.Second},
 		TLS:     config.TLSConfig{Mode: "off"},
 		Storage: config.StorageConfig{Objects: config.ObjectStorageConfig{Backend: "local"}},
 		Logging: config.LoggingConfig{Level: "info", Format: "text"},
@@ -39,7 +40,7 @@ func validConfig() *config.Config {
 		},
 		Pipeline:  config.PipelineConfig{MaxConcurrentJobs: 10, StageTimeout: 5 * time.Minute, GraphMaterializeTimeout: 5 * time.Minute},
 		Ingestion: config.IngestionConfig{PollInterval: 2 * time.Second, ConvertTimeout: 10 * time.Minute, MaxDocumentBytes: 50 << 20},
-		Worker:    config.WorkerConfig{MaxAbandonedCollections: 10000, MaxInFlight: 1},
+		Worker:    config.WorkerConfig{MaxAbandonedCollections: 10000, MaxInFlight: 1, MaxQueuedBytes: config.DefaultWorkerMaxQueuedBytes, TasksPerTurn: config.DefaultWorkerTasksPerTurn},
 		Graph:     config.GraphConfig{MaxBulkEdges: config.DefaultGraphMaxBulkEdges, MaxSimilarityCatalogs: config.DefaultGraphMaxSimilarityCatalogs, MaxSimilarityLimit: config.DefaultGraphMaxSimilarityLimit},
 		Catalog: config.CatalogConfig{RequirementPartNames: []string{"statement"}, LLMExtraction: config.LLMExtractionConfig{
 			Enabled: true, Model: "default", ChunkChars: 12000, MaxChunks: 16, MaxControlsPerChunk: 200,

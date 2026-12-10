@@ -41,3 +41,9 @@ func (p *stageProgress) ExportFlush(ctx context.Context) error { return p.flush(
 
 // ExportOrderByModel exposes orderByModel for property testing.
 var ExportOrderByModel = orderByModel
+
+// ExportResendLost exposes resendLost, so a spec can fire the idle-timer
+// path at an exact point instead of racing the timer.
+func (c *NATSCollector) ExportResendLost(ctx context.Context, h *CollectionHandle) (resent, exhausted bool) {
+	return c.resendLost(ctx, h)
+}

@@ -87,13 +87,14 @@ func connect(ctx context.Context, state *cliState, flagEndpoint string) error {
 	} else {
 		state.client, state.adminClient, state.cleaningClient = connectClient(hostPort)
 	}
-	healthErr := healthCheck(ctx, state.client)
+	timeout := healthTimeout(state.cfg)
+	healthErr := healthCheck(ctx, state.client, timeout)
 	if healthErr == nil {
 		return nil
 	}
 
 	if explicitEndpoint {
-		return fmt.Errorf("crosscodexd at %s failed its health check: %w\n\n  Is the daemon running? Check with:\n    crosscodex version\n\n  Or start it manually:\n    crosscodexd", endpoint, healthErr)
+		return healthFailure(endpoint, timeout, healthErr)
 	}
 
 	stateDir := xdgStateDir()
@@ -101,7 +102,7 @@ func connect(ctx context.Context, state *cliState, flagEndpoint string) error {
 	if port, alive := readPIDFile(pidPath); alive && port > 0 {
 		ep := fmt.Sprintf("localhost:%d", port)
 		state.client, state.adminClient, state.cleaningClient = connectClient(ep)
-		if healthCheck(ctx, state.client) == nil {
+		if healthCheck(ctx, state.client, timeout) == nil {
 			return nil
 		}
 	}
@@ -218,7 +219,7 @@ func startEmbeddedDaemon(ctx context.Context, state *cliState, stateDir, pidPath
 		state.client = client
 		state.adminClient = adminClient
 		state.cleaningClient = cleaningClient
-		if lastErr = healthCheck(ctx, state.client); lastErr == nil {
+		if lastErr = healthCheck(ctx, state.client, healthTimeout(state.cfg)); lastErr == nil {
 			state.daemon = &embeddedDaemon{
 				server:            srv,
 				port:              port,
@@ -246,10 +247,41 @@ func connectClient(endpoint string) (crosscodexv1connect.GatewayServiceClient, c
 		crosscodexv1connect.NewEdgeCleaningServiceClient(http.DefaultClient, baseURL)
 }
 
+// healthTimeout is how long the CLI waits for a health check answer:
+// cli.health_timeout, or its default when no configuration is loaded.
+func healthTimeout(cfg *config.ClientConfig) time.Duration {
+	if cfg == nil || cfg.HealthTimeout <= 0 {
+		return config.DefaultCLIHealthTimeout
+	}
+	return cfg.HealthTimeout
+}
+
+// healthFailure explains a failed health check of the daemon at endpoint,
+// told apart by the RPC's error code: no answer within timeout (the daemon
+// may only be busy) versus no connection (daemon down or wrong endpoint).
+// Any other failure, such as a daemon reporting itself unhealthy, keeps the
+// generic advice.
+func healthFailure(endpoint string, timeout time.Duration, err error) error {
+	switch connectrpc.CodeOf(err) {
+	case connectrpc.CodeDeadlineExceeded:
+		return fmt.Errorf("crosscodexd at %s did not answer its health check within %s: %w\n\n"+
+			"  The daemon may be busy (for example just after a job started) or the endpoint may be unreachable.\n"+
+			"  Retry the command. To wait longer, raise cli.health_timeout in your config file (now %s)",
+			endpoint, timeout, err, timeout)
+	case connectrpc.CodeUnavailable:
+		return fmt.Errorf("cannot connect to crosscodexd at %s: %w\n\n"+
+			"  Is the daemon running? Check with:\n    crosscodex version\n\n"+
+			"  Or start it manually:\n    crosscodexd\n\n"+
+			"  Is the endpoint right? Check --endpoint, CROSSCODEX_ENDPOINT and cli.endpoint", endpoint, err)
+	}
+	return fmt.Errorf("crosscodexd at %s failed its health check: %w\n\n  Is the daemon running? Check with:\n    crosscodex version\n\n  Or start it manually:\n    crosscodexd", endpoint, err)
+}
+
 // healthCheck fails closed: any status other than HEALTHY is an error that
-// names each dependency the daemon reports as not healthy.
-func healthCheck(ctx context.Context, client crosscodexv1connect.GatewayServiceClient) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+// names each dependency the daemon reports as not healthy. It waits at most
+// timeout for the daemon's answer.
+func healthCheck(ctx context.Context, client crosscodexv1connect.GatewayServiceClient, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	resp, err := client.Health(ctx, connectrpc.NewRequest(&pb.HealthRequest{}))
 	if err != nil {

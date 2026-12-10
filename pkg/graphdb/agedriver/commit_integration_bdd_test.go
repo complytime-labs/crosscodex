@@ -214,9 +214,10 @@ var _ = Describe("Commit failure telemetry", func() {
 	)
 
 	// The write paths are covered here. CreateGraph and the read paths
-	// (QueryRelationships, QueryAsOf, Traverse, GetNode, GetEdge,
-	// ExecuteQuery) finish through the same commit helper, or commit before
-	// reporting success, and are not covered individually. Read-path error
+	// (QueryRelationships, QueryAsOf, Traverse, GetNode, GetEdge) finish
+	// through the same commit helper, or commit before reporting success, and
+	// are not covered individually. ExecuteQuery never commits: it rolls back
+	// so a caller's query cannot persist a write. Read-path error
 	// status is covered without a database by "counts a call rejected inside
 	// its span as an error of its operation" in graphdb_bdd_test.go.
 	DescribeTable("marks the span Error, counts the call as an error of its operation, and writes nothing",

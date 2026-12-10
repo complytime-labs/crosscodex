@@ -188,7 +188,7 @@ func (p *purger) purgeDBTx(ctx context.Context, tenantID string, cs []Candidate)
 }
 
 // unlinkCatalogVersion takes catalogID out of its document's version chain
-// inside tx, so the lineage foreign keys (ON DELETE NO ACTION, migration 002)
+// inside tx, so the lineage foreign keys (ON DELETE NO ACTION, migration 001_initial_schema)
 // do not block deleting it. A document's current version is refused with
 // ErrCatalogIsCurrent. Otherwise the version that supersedes catalogID is
 // re-pointed to catalogID's own predecessor (NULL when catalogID was the

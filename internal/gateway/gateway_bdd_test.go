@@ -336,6 +336,14 @@ func userCtx(subject string) context.Context {
 	return ctxWithIdentity(subject, "tenant-a", []string{"user"})
 }
 
+// expectJobNotFound asserts err is exactly the answer for a job that does not
+// exist, so a refusal cannot tell a caller that jobID exists.
+func expectJobNotFound(err error, jobID string) {
+	GinkgoHelper()
+	Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+	Expect(err.Error()).To(Equal(connect.NewError(connect.CodeNotFound, gateway.JobNotFoundError(jobID)).Error()))
+}
+
 // ---------------------------------------------------------------------------
 // BDD Specs
 // ---------------------------------------------------------------------------
@@ -512,11 +520,11 @@ var _ = Describe("RenderPrompt handler", func() {
 			}
 			Expect(got).To(BeNil())
 			Expect(connect.CodeOf(err)).To(Equal(wantCode))
-			Expect(err.Error()).To(ContainSubstring("not the job owner"))
+			expectJobNotFound(err, "job-1")
 		},
 		Entry("the owner", userCtx("user-a"), connect.Code(0)),
 		Entry("an admin", adminCtx(), connect.Code(0)),
-		Entry("another user of the tenant", userCtx("user-b"), connect.CodePermissionDenied),
+		Entry("another user of the tenant", userCtx("user-b"), connect.CodeNotFound),
 	)
 
 	// A refusal about a job tells of the job's data (its catalogs, its
@@ -545,8 +553,7 @@ var _ = Describe("RenderPrompt handler", func() {
 				Expect(err).To(BeIdenticalTo(want))
 				return
 			}
-			Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
-			Expect(err.Error()).To(ContainSubstring("not the job owner"))
+			expectJobNotFound(err, "job-1")
 			Expect(err.Error()).NotTo(ContainSubstring("cat-"))
 		},
 		Entry("no accepted verdict, to the owner", "no accepted verdict", userCtx("user-a"), true),
@@ -678,14 +685,13 @@ var _ = Describe("Job handlers", func() {
 			Expect(stages[1].GetProgress()).To(BeNil())
 		})
 
-		It("returns PermissionDenied when non-owner non-admin accesses job", func() {
+		It("answers a non-owner non-admin as for a job that does not exist", func() {
 			pipeline := ownedJobBackend("user-a")
 			svc := newTestService(gateway.WithPipelineBackend(pipeline))
 
 			ctx := userCtx("user-b")
 			_, err := svc.GetJob(ctx, connect.NewRequest(&pb.GetJobRequest{JobId: "job-1"}))
-			Expect(err).To(HaveOccurred())
-			Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+			expectJobNotFound(err, "job-1")
 		})
 
 		DescribeTable("reads cache summaries only when asked, and only after the caller is shown to own the job or be an admin",
@@ -706,7 +712,7 @@ var _ = Describe("Job handlers", func() {
 			Entry("the owner, asking", userCtx("user-a"), true, connect.Code(0), []bool{false, true}),
 			Entry("an admin, asking", adminCtx(), true, connect.Code(0), []bool{false, true}),
 			Entry("the owner, not asking", userCtx("user-a"), false, connect.Code(0), []bool{false}),
-			Entry("another user, asking", userCtx("user-b"), true, connect.CodePermissionDenied, []bool{false}),
+			Entry("another user, asking", userCtx("user-b"), true, connect.CodeNotFound, []bool{false}),
 		)
 
 		It("allows admin to access any job", func() {
@@ -787,14 +793,13 @@ var _ = Describe("Job handlers", func() {
 			Expect(resp.Msg.GetCancelled()).To(BeTrue())
 		})
 
-		It("returns PermissionDenied for non-owner", func() {
+		It("answers a non-owner as for a job that does not exist", func() {
 			pipeline := ownedJobBackend("user-a")
 			svc := newTestService(gateway.WithPipelineBackend(pipeline))
 
 			ctx := userCtx("user-b")
 			_, err := svc.CancelJob(ctx, connect.NewRequest(&pb.CancelJobRequest{JobId: "job-1"}))
-			Expect(err).To(HaveOccurred())
-			Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+			expectJobNotFound(err, "job-1")
 		})
 
 		It("allows admin to cancel any job", func() {
@@ -840,7 +845,7 @@ var _ = Describe("Job handlers", func() {
 			svc := newTestService(gateway.WithPipelineBackend(pipeline))
 
 			_, err := svc.RetryJob(userCtx("user-b"), connect.NewRequest(&pb.RetryJobRequest{JobId: "job-1", RetryFromFailure: true}))
-			Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+			expectJobNotFound(err, "job-1")
 			Expect(*got).To(BeEmpty())
 		})
 

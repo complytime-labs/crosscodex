@@ -297,6 +297,7 @@ var _ = Describe("Extractor.Extract", func() {
 			Entry("a zero control limit", func(o *llmextract.Options) { o.MaxControlsPerChunk = 0 }, docElements(1), llmextract.ErrInvalidOptions, "catalog.llm_extraction.max_controls_per_chunk"),
 			Entry("a negative token limit", func(o *llmextract.Options) { o.MaxTokens = -1 }, docElements(1), llmextract.ErrInvalidOptions, "catalog.llm_extraction.max_tokens"),
 			Entry("zero concurrency", func(o *llmextract.Options) { o.Concurrency = 0 }, docElements(1), llmextract.ErrInvalidOptions, "catalog.llm_extraction.concurrency"),
+			Entry("negative timeout retries", func(o *llmextract.Options) { o.TimeoutRetries = -1 }, docElements(1), llmextract.ErrInvalidOptions, "catalog.llm_extraction.timeout_retries"),
 			Entry("no timeout", func(o *llmextract.Options) { o.Timeout = 0 }, docElements(1), llmextract.ErrInvalidOptions, "catalog.llm_extraction.timeout"),
 			Entry("no audit ID", func(o *llmextract.Options) { o.AuditID = "" }, docElements(1), llmextract.ErrInvalidOptions, "audited"),
 			Entry("an audit ID with a subject delimiter", func(o *llmextract.Options) { o.AuditID = "import.1" }, docElements(1), llmextract.ErrInvalidOptions, "audited"),
@@ -394,6 +395,46 @@ var _ = Describe("Extractor.Extract", func() {
 			Expect(res).To(Equal(llmextract.Result{}))
 		})
 
+		It("does not re-send a call that outlasted llm.timeout when TimeoutRetries is 0", func() {
+			llm.CompleteFunc = func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+				return nil, fmt.Errorf("LLM gateway request timed out: %w", llmclient.ErrTimeout)
+			}
+
+			res, err := ext.Extract(ctx, docElements(1), opts)
+
+			Expect(err).To(MatchError(llmclient.ErrTimeout))
+			Expect(res).To(Equal(llmextract.Result{}))
+			Expect(llm.CompleteRequests()).To(HaveLen(1))
+		})
+
+		It("re-sends a timed-out call at most TimeoutRetries times, then fails with the timeout", func() {
+			llm.CompleteFunc = func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+				return nil, fmt.Errorf("LLM gateway request timed out: %w", llmclient.ErrTimeout)
+			}
+			opts.TimeoutRetries = 2
+
+			res, err := ext.Extract(ctx, docElements(1), opts)
+
+			Expect(err).To(MatchError(llmclient.ErrTimeout))
+			Expect(err).NotTo(MatchError(llmextract.ErrTimeout))
+			Expect(res).To(Equal(llmextract.Result{}))
+			Expect(llm.CompleteRequests()).To(HaveLen(3))
+		})
+
+		It("does not re-send a call cut off by catalog.llm_extraction.timeout", func() {
+			llm.CompleteFunc = func(ctx context.Context, _ *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+				<-ctx.Done()
+				return nil, fmt.Errorf("LLM gateway request timed out: %w: %w", llmclient.ErrTimeout, ctx.Err())
+			}
+			opts.TimeoutRetries = 3
+			opts.Timeout = 50 * time.Millisecond
+
+			_, err := ext.Extract(ctx, docElements(1), opts)
+
+			Expect(err).To(MatchError(llmextract.ErrTimeout))
+			Expect(llm.CompleteRequests()).To(HaveLen(1))
+		})
+
 		It("reports the caller's cancellation, not a timeout", func() {
 			cctx, cancel := context.WithCancel(ctx)
 			llm.CompleteFunc = func(ctx context.Context, _ *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
@@ -419,6 +460,58 @@ var _ = Describe("Extractor.Extract", func() {
 			Expect(err).To(MatchError(prompt.ErrPromptNotFound))
 			Expect(llm.CompleteRequests()).To(BeEmpty())
 		})
+	})
+
+	It("re-sends only the timed-out chunk, keeps the others' answers, and counts the re-send as a call and a timeout retry", func() {
+		var mu sync.Mutex
+		timedOut := false
+		llm.CompleteFunc = func(_ context.Context, req *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.HasPrefix(firstElement(req), "3.2") && !timedOut {
+				timedOut = true
+				return nil, fmt.Errorf("LLM gateway request timed out: %w", llmclient.ErrTimeout)
+			}
+			return reply(`[{"elements":["e1","e2"]}]`), nil
+		}
+		opts.TimeoutRetries = 1
+
+		res, err := ext.Extract(ctx, docElements(3), opts)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Items).To(HaveLen(3))
+		Expect(res.Report.Chunks).To(Equal(3))
+		Expect(res.Report.Calls).To(Equal(4))
+		Expect(res.Report.TimeoutRetries).To(Equal(1))
+		perChunk := map[string]int{}
+		for _, req := range llm.CompleteRequests() {
+			perChunk[firstElement(req)[:3]]++
+		}
+		Expect(perChunk).To(Equal(map[string]int{"3.1": 1, "3.2": 2, "3.3": 1}))
+	})
+
+	It("does not spend a malformed-answer retry on a timeout", func() {
+		answers := []func() (*llmclient.CompletionResponse, error){
+			func() (*llmclient.CompletionResponse, error) {
+				return nil, fmt.Errorf("LLM gateway request timed out: %w", llmclient.ErrTimeout)
+			},
+			func() (*llmclient.CompletionResponse, error) { return reply("not json"), nil },
+			func() (*llmclient.CompletionResponse, error) { return reply(`[{"elements":["e1","e2"]}]`), nil },
+		}
+		n := 0
+		llm.CompleteFunc = func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+			answer := answers[n]
+			n++
+			return answer()
+		}
+		opts.TimeoutRetries = 1
+
+		res, err := ext.Extract(ctx, docElements(1), opts)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Items).To(HaveLen(1))
+		Expect(res.Report.Calls).To(Equal(3))
+		Expect(res.Report.TimeoutRetries).To(Equal(1))
 	})
 
 	It("never exceeds Concurrency calls in flight", func() {

@@ -19,11 +19,11 @@ mappings, so every request carries `job_id`), then read its live edges in both
 stages with `cleaning.Engine.VerdictEdges`. Never follow edge IDs.
 
 Mapping reads (`Store.JobMappings`) run with `tenant.WithoutUser`: the jobs
-policy would otherwise confine them to the job's creator, and reviewers act on
+policy would otherwise confine a non-admin to the jobs it created, and reviewers act on
 other users' jobs. The reviewer or admin role gate is in `Service`, so the read
 is tenant-wide only for those callers.
 
-## Tables (migration `003_mapping_feedback`)
+## Tables (migration `001_initial_schema`)
 
 | Table | Rows | Grants for `app_user` | Notes |
 |---|---|---|---|
@@ -33,8 +33,8 @@ is tenant-wide only for those callers.
 
 `refuse_change` triggers keep the two append-only tables append-only. RLS keys
 off `app.current_tenant` on all three. None is purged by retention: they are
-audit records, like `edge_findings`. The migration also adds `stale` to
-`edge_findings.status` and `edge_finding_decisions.verdict`, and the view
+audit records, like `edge_findings`. The baseline also allows `stale` in
+`edge_findings.status` and `edge_finding_decisions.verdict`, and creates the view
 `mapping_cleaning_states` (`security_invoker`, so RLS applies), which results
 and feedback both read to learn a mapping's latest cleaning or determination
 change. `PGStore` refuses a vote or determination at write time unless the
@@ -70,7 +70,7 @@ for this to show. The thresholds are `feedback.min_agreement` and
 reviewer (the same sentinels as cleaning decisions: `ErrReviewerNotRegistered`,
 `ErrReviewerDeleted`). `final_type` may be unset or the mapping's own type;
 anything else is refused with an instruction to record `is_valid=false` and
-re-run the analysis. Transitions on the mapping's review:
+re-run the analysis. Server messages that tell the caller to record a verdict name both the API field and the CLI command (`is_valid=true ('crosscodex results determine <job> <mapping> --valid --rationale <why>')`), because API and CLI users read the same text. Transitions on the mapping's review:
 
 | Review now | `is_valid=false` | `is_valid=true` |
 |---|---|---|

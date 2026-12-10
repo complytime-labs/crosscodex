@@ -3,8 +3,9 @@
 # directories, optionally seeding the host PKI dir or a volume with a layout from
 # an earlier release, and prints what each volume and the host dir hold
 # afterwards. The final run must reload any volume whose listing differs from its
-# allowlist (certs:load:volume's status check), and replace a host PKI in the
-# shared-server-key layout (deploy/certgen/gen.go --verify fails on it).
+# allowlist (certs:load:volume's status check), and, given REPLACE_PKI=1,
+# replace a host PKI in the shared-server-key layout (deploy/certgen/gen.go
+# --verify fails on it).
 #
 # The stub runs certs:load:volume's real `sh -c` scripts on the host with the
 # volume and source mounts rewritten to their directories; chown is a no-op
@@ -21,7 +22,8 @@
 # Prints: host=[...] (C-sorted `ls -A` of the PKI dir), <service>=[...] for each
 #   service volume, client=[...], attestation=[...], db_key=own|foreign,
 #   nats_key_in_db=yes|no, reloads=N (volumes the last run emptied and reloaded)
-#   and, for legacy, ca_replaced=yes|no.
+#   and, for legacy, refused=yes|no (a run without REPLACE_PKI=1 failed,
+#   naming it, and kept the CA) and ca_replaced=yes|no (with it).
 set -u
 root="${1:?Usage: certs-load-upgrade.sh <repo-root> <legacy|foreign-key|current>}"
 layout="${2:?Usage: certs-load-upgrade.sh <repo-root> <legacy|foreign-key|current>}"
@@ -95,6 +97,13 @@ if [ "$layout" = legacy ]; then
 	old_ca=$(cat "$CERTS_DIR/ca.pem")
 	seed srv ca.pem server.pem server-key.pem
 	echo "seeded_host=[$(ls_c "$CERTS_DIR")]"
+	# A persistent PKI is replaced only with consent (REPLACE_PKI=1).
+	if task deploy:certs >"$d/refused.log" 2>&1; then
+		echo "refused=no"
+	else
+		[ "$old_ca" = "$(cat "$CERTS_DIR/ca.pem")" ] && grep -q "REPLACE_PKI=1" "$d/refused.log" && echo "refused=yes" || echo "refused=no"
+	fi
+	export REPLACE_PKI=1
 fi
 
 if ! task deploy:certs >"$d/first.log" 2>&1; then

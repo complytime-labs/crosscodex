@@ -105,6 +105,12 @@ type Options struct {
 	Concurrency int
 	// Timeout bounds the whole extraction.
 	Timeout time.Duration
+	// TimeoutRetries is how many times one chunk's call is sent again after
+	// it failed with llmclient.ErrTimeout while the extraction was within
+	// Timeout (catalog.llm_extraction.timeout_retries); 0 or more. A re-send
+	// is not a malformed-answer retry, and each is counted in Report.Calls
+	// and Report.TimeoutRetries. It is not part of the recipe.
+	TimeoutRetries int
 	// AuditID is the job ID every LLM call of this extraction is audited
 	// under. An import has no analysis job, so the caller supplies one that
 	// ties the calls to the import (the catalog service uses "import-" and
@@ -144,6 +150,9 @@ type Report struct {
 	Chunks int
 	// Calls is the number of LLM calls made, retries included.
 	Calls int
+	// TimeoutRetries is the number of calls, of Calls, re-sent because the
+	// previous call for the same chunk timed out.
+	TimeoutRetries int
 	// Controls is len(Result.Items).
 	Controls int
 	// UnassignedElements is the number of non-blank elements no item cites.

@@ -24,7 +24,10 @@
 //   - the title is the only model-written string that is stored, so it is
 //     cleaned with promptsafe.Display and bounded to 200 bytes;
 //   - extraction is all-or-nothing: a chunk whose response is malformed twice,
-//     or any transport error, fails the whole call with no partial Result.
+//     or any transport error, fails the whole call with no partial Result. A
+//     call that timed out is re-sent, keeping the other chunks' answers, only
+//     up to Options.TimeoutRetries times per chunk (0 by default in config,
+//     because the timed-out call may already have been billed).
 //
 // # Wiring contract
 //

@@ -197,6 +197,9 @@ message QueryRequest {
   // item of the query's RETURN clause. RETURN * is refused with
   // INVALID_ARGUMENT, because the number of result columns must be known
   // before the query runs: name each returned value instead (RETURN n, m).
+  // The query must only read: one that writes (CREATE, MERGE, SET, REMOVE,
+  // DELETE) is refused with PERMISSION_DENIED and changes nothing, and a
+  // syntax error is refused with INVALID_ARGUMENT.
   string cypher = 2;
   // Parameter values for $param placeholders
   map<string, string> parameters = 3;
@@ -260,6 +263,7 @@ message SimilarityMatch {
 message TemporalQueryRequest {
   TenantContext tenant_context = 1;
   google.protobuf.Timestamp as_of = 2;
+  // openCypher query; the rules of QueryRequest.cypher apply.
   string cypher = 3;
   map<string, string> parameters = 4;
 }

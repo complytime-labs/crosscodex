@@ -70,6 +70,8 @@ var _ = Describe("Worker Lifecycle", func() {
 		w = worker.New(bus, llm, worker.WorkerConfig{
 			MaxAbandonedCollections: 10,
 			MaxInFlight:             1,
+			MaxQueuedBytes:          1 << 20,
+			TasksPerTurn:            8,
 			QueueGroup:              "test-workers",
 			LLM: config.LLMConfig{
 				DefaultModel:   "test-model",
@@ -105,6 +107,8 @@ var _ = Describe("Worker Lifecycle", func() {
 			w := worker.New(bus, llm, worker.WorkerConfig{
 				MaxAbandonedCollections: 10,
 				MaxInFlight:             1,
+				MaxQueuedBytes:          1 << 20,
+				TasksPerTurn:            8,
 				// QueueGroup is deliberately empty — worker must fall back to "llm-workers"
 				LLM: config.LLMConfig{
 					DefaultModel:   "test-model",
@@ -197,6 +201,8 @@ var _ = Describe("WithTelemetry", func() {
 		w := worker.New(bus, llm, worker.WorkerConfig{
 			MaxAbandonedCollections: 10,
 			MaxInFlight:             1,
+			MaxQueuedBytes:          1 << 20,
+			TasksPerTurn:            8,
 			QueueGroup:              "test-workers",
 			LLM: config.LLMConfig{
 				DefaultModel:   "test-model",
@@ -217,6 +223,8 @@ var _ = Describe("WithTelemetry", func() {
 		w := worker.New(bus, llm, worker.WorkerConfig{
 			MaxAbandonedCollections: 10,
 			MaxInFlight:             1,
+			MaxQueuedBytes:          1 << 20,
+			TasksPerTurn:            8,
 			QueueGroup:              "test-workers",
 			LLM: config.LLMConfig{
 				DefaultModel:   "test-model",
@@ -257,6 +265,8 @@ var _ = Describe("WithTelemetry", func() {
 		w := worker.New(bus, llm, worker.WorkerConfig{
 			MaxAbandonedCollections: 10,
 			MaxInFlight:             1,
+			MaxQueuedBytes:          1 << 20,
+			TasksPerTurn:            8,
 			QueueGroup:              "test-workers",
 			LLM: config.LLMConfig{
 				DefaultModel:   "test-model",
@@ -301,6 +311,8 @@ var _ = Describe("WithTelemetry", func() {
 		w := worker.New(bus, failingLLM, worker.WorkerConfig{
 			MaxAbandonedCollections: 10,
 			MaxInFlight:             1,
+			MaxQueuedBytes:          1 << 20,
+			TasksPerTurn:            8,
 			QueueGroup:              "test-workers",
 			LLM: config.LLMConfig{
 				DefaultModel:   "test-model",
@@ -337,6 +349,8 @@ var _ = Describe("WithTelemetry", func() {
 			w := worker.New(bus, llm, worker.WorkerConfig{
 				MaxAbandonedCollections: 10,
 				MaxInFlight:             1,
+				MaxQueuedBytes:          1 << 20,
+				TasksPerTurn:            8,
 				QueueGroup:              "test-workers",
 				LLM: config.LLMConfig{
 					DefaultModel:   "test-model",

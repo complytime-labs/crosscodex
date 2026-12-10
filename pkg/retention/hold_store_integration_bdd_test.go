@@ -205,7 +205,7 @@ var _ = Describe("retention_holds RLS", Ordered, func() {
 	})
 
 	It("does not let tenant-b release tenant-a's hold", func() {
-		Expect(storeB.Release(ctxB, nameA, "b")).To(Succeed()) // affects 0 rows under RLS
+		Expect(storeB.Release(ctxB, nameA, "b")).To(MatchError(retention.ErrHoldNotFound)) // affects 0 rows under RLS
 		holds, err := storeA.Active(ctxA, time.Now())
 		Expect(err).NotTo(HaveOccurred())
 		var stillActive bool

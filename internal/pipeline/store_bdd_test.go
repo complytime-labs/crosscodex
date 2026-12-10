@@ -808,6 +808,45 @@ var _ = Describe("PGStore.ResetStagesFrom", func() {
 			Expect(q).To(ContainSubstring("stage_record = NULL"))
 		}
 	})
+
+	It("deletes the progress rows of the stages it resets and of no others, in one transaction", func() {
+		ctx, err := tenant.WithTenant(context.Background(), "tenant-1")
+		Expect(err).NotTo(HaveOccurred())
+		var cleared [][]any
+		tx := &dbtest.Tx{
+			ExecFunc: func(ctx context.Context, query string, args ...any) error {
+				if strings.Contains(query, "DELETE FROM job_stage_progress") {
+					cleared = append(cleared, args)
+				}
+				return nil
+			},
+		}
+		mockDB := &dbtest.Conn{Tx: tx}
+
+		Expect(pipeline.NewPGStore(mockDB, nil).ResetStagesFrom(ctx, "job-1", "b", []string{"a", "b", "c"})).To(Succeed())
+
+		Expect(cleared).To(Equal([][]any{{"job-1", "b", "tenant-1"}, {"job-1", "c", "tenant-1"}}))
+		Expect(tx.Commits()).To(Equal(1))
+	})
+
+	It("commits nothing when clearing a stage's progress fails, so no stage is reset without it", func() {
+		ctx, err := tenant.WithTenant(context.Background(), "tenant-1")
+		Expect(err).NotTo(HaveOccurred())
+		tx := &dbtest.Tx{
+			ExecFunc: func(ctx context.Context, query string, args ...any) error {
+				if strings.Contains(query, "DELETE FROM job_stage_progress") {
+					return errors.New("disk full")
+				}
+				return nil
+			},
+		}
+
+		err = pipeline.NewPGStore(&dbtest.Conn{Tx: tx}, nil).ResetStagesFrom(ctx, "job-1", "a", []string{"a"})
+
+		Expect(err).To(MatchError(ContainSubstring("clearing the progress of stage a")))
+		Expect(err).To(MatchError(ContainSubstring("disk full")))
+		Expect(tx.Commits()).To(BeZero())
+	})
 })
 
 var _ = Describe("CompleteAnalysisStage", func() {
@@ -985,17 +1024,35 @@ var _ = Describe("PGStore stage progress", func() {
 				},
 			}
 
+			other := last.Add(time.Minute)
 			Expect(store.AddStageProgress(ctx, "job-1", "classify", analysis.ProgressDelta{
-				Total: 10, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last,
+				Total: 10, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last, LastWaitingAt: &other,
 			})).To(Succeed())
 
 			Expect(mockDB.Tx.Execs()[0].Args).To(ConsistOf("tenant-1"), "enters the ctx tenant first")
 			Expect(query).To(ContainSubstring("ON CONFLICT (tenant_id, job_id, stage_name) DO UPDATE"))
 			Expect(query).To(ContainSubstring("tasks_total = EXCLUDED.tasks_total"))
-			Expect(query).To(ContainSubstring("tasks_succeeded = job_stage_progress.tasks_succeeded + EXCLUDED.tasks_succeeded"))
-			Expect(query).To(ContainSubstring("GREATEST(job_stage_progress.last_success_at, EXCLUDED.last_success_at)"))
-			Expect(args).To(Equal([]any{"tenant-1", "job-1", "classify", 10, 4, 3, 1, 2, 1, &last}),
-				"done is succeeded plus failed")
+			Expect(query).To(ContainSubstring("tasks_succeeded = CASE WHEN $12::boolean THEN 0 ELSE job_stage_progress.tasks_succeeded END + EXCLUDED.tasks_succeeded"))
+			Expect(query).To(ContainSubstring("GREATEST(CASE WHEN $12::boolean THEN NULL ELSE job_stage_progress.last_success_at END, EXCLUDED.last_success_at)"))
+			Expect(query).To(ContainSubstring("GREATEST(CASE WHEN $12::boolean THEN NULL ELSE job_stage_progress.last_waiting_at END, EXCLUDED.last_waiting_at)"))
+			Expect(args).To(Equal([]any{"tenant-1", "job-1", "classify", 10, 4, 3, 1, 2, 1, &last, &other, false}),
+				"done is succeeded plus failed, and a delta without Replace adds")
+			Expect(mockDB.Tx.Commits()).To(Equal(1))
+		})
+
+		It("passes Replace through, so the write starts the row over", func() {
+			var args []any
+			mockDB.Tx = &dbtest.Tx{
+				ExecFunc: acceptExec,
+				QueryRowFunc: func(_ context.Context, _ string, a ...any) db.Row {
+					args = a
+					return dbtest.Row(nil, "tenant-1")
+				},
+			}
+
+			Expect(store.AddStageProgress(ctx, "job-1", "classify", analysis.ProgressDelta{Total: 2, Succeeded: 2, Replace: true})).To(Succeed())
+
+			Expect(args[len(args)-1]).To(BeTrue())
 			Expect(mockDB.Tx.Commits()).To(Equal(1))
 		})
 
@@ -1036,14 +1093,15 @@ var _ = Describe("PGStore stage progress", func() {
 	Describe("GetStageProgress", func() {
 		It("returns each stage's counts keyed by stage name, in the ctx tenant", func() {
 			last := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+			other := last.Add(time.Minute)
 			var args []any
 			mockDB.Tx = &dbtest.Tx{
 				ExecFunc: acceptExec,
 				QueryFunc: func(_ context.Context, _ string, a ...any) (db.Rows, error) {
 					args = a
 					return dbtest.Rows(nil,
-						[]any{"classify", 10, 4, 3, 1, 2, 1, &last},
-						[]any{"requires", 5, 0, 0, 0, 0, 0, (*time.Time)(nil)},
+						[]any{"classify", 10, 4, 3, 1, 2, 1, &last, &other},
+						[]any{"requires", 5, 0, 0, 0, 0, 0, (*time.Time)(nil), (*time.Time)(nil)},
 					), nil
 				},
 			}
@@ -1052,7 +1110,7 @@ var _ = Describe("PGStore stage progress", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(args).To(Equal([]any{"job-1", "tenant-1"}))
 			Expect(got).To(Equal(map[string]pipeline.StageProgress{
-				"classify": {Total: 10, Done: 4, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last},
+				"classify": {Total: 10, Done: 4, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last, LastWaitingAt: &other},
 				"requires": {Total: 5},
 			}))
 		})

@@ -18,6 +18,7 @@ import (
 
 	crosscodexv1 "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/internal/catalog"
+	"github.com/complytime-labs/crosscodex/pkg/callersafe"
 	"github.com/complytime-labs/crosscodex/pkg/config"
 	"github.com/complytime-labs/crosscodex/pkg/llmclient"
 	"github.com/complytime-labs/crosscodex/pkg/llmclient/llmclienttest"
@@ -328,7 +329,7 @@ var _ = Describe("ParseCatalog with unstructured ingestion output", func() {
 			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"llm_extract", wantResult}: 1}))
 		},
 		Entry("a malformed answer, twice", func() { answer = "The organization shall define an access policy." },
-			connect.CodeInternal, "malformed", "could not be used as controls", "Nothing was stored", "retry the import"),
+			connect.CodeInternal, "malformed", "the model twice answered", "Nothing was stored", "Retry the import"),
 		Entry("an answer with no controls", func() { answer = "[]" },
 			connect.CodeInvalidArgument, "no_controls", "no controls could be extracted from document", "Nothing was stored", "--mapping"),
 		Entry("catalog.llm_extraction.timeout elapsing", func() {
@@ -337,13 +338,75 @@ var _ = Describe("ParseCatalog with unstructured ingestion output", func() {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
-		}, connect.CodeDeadlineExceeded, "timeout", "catalog.llm_extraction.timeout (50ms)", "Nothing was stored"),
+		}, connect.CodeDeadlineExceeded, "timeout", "catalog.llm_extraction.timeout", "Nothing was stored"),
 		Entry("one LLM call outlasting llm.timeout", func() {
 			llm.CompleteFunc = func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
 				return nil, fmt.Errorf("LLM gateway request timed out: %w", llmclient.ErrTimeout)
 			}
 		}, connect.CodeUnavailable, "call_timeout", "llm.timeout", "Nothing was stored", "catalog.llm_extraction.concurrency"),
 	)
+
+	// The gateway withholds the text of these codes (CWE-209), so the advice
+	// reaches the import user only as a vouched message, which must not carry
+	// the cause, the model's answer, or the document's storage key (an import
+	// that failed never gave the caller one).
+	DescribeTable("vouches for advice the import user can act on, built without the cause or the document's storage key",
+		func(setup func(), wantCode connect.Code, want ...string) {
+			setup()
+			_, err := importDoc(newService(stg), crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+
+			Expect(connect.CodeOf(err)).To(Equal(wantCode))
+			msg, ok := callersafe.Message(err)
+			Expect(ok).To(BeTrue(), "the error must carry a vouched message: %v", err)
+			for _, w := range want {
+				Expect(msg).To(ContainSubstring(w))
+			}
+			for _, leak := range []string{docID, "d-1", "litellm", "organization shall", "chunk 1", "50ms"} {
+				Expect(msg).NotTo(ContainSubstring(leak))
+			}
+			Expect(extractionKeys(stg)).To(BeEmpty())
+		},
+		Entry("a malformed answer, twice", func() { answer = "The organization shall define an access policy." },
+			connect.CodeInternal, "the model twice answered", "Nothing was stored", "Retry the import", "--mapping <id>", "catalog.llm_extraction.model"),
+		Entry("catalog.llm_extraction.timeout elapsing", func() {
+			settings.Timeout = 50 * time.Millisecond
+			llm.CompleteFunc = func(ctx context.Context, _ *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+		}, connect.CodeDeadlineExceeded, "did not finish within catalog.llm_extraction.timeout", "Nothing was stored", "Retry the import later",
+			"split the document", "raise catalog.llm_extraction.timeout"),
+		Entry("one LLM call outlasting llm.timeout", func() {
+			llm.CompleteFunc = func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+				return nil, fmt.Errorf(`LLM gateway request timed out: %w: Post "https://litellm:4443/v1/chat/completions": context deadline exceeded`, llmclient.ErrTimeout)
+			}
+		}, connect.CodeUnavailable, "did not answer one of the document's extraction calls within llm.timeout", "busy", "Nothing was stored", "Retry the import later",
+			"raise llm.timeout", "catalog.llm_extraction.timeout_retries", "catalog.llm_extraction.chunk_chars", "catalog.llm_extraction.concurrency"),
+	)
+
+	It("vouches for advice when the request's own deadline ends the extraction", func() {
+		llm.CompleteFunc = func(ctx context.Context, _ *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		tenantCtx, err := tenant.WithTenant(context.Background(), tenantA)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stg.Put(tenantCtx, docID, bytes.NewReader(unstructuredPolicy("Policy Handbook")))).To(Succeed())
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+
+		_, err = newService(stg).ParseCatalog(ctx, connect.NewRequest(&crosscodexv1.ParseCatalogRequest{
+			TenantContext: &crosscodexv1.TenantContext{TenantId: tenantA}, DocumentId: docID,
+		}))
+
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeDeadlineExceeded))
+		msg, ok := callersafe.Message(err)
+		Expect(ok).To(BeTrue(), "the error must carry a vouched message: %v", err)
+		Expect(msg).To(ContainSubstring("the request's deadline passed"))
+		Expect(msg).To(ContainSubstring("Nothing was stored"))
+		Expect(msg).NotTo(ContainSubstring(docID))
+		Expect(extractionKeys(stg)).To(BeEmpty())
+	})
 
 	It("makes two calls for a malformed answer, then stores nothing", func() {
 		answer = "not json"
@@ -352,6 +415,43 @@ var _ = Describe("ParseCatalog with unstructured ingestion output", func() {
 
 		Expect(err).To(HaveOccurred())
 		Expect(llm.CompleteRequests()).To(HaveLen(2))
+	})
+
+	It("re-sends a timed-out call under catalog.llm_extraction.timeout_retries and reports it, then reuses with none", func() {
+		settings.TimeoutRetries = 1
+		timedOut := false
+		llm.CompleteFunc = func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+			if !timedOut {
+				timedOut = true
+				return nil, fmt.Errorf("LLM gateway request timed out: %w", llmclient.ErrTimeout)
+			}
+			return extractionReply(answer), nil
+		}
+		svc := newService(stg)
+
+		first, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(first.LlmExtraction.GetCalls()).To(Equal(int32(2)))
+		Expect(first.LlmExtraction.GetTimeoutRetries()).To(Equal(int32(1)))
+
+		again, err := importDoc(svc, crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.LlmExtraction.GetReused()).To(BeTrue())
+		Expect(again.LlmExtraction.GetCalls()).To(BeZero())
+		Expect(again.LlmExtraction.GetTimeoutRetries()).To(BeZero())
+		Expect(again.LlmExtraction.GetRecipeHash()).To(Equal(first.LlmExtraction.GetRecipeHash()))
+	})
+
+	It("does not re-send a timed-out call when catalog.llm_extraction.timeout_retries is 0", func() {
+		llm.CompleteFunc = func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+			return nil, fmt.Errorf("LLM gateway request timed out: %w", llmclient.ErrTimeout)
+		}
+
+		_, err := importDoc(newService(stg), crosscodexv1.LlmExtractionMode_LLM_EXTRACTION_MODE_UNSPECIFIED)
+
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnavailable))
+		Expect(llm.CompleteRequests()).To(HaveLen(1))
+		Expect(extractionKeys(stg)).To(BeEmpty())
 	})
 
 	DescribeTable("does not reuse a stored extraction it cannot trust, extracting again and replacing it",
@@ -509,6 +609,38 @@ var _ = Describe("ParseCatalog with unstructured ingestion output", func() {
 			Expect(llm.CompleteRequests()).To(HaveLen(4))
 			Expect(stg.Objects()).To(HaveKey(keyOf(one)))
 			Expect(extractionKeys(stg)).To(HaveLen(2))
+		})
+
+		It("logs one INFO line per eviction pass that evicted, with the tenant, the count and the limit, and none otherwise", func() {
+			infos := func() []map[string]any {
+				var out []map[string]any
+				for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+					var rec map[string]any
+					Expect(json.Unmarshal([]byte(line), &rec)).To(Succeed())
+					if rec["level"] == "INFO" && strings.Contains(fmt.Sprint(rec["msg"]), "evicted") {
+						out = append(out, rec)
+					}
+				}
+				return out
+			}
+			svc := limited(2, stg)
+			doc(svc, 1, unspecified)
+			doc(svc, 2, unspecified)
+			Expect(infos()).To(BeEmpty(), "nothing evicted yet")
+
+			doc(svc, 3, unspecified)
+
+			Expect(infos()).To(HaveLen(1))
+			rec := infos()[0]
+			Expect(rec["tenant"]).To(Equal(tenantA))
+			Expect(rec["evicted"]).To(BeEquivalentTo(1))
+			Expect(rec["max_stored"]).To(BeEquivalentTo(2))
+			Expect(rec["msg"]).To(ContainSubstring("catalog.llm_extraction.max_stored"))
+			Expect(logs.String()).NotTo(ContainSubstring("organization shall"))
+			Expect(logs.String()).NotTo(ContainSubstring("Handbook"))
+
+			doc(limited(2, stg), 3, unspecified)
+			Expect(infos()).To(HaveLen(1), "a reused record evicts nothing, so logs nothing")
 		})
 
 		It("breaks a LastModified tie by key: of equal records the smaller key goes first", func() {

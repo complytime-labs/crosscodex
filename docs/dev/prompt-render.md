@@ -17,7 +17,7 @@ The analyzers get an LLM client that fails every call (`noLLM`, `ErrRenderCallsN
 
 ## Access control
 
-The gateway cannot check job ownership before the call: an unknown job, another tenant's job and an unknown control must all answer one `NotFound`, and a prior `GetJob` would answer an unknown job with its own. So `gateway.RenderPrompt` calls the pipeline first and then, for a request with `job_id` whose answer was not `NotFound`, calls `authorizeJobOwner` (owner or admin, as for `GetJob`). Any other answer about a job, a render or a refusal (which can reveal a job's catalogs, verdicts or whether it ran) reaches only the owner or an admin; anyone else gets `PermissionDenied`. A render from catalogs alone needs no ownership, as reading the catalogs does not.
+The gateway cannot check job ownership before the call: an unknown job, another tenant's job and an unknown control must all answer one `NotFound`, and a prior `GetJob` would answer an unknown job with its own. So `gateway.RenderPrompt` calls the pipeline first and then, for a request with `job_id` whose answer was not `NotFound`, calls `authorizeJobOwner` (owner or admin, as for `GetJob`). Any other answer about a job, a render or a refusal (which can reveal a job's catalogs, verdicts or whether it ran) reaches only the owner or an admin; anyone else gets the `NotFound` of a missing job (`gateway.JobNotFoundError`), so a refusal does not reveal that the job exists. For a non-admin the jobs RLS policy already hides another user's job, so the pipeline usually answers `NotFound` first; the gateway check is the second layer. A render from catalogs alone needs no ownership, as reading the catalogs does not.
 
 ## Bounds and untrusted text
 

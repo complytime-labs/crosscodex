@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"encoding/pem"
@@ -702,6 +703,54 @@ var _ = Describe("Results mappings via ListJobMappings", func() {
 		))
 	})
 
+	Describe("debug with a mapping ID", func() {
+		const mappingID = "semantic-match_job-1_AC-1_t-1"
+		wanted := func() *pb.ControlMapping {
+			return &pb.ControlMapping{MappingId: mappingID, SourceControlId: "AC-1", TargetControlId: "t-1",
+				RelationshipType: pb.RelationshipType_RELATIONSHIP_TYPE_EQUIVALENT, Confidence: 0.9}
+		}
+
+		It("shows only the named mapping when the control lookup finds nothing", func() {
+			fake.pages = []*pb.ListJobMappingsResponse{
+				mappingsPage(""),
+				mappingsPage("", mapping("other", pb.RelationshipType_RELATIONSHIP_TYPE_EQUIVALENT), wanted()),
+			}
+			stdout, _, err := execute(newCmd(), "debug", "job-1", mappingID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fake.calls).To(HaveLen(2))
+			Expect(fake.calls[0].GetControlId()).To(Equal(mappingID))
+			Expect(fake.calls[1].GetControlId()).To(BeEmpty())
+			Expect(stdout).To(And(
+				ContainSubstring("Found 1 mapping(s)"),
+				ContainSubstring("Mapping: AC-1 -> t-1 (RELATIONSHIP_TYPE_EQUIVALENT)"),
+				Not(ContainSubstring("s-other")),
+			))
+		})
+
+		It("does not scan the job when the argument is a control ID that matched", func() {
+			fake.pages = []*pb.ListJobMappingsResponse{mappingsPage("", mapping("a", pb.RelationshipType_RELATIONSHIP_TYPE_EQUIVALENT))}
+			_, _, err := execute(newCmd(), "debug", "job-1", "s-a")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fake.calls).To(HaveLen(1))
+		})
+
+		DescribeTable("says what was looked up and where to find IDs when nothing matches",
+			func(arg string, pages ...*pb.ListJobMappingsResponse) {
+				fake.pages = pages
+				stdout, _, err := execute(newCmd(), "debug", "job-1", arg)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stdout).To(And(
+					ContainSubstring("Found 0 mapping(s)"),
+					ContainSubstring(`No synthesized mapping of job job-1 has the control ID or mapping ID "`+arg+`"`),
+					ContainSubstring("crosscodex results export job-1"),
+				))
+			},
+			Entry("a control ID", "nope", mappingsPage("")),
+			Entry("a mapping ID of another pair", mappingID, mappingsPage(""),
+				mappingsPage("", mapping("other", pb.RelationshipType_RELATIONSHIP_TYPE_EQUIVALENT))),
+		)
+	})
+
 	It("stops when a page token repeats non-adjacently", func() {
 		fake.pages = []*pb.ListJobMappingsResponse{
 			mappingsPage("A", mapping("a", pb.RelationshipType_RELATIONSHIP_TYPE_EQUIVALENT)),
@@ -880,6 +929,45 @@ var _ = Describe("Results Commands", func() {
 			_, _, err = execute(newRootCmd(), "results", "verify", bundleFile(linkA, foreign), "--public-key", pubKey, "--tenant", "acme", "--job-id", "job-1")
 			Expect(err).To(MatchError(attestation.ErrVerificationFailed))
 			Expect(err.Error()).To(ContainSubstring(`"synthesis"`))
+		})
+
+		It("leads with what a wrong --public-key means and what to do, keeping the cause", func() {
+			otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			Expect(err).NotTo(HaveOccurred())
+			otherDER, err := x509.MarshalPKIXPublicKey(&otherKey.PublicKey)
+			Expect(err).NotTo(HaveOccurred())
+			otherPub := writeFile("other-pub.pem", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: otherDER}))
+
+			stdout, _, err := execute(newRootCmd(), "results", "verify", bundleFile(linkA, linkB), "--public-key", otherPub, "--tenant", "acme", "--job-id", "job-1")
+			Expect(err).To(MatchError(attestation.ErrUntrustedKey))
+			Expect(err.Error()).To(And(
+				HavePrefix("verification failed for "),
+				ContainSubstring("was not made by the key in --public-key"),
+				ContainSubstring("rotated or regenerated"),
+				ContainSubstring("Verify with the public key that was current when the job ran"),
+				ContainSubstring("Cause: "),
+				ContainSubstring("verify chain: layout: "),
+			))
+			Expect(stdout).NotTo(ContainSubstring("Verified"))
+		})
+
+		It("says the bundle was altered when the layout's payload no longer matches its signature", func() {
+			var env map[string]any
+			Expect(json.Unmarshal(layout.Raw, &env)).To(Succeed())
+			payload, err := base64.StdEncoding.DecodeString(env["payload"].(string))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(payload)).To(ContainSubstring("classify"))
+			env["payload"] = base64.StdEncoding.EncodeToString([]byte(strings.Replace(string(payload), "classify", "classifx", 1)))
+			altered := *layout
+			altered.Raw, err = json.Marshal(env)
+			Expect(err).NotTo(HaveOccurred())
+			data, err := attestation.MarshalBundle(&altered, []*attestation.SignedLink{linkA, linkB})
+			Expect(err).NotTo(HaveOccurred())
+
+			_, _, err = execute(newRootCmd(), "results", "verify", writeFile("altered.json", data), "--public-key", pubKey, "--tenant", "acme", "--job-id", "job-1")
+			Expect(err).To(MatchError(attestation.ErrVerificationFailed))
+			Expect(err).NotTo(MatchError(attestation.ErrUntrustedKey))
+			Expect(err.Error()).To(And(ContainSubstring("was altered or is damaged"), ContainSubstring("Cause: ")))
 		})
 
 		It("refuses a single link envelope, saying which file to pass", func() {

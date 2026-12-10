@@ -1,0 +1,20 @@
+# Mounted at /etc/crosscodex/conf.d/40-local.yaml by compose.local.yaml, on the
+# deploy:local trial stack only. It lets `task deploy:local:reviewer` hand out
+# reviewer certificates without editing config.yaml.
+#
+# A drop-in replaces a list rather than appending to it, so this restates
+# config.yaml's admin mapping first, unchanged. The first mapping that matches
+# a certificate decides its roles, so one certificate never gets both: the
+# stack's client certificate (CN client, no OU) matches only the first, and a
+# reviewer certificate (OU reviewer, which deploy:local:reviewer issues from
+# the stack's CA and never with CN client) only the second.
+auth:
+  x509_mappings:
+    - match:
+        cn: client
+        organization: CrossCodex
+      roles: [admin]
+    - match:
+        organization: CrossCodex
+        org_unit: reviewer
+      roles: [reviewer]

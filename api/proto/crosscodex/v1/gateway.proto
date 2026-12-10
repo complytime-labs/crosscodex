@@ -607,7 +607,13 @@ message GetControlMappingsResponse {
 
 message QueryGraphRequest {
   // TenantContext from auth
-  string cypher = 1;  // Restricted subset validated at gateway
+  // openCypher query. The gateway only refuses an empty query
+  // (INVALID_ARGUMENT); it validates nothing else. The graph service runs the
+  // query read-only: one that writes (CREATE, MERGE, SET, REMOVE, DELETE) is
+  // refused with PERMISSION_DENIED and changes nothing, and a syntax error is
+  // refused with INVALID_ARGUMENT. The rules of QueryRequest.cypher in
+  // graph.proto apply.
+  string cypher = 1;
   map<string, string> parameters = 2;
   reserved 3;
 }

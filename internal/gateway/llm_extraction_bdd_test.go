@@ -98,7 +98,7 @@ var _ = Describe("catalog import with LLM extraction", func() {
 		report := &pb.LlmExtractionReport{
 			Model: "m", PromptName: "structured-extract", PromptVersion: "2.0.0", RecipeHash: "r", PromptTemplateSha256: "t",
 			ModelRevision: "rev-1", IngestionContentHash: "h", Chunks: 2, Calls: 3, Controls: 4, UnassignedElements: 1,
-			ChunksWithoutControls: 1, Rejected: map[string]int32{"overlap": 2}, Reused: false,
+			ChunksWithoutControls: 1, Rejected: map[string]int32{"overlap": 2}, Reused: false, TimeoutRetries: 1,
 			ObservedModels: []string{"m-v1"}, ObservedDeployments: []string{"dep-1"},
 		}
 		cat.parseFn = func(context.Context, *connect.Request[pb.ParseCatalogRequest]) (*connect.Response[pb.ParseCatalogResponse], error) {
@@ -128,6 +128,7 @@ var _ = Describe("catalog import with LLM extraction", func() {
 			HaveKeyWithValue("prompt_template_sha256", "t"), HaveKeyWithValue("model", "m"), HaveKeyWithValue("model_revision", "rev-1"),
 			HaveKeyWithValue("observed_models", ConsistOf("m-v1")), HaveKeyWithValue("observed_deployments", ConsistOf("dep-1")),
 			HaveKeyWithValue("chunks", BeNumerically("==", 2)), HaveKeyWithValue("calls", BeNumerically("==", 3)),
+			HaveKeyWithValue("timeout_retries", BeNumerically("==", 1)),
 			HaveKeyWithValue("controls", BeNumerically("==", 4)), HaveKeyWithValue("unassigned_elements", BeNumerically("==", 1)),
 			HaveKeyWithValue("chunks_without_controls", BeNumerically("==", 1)),
 			HaveKeyWithValue("rejected", HaveKeyWithValue("overlap", BeNumerically("==", 2))),

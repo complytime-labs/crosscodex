@@ -20,6 +20,7 @@ import (
 	pb "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1/crosscodexv1connect"
 	intanalyzer "github.com/complytime-labs/crosscodex/internal/analyzer"
+	analyzerresults "github.com/complytime-labs/crosscodex/pkg/analyzer/results"
 	"github.com/complytime-labs/crosscodex/pkg/attestation"
 	"github.com/complytime-labs/crosscodex/pkg/oscal"
 	"github.com/spf13/cobra"
@@ -878,11 +879,89 @@ not run it as a formula.`,
 	return cmd
 }
 
+// maxQueryCellBytes caps one cell of a query result on a terminal. A node
+// with many properties is long; --json returns every value in full.
+const maxQueryCellBytes = 1000
+
+// printQueryRows prints one tab-aligned line per row and a row count. The
+// response carries no column names, so there is no header. Values come from
+// the graph, which holds uploaded text, so every cell is cleaned for one
+// terminal line.
+func printQueryRows(w io.Writer, rows []*pb.GraphRow) {
+	if len(rows) == 0 {
+		fmt.Fprintln(w, "No rows")
+		return
+	}
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	for _, row := range rows {
+		cells := make([]string, len(row.GetValues()))
+		for i, v := range row.GetValues() {
+			cells[i] = intanalyzer.CleanDisplay(graphValueText(v), maxQueryCellBytes)
+		}
+		fmt.Fprintln(tw, strings.Join(cells, "\t"))
+	}
+	if err := tw.Flush(); err != nil {
+		fmt.Fprintf(w, "Error flushing output: %v\n", err)
+	}
+	noun := "rows"
+	if len(rows) == 1 {
+		noun = "row"
+	}
+	fmt.Fprintf(w, "%d %s\n", len(rows), noun)
+}
+
+// graphValueText renders one query value in Cypher-like form: a node as
+// (id:Label {k: v}), an edge as (source)-[id:LABEL {k: v}]->(target), and an
+// unset value as null. Properties are sorted so the output is stable. The
+// text is not yet safe for a terminal; the caller cleans it.
+func graphValueText(v *pb.GraphValue) string {
+	switch x := v.GetValue().(type) {
+	case *pb.GraphValue_Node:
+		n := x.Node
+		return fmt.Sprintf("(%s:%s%s)", n.GetNodeId(), n.GetLabel(), propertiesText(n.GetProperties()))
+	case *pb.GraphValue_Edge:
+		e := x.Edge
+		return fmt.Sprintf("(%s)-[%s:%s%s]->(%s)", e.GetSourceNodeId(), e.GetEdgeId(), e.GetLabel(), propertiesText(e.GetProperties()), e.GetTargetNodeId())
+	case *pb.GraphValue_Scalar:
+		return x.Scalar
+	case *pb.GraphValue_Integer:
+		return strconv.FormatInt(x.Integer, 10)
+	case *pb.GraphValue_FloatVal:
+		return strconv.FormatFloat(x.FloatVal, 'g', -1, 64)
+	case *pb.GraphValue_Boolean:
+		return strconv.FormatBool(x.Boolean)
+	default:
+		return "null"
+	}
+}
+
+// propertiesText renders properties as " {k: v, ...}" in key order, or "" for none.
+func propertiesText(props map[string]string) string {
+	if len(props) == 0 {
+		return ""
+	}
+	pairs := make([]string, 0, len(props))
+	for _, k := range slices.Sorted(maps.Keys(props)) {
+		pairs = append(pairs, k+": "+props[k])
+	}
+	return " {" + strings.Join(pairs, ", ") + "}"
+}
+
 func newResultsQueryCmd(state *cliState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "query <cypher>",
 		Short: "Execute a Cypher query against the graph",
-		Long:  `Execute a Cypher query against the graph database.`,
+		Long: `Execute a read-only Cypher query against the graph database.
+
+A query that writes (CREATE, MERGE, SET, REMOVE, DELETE) is refused with
+permission_denied and changes nothing; a syntax error is refused with
+invalid_argument.
+
+Text output prints one line per row, with its values separated by spaces, and
+the row count. A node prints as (id:Label {property: value}) and an edge as
+(source)-[id:LABEL {property: value}]->(target). The result has no column
+names. A cell is cut at 1000 bytes and cleaned of control characters; --json
+returns every value in full.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cypher := args[0]
 
@@ -897,10 +976,7 @@ func newResultsQueryCmd(state *cliState) *cobra.Command {
 
 			return emit(cmd,
 				func(w io.Writer, color bool) {
-					if resp.Msg.GetResponse() != nil {
-						fmt.Fprintln(w, "Query results:")
-						fmt.Fprintln(w, resp.Msg.GetResponse())
-					}
+					printQueryRows(w, resp.Msg.GetResponse().GetRows())
 				},
 				map[string]any{
 					"cypher":  cypher,
@@ -925,45 +1001,69 @@ func newResultsQueryCmd(state *cliState) *cobra.Command {
 
 func newResultsDebugCmd(state *cliState) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "debug <job-id> <control-id>",
-		Short: "Show detailed analyzer contributions for a mapping",
-		Long:  `Show detailed analyzer contributions for a specific control mapping.`,
+		Use:   "debug <job-id> <control-id|mapping-id>",
+		Short: "Show the synthesized mappings of a control, or one mapping by its ID",
+		Long: `Show a completed job's synthesized mappings: for a control ID, every mapping
+that has the control as source or target; for a mapping ID (the form
+semantic-match_<job>_<source>_<target> that vote, determine and export use),
+that one mapping.
+
+Each mapping shows its consensus relationship, confidence, viability and any
+cleaning state. It does not show per-analyzer contributions: the server leaves
+ControlMapping.contributions empty at both stages. To see which generators
+proposed a pair, use "crosscodex results candidates <job-id> --control <id>";
+for the critique of a pair, "crosscodex results export <job-id> --stage
+analyzer". "crosscodex results export <job-id>" lists the mapping and control
+IDs of the job. Non-viable mappings are not listed.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			jobID := args[0]
-			controlID := args[1]
+			lookup := args[1]
 
 			req := &pb.ListJobMappingsRequest{
 				JobId:     jobID,
-				ControlId: controlID,
+				ControlId: lookup,
 				Stage:     pb.MappingStage_MAPPING_STAGE_SYNTHESIZED,
 			}
 			mappings, _, err := listAllMappings(cmd.Context(), state.client, req)
 			if err != nil {
 				return err
 			}
+			subject := "control " + untrusted(lookup)
+			if len(mappings) == 0 && strings.HasPrefix(lookup, analyzerresults.SemanticMatchEdgeIDKind+"_") {
+				// Mapping IDs are matched whole, as the feedback service does
+				// (feedback.MappingID); the server filter takes control IDs only.
+				all, _, err := listAllMappings(cmd.Context(), state.client, &pb.ListJobMappingsRequest{
+					JobId: jobID,
+					Stage: pb.MappingStage_MAPPING_STAGE_SYNTHESIZED,
+				})
+				if err != nil {
+					return err
+				}
+				mappings = slices.DeleteFunc(all, func(m *pb.ControlMapping) bool { return m.GetMappingId() != lookup })
+				subject = "mapping " + untrusted(lookup)
+			}
 
 			return emit(cmd,
 				func(w io.Writer, color bool) {
-					fmt.Fprintf(w, "Debug for job %s, control %s\n\n", jobID, controlID)
+					fmt.Fprintf(w, "Debug for job %s, %s\n\n", jobID, subject)
 					fmt.Fprintf(w, "Found %d mapping(s)\n\n", len(mappings))
+					if len(mappings) == 0 {
+						fmt.Fprintf(w, "No synthesized mapping of job %s has the control ID or mapping ID %q. "+
+							"Run \"crosscodex results export %s\" to list the job's mapping and control IDs "+
+							"(non-viable mappings are not listed here).\n", jobID, untrusted(lookup), jobID)
+					}
 					for _, m := range mappings {
 						fmt.Fprintf(w, "Mapping: %s -> %s (%s)\n", m.GetSourceControlId(), m.GetTargetControlId(), m.GetRelationshipType())
 						fmt.Fprintf(w, "  Confidence: %.3f, Viability: %.3f, Viable: %t\n", m.GetConfidence(), m.GetViabilityScore(), m.GetIsViable())
 						if label := cleaningLabel(m.GetCleaning()); label != "" {
 							fmt.Fprintf(w, "  Cleaning: %s\n", label)
 						}
-						if len(m.GetContributions()) > 0 {
-							fmt.Fprintf(w, "  Contributions:\n")
-							for _, c := range m.GetContributions() {
-								fmt.Fprintf(w, "    - %s\n", c)
-							}
-						}
 						fmt.Fprintln(w)
 					}
 				},
 				map[string]any{
 					"job_id":     jobID,
-					"control_id": controlID,
+					"control_id": lookup,
 					"mappings":   mappings,
 				},
 			)
@@ -971,11 +1071,12 @@ func newResultsDebugCmd(state *cliState) *cobra.Command {
 	}
 
 	guidedArgs(cmd, cobra.ExactArgs(2), argGuide{
-		noun:  "a job-id and control-id",
-		find:  "crosscodex results debug <job-id> <control-id>",
-		usage: "crosscodex results debug <job-id> <control-id>",
+		noun:  "a job-id and a control-id or mapping-id",
+		find:  "crosscodex results export <job-id>",
+		usage: "crosscodex results debug <job-id> <control-id|mapping-id>",
 		examples: []string{
 			"crosscodex results debug abc123 ctrl-001",
+			"crosscodex results debug abc123 semantic-match_abc123_AC-1_ctrl-001",
 		},
 	})
 
@@ -1313,6 +1414,16 @@ database still holds the results it attests.`,
 			subject := attestation.Artifact{URI: fmt.Sprintf("job:%s/%s", tenantID, jobID)}
 			chain, err := gen.VerifyChain(cmd.Context(), layout, links, subject)
 			if err != nil {
+				switch {
+				case errors.Is(err, attestation.ErrUntrustedKey):
+					return fmt.Errorf("verification failed for %s: a signature in the bundle was not made by the key in --public-key. "+
+						"Either --public-key is not the key that was current when the job ran (for example the deployment's attestation key "+
+						"was rotated or regenerated since), or the bundle was altered. Verify with the public key that was current when the job ran. Cause: %w", bundleFile, err)
+				case errors.Is(err, attestation.ErrVerificationFailed):
+					return fmt.Errorf("verification failed for %s: a signature in the bundle does not match its content under the key in --public-key, "+
+						"so the bundle was altered or is damaged. If you are sure it is intact, check that --public-key is the key that was current "+
+						"when the job ran (the deployment's attestation key may have been rotated or regenerated since). Cause: %w", bundleFile, err)
+				}
 				return fmt.Errorf("verification failed for %s: %w", bundleFile, err)
 			}
 			verified := chain.Layout

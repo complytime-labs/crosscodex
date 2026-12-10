@@ -1,0 +1,52 @@
+name: deploy values restated in more than one file stay equal
+
+# Each value below has one owner and copies that cannot derive from it (a
+# conf.d drop-in replaces a list; .env.example and a shell script cannot read
+# compose.yaml). Nothing else ties the copies together, so this suite does.
+
+vars:
+  root: "."
+
+testcases:
+  - name: local.config.yaml restates config.yaml's admin mapping as its first mapping
+    steps:
+      - type: exec
+        script: |
+          cd "{{.root}}/deploy"
+          # The first mapping: from `x509_mappings:` to its `roles:` line, with
+          # comments dropped. config.yaml's first mapping is its admin one.
+          first_mapping() {
+            awk '/^  x509_mappings:/ {f=1; next} f {print} f && /roles:/ {exit}' "$1" |
+              sed 's/[[:space:]]*#.*$//'
+          }
+          owner=$(first_mapping config.yaml)
+          copy=$(first_mapping local.config.yaml)
+          case "$owner" in *"roles: [admin]"*) ;; *) echo "config.yaml's first mapping is not the admin one: $owner"; exit 1 ;; esac
+          if [ "$owner" != "$copy" ]; then
+            printf 'MISMATCH\nconfig.yaml:\n%s\nlocal.config.yaml:\n%s\n' "$owner" "$copy"
+            exit 1
+          fi
+          echo admin_mapping_equal
+        assertions:
+          - result.code ShouldEqual 0
+          - result.systemout ShouldContainSubstring admin_mapping_equal
+
+  - name: every copy of the database TLS query string is the same
+    steps:
+      - type: exec
+        script: |
+          cd "{{.root}}/deploy"
+          # One distinct value per file, then one distinct value overall.
+          for f in compose.yaml .env.example local_roles.sh; do
+            n=$(grep -ohE 'sslmode=[^ ]*' "$f" | sed "s/['\"]*\$//" | sort -u | wc -l)
+            echo "$f distinct=$n"
+          done
+          total=$(grep -ohE 'sslmode=[^ ]*' compose.yaml .env.example local_roles.sh | sed "s/['\"]*\$//" | sort -u | wc -l)
+          echo "total_distinct=$total"
+          # Guard against the pattern silently matching nothing.
+          echo "copies=$(grep -ohE 'sslmode=[^ ]*' compose.yaml .env.example local_roles.sh | wc -l)"
+        assertions:
+          - result.code ShouldEqual 0
+          - result.systemout ShouldContainSubstring "total_distinct=1"
+          - result.systemout ShouldNotContainSubstring "distinct=0"
+          - result.systemout ShouldNotContainSubstring "copies=0"

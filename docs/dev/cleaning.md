@@ -11,8 +11,7 @@ Code: `pkg/cleaning` (detection, planning, store, engine, graph operations),
 `cmd/crosscodex/admin_cleaning.go` (CLI), `api/proto/crosscodex/v1/cleaning.proto`
 (contract) and the `edge_cleaning_runs` / `edge_findings` /
 `edge_finding_decisions` tables in
-`pkg/db/migrations/001_initial_schema.up.sql` (the `stale` status and verdict
-are added in `003_mapping_feedback.up.sql`).
+`pkg/db/migrations/001_initial_schema.up.sql`.
 
 ## Overview
 
@@ -55,7 +54,7 @@ parsable, finite `agreement_fraction` property, analyzer stage first.
 
 ### Tenant-wide jobs read
 
-The `jobs` RLS policy shows only the context user's own jobs. A cleaning pass
+The `jobs` RLS policy shows a non-admin context user only its own jobs (`pkg/db` sets no `app.current_user` for an admin of the tenant). A cleaning pass
 judges every verdict of the tenant, so `PGFindingStore.CompletedJobs` drops the
 user with `tenant.WithoutUser(ctx)` before reading. Tenant isolation is
 unaffected: the context still carries the tenant, the transaction still sets

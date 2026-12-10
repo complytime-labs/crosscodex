@@ -65,12 +65,16 @@ func (s *recordingProgressStore) recorded() []progressCall {
 }
 
 // sum folds the recorded deltas of stage the way the store does: Total is
-// the last one's, every count is added, LastSuccessAt is the latest.
+// the last one's, every count is added, LastSuccessAt is the latest, and a
+// Replace delta discards what came before it.
 func (s *recordingProgressStore) sum(stage string) analysis.ProgressDelta {
 	var out analysis.ProgressDelta
 	for _, c := range s.recorded() {
 		if c.stage != stage {
 			continue
+		}
+		if c.delta.Replace {
+			out = analysis.ProgressDelta{}
 		}
 		out.Total = c.delta.Total
 		out.Succeeded += c.delta.Succeeded
@@ -188,6 +192,57 @@ var _ = Describe("Stage progress", func() {
 		}
 	})
 
+	It("marks only its first write as replacing the stored row", func() {
+		p := rig.tracker(5 * time.Millisecond)
+		p.Start(rig.ctx, 4, 0, 0)
+		p.TaskSucceeded()
+		Eventually(rig.store.recorded).ShouldNot(BeEmpty())
+		p.TaskSucceeded()
+		Expect(p.Finish(rig.ctx)).To(Succeed())
+
+		calls := rig.store.recorded()
+		Expect(len(calls)).To(BeNumerically(">=", 2))
+		Expect(calls[0].delta.Replace).To(BeTrue(), "a new attempt starts its row over")
+		for _, c := range calls[1:] {
+			Expect(c.delta.Replace).To(BeFalse(), "later writes of the same attempt add")
+		}
+	})
+
+	It("keeps the replace mark when its first write fails, so the attempt still starts the row over", func() {
+		rig.store.failWith(errors.New("database unavailable"))
+		p := rig.tracker(5 * time.Millisecond)
+		p.Start(rig.ctx, 2, 0, 0)
+		p.TaskSucceeded()
+		Eventually(func() int64 { return flushOutcomes(rig.telemetry, "failed") }).Should(BeNumerically(">=", 1))
+
+		rig.store.failWith(nil)
+		p.TaskFailed()
+		Expect(p.Finish(rig.ctx)).To(Succeed())
+
+		calls := rig.store.recorded()
+		Expect(calls[0].delta.Replace).To(BeTrue())
+		Expect(rig.store.sum("classify")).To(Equal(analysis.ProgressDelta{
+			Total: 2, Succeeded: 1, Failed: 1, LastSuccessAt: rig.store.sum("classify").LastSuccessAt}))
+	})
+
+	It("shows a stage that runs again only its own attempt's counts", func() {
+		first := rig.tracker(time.Hour)
+		first.Start(rig.ctx, 3, 0, 0)
+		first.TaskSucceeded()
+		first.TaskSucceeded()
+		first.TaskFailed()
+		Expect(first.Finish(rig.ctx)).To(Succeed())
+
+		// The resumed run re-dispatches every task; the result cache answers
+		// all of them.
+		second := rig.tracker(time.Hour)
+		second.Start(rig.ctx, 3, 3, 3)
+		Expect(second.Finish(rig.ctx)).To(Succeed())
+
+		Expect(rig.store.sum("classify")).To(Equal(analysis.ProgressDelta{
+			Total: 3, Succeeded: 3, CacheHits: 3}))
+	})
+
 	It("writes nothing on a tick with no new events", func() {
 		p := rig.tracker(5 * time.Millisecond)
 		p.Start(rig.ctx, 2, 0, 0)
@@ -270,6 +325,96 @@ var _ = Describe("Stage progress", func() {
 		Expect(p.Finish(ctx)).To(Succeed())
 		Expect(rig.store.sum("classify").Failed).To(Equal(1))
 	})
+
+	Describe("waiting while the workers run other work", func() {
+		// waits lists the LastWaitingAt of every recorded write that carried
+		// one.
+		waits := func() []time.Time {
+			var out []time.Time
+			for _, c := range rig.store.recorded() {
+				if c.delta.LastWaitingAt != nil {
+					out = append(out, *c.delta.LastWaitingAt)
+				}
+			}
+			return out
+		}
+
+		It("records an interval in which the workers finished only other tasks as a wait ending at its flush, once the next flush confirms it", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 6, 0, 0)
+			p.WorkerTick()
+			p.WorkerTick()
+
+			before := time.Now()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			after := time.Now()
+			Expect(waits()).To(BeEmpty(), "one flush cannot tell other work from a result still on its way")
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+
+			Expect(waits()).To(ConsistOf(And(BeTemporally(">=", before), BeTemporally("<=", after))))
+			Expect(rig.store.sum("classify").Succeeded).To(BeZero(), "a wait is not progress")
+		})
+
+		It("does not take the tick of the stage's own result for other work when the tick is counted before its result", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 2, 0, 0)
+			p.WorkerTick()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			p.WorkerResult()
+			p.TaskSucceeded()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.Finish(rig.ctx)).To(Succeed())
+
+			Expect(waits()).To(BeEmpty())
+			Expect(rig.store.sum("classify").Succeeded).To(Equal(1))
+		})
+
+		It("does not record an interval in which the stage got a result of its own, though other work finished too", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 6, 0, 0)
+			p.WorkerTick()
+			p.WorkerTick()
+			p.WorkerResult()
+			p.TaskSucceeded()
+			p.WorkerTick()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.Finish(rig.ctx)).To(Succeed())
+
+			Expect(waits()).To(BeEmpty())
+		})
+
+		It("records a wait again only for a later interval with other work and no result of the stage's own", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 6, 0, 0)
+			p.WorkerTick()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(waits()).To(HaveLen(1))
+
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(waits()).To(HaveLen(1), "an interval with no other work is no wait")
+
+			p.WorkerTick()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(waits()).To(HaveLen(2))
+		})
+
+		It("keeps a wait from a failed write for the next one", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 6, 0, 0)
+			p.WorkerTick()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			rig.store.failWith(errors.New("database unavailable"))
+			Expect(p.ExportFlush(rig.ctx)).To(MatchError(ContainSubstring("database unavailable")))
+			Expect(waits()).To(BeEmpty())
+
+			rig.store.failWith(nil)
+			Expect(p.Finish(rig.ctx)).To(Succeed())
+			Expect(waits()).To(HaveLen(1))
+		})
+	})
 })
 
 // progressStub returns a stub analyzer generating tasks and aggregating an
@@ -331,6 +476,17 @@ var _ = Describe("Engine stage progress", func() {
 		Expect(sum).To(Equal(analysis.ProgressDelta{Total: 3, Succeeded: 2, Failed: 1, Retried: 1}))
 		Expect(rig.store.recorded()[0].jobID).To(Equal("job-e"))
 		Expect(res.Outputs["classify"].Metadata).NotTo(HaveKey("progress_stale"))
+	})
+
+	It("shows a stage that the job runs again (a resume) the second run's counts alone", func() {
+		engine := analysis.New(progressStub("classify", makeTasks("classify", 3)), &engineTestDispatcher{}, collector,
+			validCfg(), allTaskTypes(), analysis.WithProgressStore(rig.store, time.Hour))
+		execute(engine)
+		execute(engine)
+
+		sum := rig.store.sum("classify")
+		Expect(sum.Succeeded+sum.Failed).To(Equal(sum.Total), "done equals total, not twice total")
+		Expect(sum.Total).To(Equal(3))
 	})
 
 	It("counts pre-built results in the total and as succeeded", func() {

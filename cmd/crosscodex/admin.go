@@ -24,7 +24,7 @@ the tenant the caller is authenticated for.`,
 		RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
 
-	adminCmd.PersistentFlags().String("tenant", "", "Tenant ID for the request (required)")
+	adminCmd.PersistentFlags().String("tenant", "", "Tenant ID for the request (required); must be the tenant your client certificate authenticates")
 
 	adminCmd.AddCommand(newAdminRetentionCmd(state))
 	adminCmd.AddCommand(newAdminHoldCmd(state))
@@ -298,7 +298,9 @@ func newAdminHoldListCmd(state *cliState) *cobra.Command {
 func requireTenant(cmd *cobra.Command) (string, error) {
 	tenant, _ := cmd.Flags().GetString("tenant")
 	if tenant == "" {
-		return "", fmt.Errorf("--tenant is required")
+		return "", fmt.Errorf("--tenant is required: the server requires admin requests to name their tenant, " +
+			"and a request may name only the tenant its client certificate authenticates. " +
+			"Run again with --tenant <tenant>, and pass the tenant your client certificate authenticates")
 	}
 	return tenant, nil
 }

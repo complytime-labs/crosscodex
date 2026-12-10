@@ -169,10 +169,14 @@ type GraphDB interface {
 	// ExecuteQuery runs a read-only openCypher query against the tenant's graph.
 	// Each whole $name token with a matching parameter is replaced by the
 	// escaped value as a string literal; other tokens are left unchanged.
-	// A driver that executes queries must reject writes. agedriver forces the
-	// transaction read-only at the SQL level (writes return
-	// ErrReadOnlyViolation) and rejects a query containing its dollar-quote
-	// tag ($cypher$) with ErrInvalidCypher.
+	// ExecuteQuery never persists a change. A query with a write clause
+	// (CREATE, MERGE, SET, REMOVE, DELETE, DETACH DELETE) returns
+	// ErrReadOnlyViolation and leaves the graph unchanged; a driver that
+	// cannot execute queries returns ErrNotSupported and changes nothing.
+	// agedriver never commits the query's transaction and refuses a query
+	// that wrote in it, whatever the clause, without inspecting the query
+	// text. It returns ErrInvalidCypher for a syntax error and for a query
+	// containing its dollar-quote tag ($cypher$).
 	//
 	// Each QueryRow holds one QueryValue per item of the query's RETURN
 	// clause, in order. agedriver must know the column count before the query

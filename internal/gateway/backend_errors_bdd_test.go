@@ -21,6 +21,7 @@ import (
 	"github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1/crosscodexv1connect"
 	"github.com/complytime-labs/crosscodex/internal/gateway"
 	"github.com/complytime-labs/crosscodex/internal/gateway/backend"
+	"github.com/complytime-labs/crosscodex/pkg/callersafe"
 	"github.com/complytime-labs/crosscodex/pkg/config"
 	"github.com/complytime-labs/crosscodex/pkg/storage/storagetest"
 	"github.com/complytime-labs/crosscodex/pkg/tenant"
@@ -460,5 +461,95 @@ var _ = Describe("Backend errors at the gateway boundary", func() {
 		Entry("Unknown is withheld as Internal", connect.CodeUnknown, false, connect.CodeInternal),
 		Entry("Internal is withheld as Internal", connect.CodeInternal, false, connect.CodeInternal),
 		Entry("DataLoss is withheld as Internal", connect.CodeDataLoss, false, connect.CodeInternal),
+	)
+
+	// A backend may vouch for a message with callersafe.Wrap; the cause it
+	// wraps stays withheld. advice is the vouched message.
+	const advice = "The model server did not answer in time. Nothing was stored. Retry the import later."
+	vouchedPattern := regexp.MustCompile(`^` + regexp.QuoteMeta(advice) +
+		` Error reference ([0-9a-f]{32}): give it to an operator if this keeps failing; the server logged the cause under it$`)
+	// vouchedRef asserts err carries advice and an error reference, never the
+	// cause, that the cause was logged once under that reference, and returns
+	// the reference.
+	vouchedRef := func(err error) string {
+		m := vouchedPattern.FindStringSubmatch(message(err))
+		Expect(m).To(HaveLen(2), "message %q must be the vouched advice with an error reference", message(err))
+		Expect(message(err)).NotTo(ContainSubstring("secret_admin"))
+		Expect(logs.String()).To(ContainSubstring("error_ref=" + m[1]))
+		Expect(strings.Count(logs.String(), "secret_admin")).To(Equal(1), "the cause must be logged exactly once")
+		return m[1]
+	}
+	marked := func(code connect.Code) error {
+		return connect.NewError(code, callersafe.Wrap(advice, errors.New("dial tcp 10.0.3.7:5432: "+secret)))
+	}
+
+	DescribeTable("returns a backend's vouched message with an error reference, keeps the code by the allowlist, and never returns the cause",
+		func(code, wantCode connect.Code) {
+			err := gateway.ExportPublicError(newService(), ctxFor(context.Background(), localTrace), "SubmitDocument", marked(code))
+			Expect(connect.CodeOf(err)).To(Equal(wantCode))
+			vouchedRef(err)
+		},
+		Entry("Unavailable keeps its code", connect.CodeUnavailable, connect.CodeUnavailable),
+		Entry("DeadlineExceeded keeps its code", connect.CodeDeadlineExceeded, connect.CodeDeadlineExceeded),
+		Entry("Aborted keeps its code", connect.CodeAborted, connect.CodeAborted),
+		Entry("Internal stays Internal", connect.CodeInternal, connect.CodeInternal),
+		Entry("Unknown becomes Internal", connect.CodeUnknown, connect.CodeInternal),
+		Entry("InvalidArgument, a pass-through code, keeps its code but not the cause", connect.CodeInvalidArgument, connect.CodeInvalidArgument),
+	)
+
+	It("returns the vouched message of a marked plain error as Internal", func() {
+		err := gateway.ExportPublicError(newService(), ctxFor(context.Background(), localTrace), "GetJob",
+			callersafe.Wrap(advice, errors.New(secret)))
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
+		vouchedRef(err)
+	})
+
+	DescribeTable("withholds an unmarked error even when its text reads like advice",
+		func(code, wantCode connect.Code) {
+			err := gateway.ExportPublicError(newService(), ctxFor(context.Background(), localTrace), "SubmitDocument",
+				connect.NewError(code, errors.New(advice+": "+secret)))
+			Expect(connect.CodeOf(err)).To(Equal(wantCode))
+			withheldRef(err)
+			Expect(message(err)).NotTo(ContainSubstring(advice))
+		},
+		Entry("Unavailable", connect.CodeUnavailable, connect.CodeUnavailable),
+		Entry("DeadlineExceeded", connect.CodeDeadlineExceeded, connect.CodeDeadlineExceeded),
+		Entry("Internal", connect.CodeInternal, connect.CodeInternal),
+	)
+
+	It("withholds a marked error whose message is not one printable line", func() {
+		err := gateway.ExportPublicError(newService(), ctxFor(context.Background(), localTrace), "SubmitDocument",
+			connect.NewError(connect.CodeUnavailable, callersafe.Wrap("Retry.\nlevel=ERROR forged", errors.New(secret))))
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnavailable))
+		withheldRef(err)
+		Expect(message(err)).NotTo(ContainSubstring("forged"))
+	})
+
+	// The catalog service is called in-process in every role that imports
+	// documents, so its marked errors reach publicError as they were built.
+	DescribeTable("returns the catalog service's vouched message on both document paths, keeping the blob",
+		func(method string, run func(svc *gateway.Service, ctx context.Context) error) {
+			discarded := 0
+			svc := newService(
+				gateway.WithIngestionBackend(&mockIngestion{discardFn: func(context.Context, string) error { discarded++; return nil }}),
+				gateway.WithCatalogBackend(&mockCatalog{
+					parseFn: func(context.Context, *connect.Request[pb.ParseCatalogRequest]) (*connect.Response[pb.ParseCatalogResponse], error) {
+						return nil, marked(connect.CodeUnavailable)
+					},
+				}))
+			err := run(svc, ctxFor(userCtx("user-a"), localTrace))
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnavailable))
+			vouchedRef(err)
+			Expect(logs.String()).To(ContainSubstring("method=" + method))
+			Expect(discarded).To(BeZero(), "an Unavailable import may follow a stored catalog row, so the blob is kept as before")
+		},
+		Entry("SubmitDocument", "SubmitDocument", func(svc *gateway.Service, ctx context.Context) error {
+			_, err := svc.SubmitDocument(ctx, docRequest)
+			return err
+		}),
+		Entry("StreamDocument", "StreamDocument", func(svc *gateway.Service, ctx context.Context) error {
+			_, err := gateway.ExportHandleStreamedDocument(svc, ctx, time.Now(), &pb.StreamDocumentMetadata{}, []byte("test doc"))
+			return err
+		}),
 	)
 })

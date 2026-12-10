@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	crosscodexv1 "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
+	"github.com/complytime-labs/crosscodex/pkg/callersafe"
 	"github.com/complytime-labs/crosscodex/pkg/config"
 	"github.com/complytime-labs/crosscodex/pkg/llmclient"
 	"github.com/complytime-labs/crosscodex/pkg/llmextract"
@@ -334,6 +335,7 @@ func (s *Service) extractControls(ctx context.Context, prov *oscal.Provenance, t
 	opts := llmextract.Options{
 		Model: tc.Model, ChunkChars: tc.ChunkChars, MaxChunks: tc.MaxChunks, MaxControlsPerChunk: tc.MaxControlsPerChunk,
 		MaxTokens: tc.MaxTokens, Temperature: tc.Temperature, Concurrency: tc.Concurrency, Timeout: tc.Timeout,
+		TimeoutRetries: tc.TimeoutRetries,
 	}
 	revision := s.modelRevisions[tc.Model]
 	recipe := llmextract.RecipeHash(meta.ContentHash, p, revision, opts)
@@ -352,10 +354,10 @@ func (s *Service) extractControls(ctx context.Context, prov *oscal.Provenance, t
 		count(structureTierLLM, "error")
 		return nil, nil, s.internalError(ctx, "ParseCatalog", err)
 	}
-	calls := 0
+	calls, timeoutRetries := 0, 0
 	if !reused {
 		var cerr *connect.Error
-		rec, cerr = s.runExtraction(ctx, documentID, meta, p, opts, recipe, revision, count)
+		rec, timeoutRetries, cerr = s.runExtraction(ctx, documentID, meta, p, opts, recipe, revision, count)
 		if cerr != nil {
 			return nil, nil, cerr
 		}
@@ -400,9 +402,9 @@ func (s *Service) extractControls(ctx context.Context, prov *oscal.Provenance, t
 	prov.SetExtractor(LLMExtractorName, rec.PromptVersion)
 	s.logger.InfoContext(ctx, "converted document imported by LLM extraction",
 		"document_id", documentID, "recipe_hash", recipe, "reused", reused, "controls", len(rec.Items),
-		"chunks", rec.Report.Chunks, "calls", calls, "unassigned_elements", rec.Report.UnassignedElements,
+		"chunks", rec.Report.Chunks, "calls", calls, "timeout_retries", timeoutRetries, "unassigned_elements", rec.Report.UnassignedElements,
 		"trace_id", telemetry.TraceIDFromContext(ctx))
-	return tree, extractionReportProto(rec, reused, calls), nil
+	return tree, extractionReportProto(rec, reused, calls, timeoutRetries), nil
 }
 
 // evictExtractions keeps the tenant to at most limit extraction records after
@@ -410,7 +412,8 @@ func (s *Service) extractControls(ctx context.Context, prov *oscal.Provenance, t
 // oldest, by LastModified then key. keep is never deleted, whatever its
 // timestamp. Only keys matching extractionKeyPattern count or go. Eviction is
 // best effort: a List or Delete failure is logged once, counted, and does not
-// fail the import, whose record and catalog are stored. The log holds the
+// fail the import, whose record and catalog are stored. A pass that evicted
+// something logs one INFO line, however many records went. The log holds the
 // tenant, counts and the storage error, never document text.
 func (s *Service) evictExtractions(ctx context.Context, tenantID, keep string, limit int) {
 	count := func(result string, n int) {
@@ -459,6 +462,12 @@ func (s *Service) evictExtractions(ctx context.Context, tenantID, keep string, l
 	}
 	count(evictionEvicted, evicted)
 	count(evictionError, failed)
+	if evicted > 0 {
+		// The only trace of why a re-import calls the LLM again: its stored
+		// extraction was the oldest past the limit.
+		s.logger.InfoContext(ctx, "evicted the oldest stored LLM extractions over catalog.llm_extraction.max_stored; re-importing their documents calls the LLM again",
+			"tenant", tenantID, "evicted", evicted, "max_stored", limit)
+	}
 	if failed > 0 {
 		s.logger.WarnContext(ctx, "could not evict every stored LLM extraction over catalog.llm_extraction.max_stored",
 			"tenant", tenantID, "max_stored", limit, "stored", len(records), "evicted", evicted, "failed", failed, "error", errors.Join(errs...))
@@ -495,62 +504,67 @@ func (s *Service) storedExtraction(ctx context.Context, key string, want extract
 }
 
 // runExtraction asks the extractor for the controls of meta's elements and
-// returns them as a record, mapping each failure to the error the caller
-// can act on. Nothing is stored here.
-func (s *Service) runExtraction(ctx context.Context, documentID string, meta IngestionMeta, p llmextract.Prompt, opts llmextract.Options, recipe, revision string, count func(tier, result string)) (extractionRecord, *connect.Error) {
+// returns them as a record, with the number of its calls re-sent after a
+// timeout, mapping each failure to the error the caller can act on. The
+// re-send count is not part of the record: it describes this import's calls,
+// not the extraction a later import may reuse. Nothing is stored here.
+func (s *Service) runExtraction(ctx context.Context, documentID string, meta IngestionMeta, p llmextract.Prompt, opts llmextract.Options, recipe, revision string, count func(tier, result string)) (extractionRecord, int, *connect.Error) {
 	res, err := s.extractor.Extract(ctx, meta.Elements, opts)
 	var tooMany *llmextract.TooManyChunksError
 	switch {
 	case errors.As(err, &tooMany):
 		count(structureTierLLM, "too_many_chunks")
-		return extractionRecord{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+		return extractionRecord{}, 0, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
 			"document %q needs %d LLM extraction calls (one per chunk of catalog.llm_extraction.chunk_chars=%d), over catalog.llm_extraction.max_chunks=%d. "+
 				"Nothing was stored. Split the document and import the parts, import it with a document mapping (--mapping <id>), or ask an operator to raise max_chunks",
 			documentID, tooMany.Needed, tooMany.ChunkChars, tooMany.MaxChunks))
 	case errors.Is(err, llmextract.ErrNoContent) || err == nil && len(res.Items) == 0:
 		count(structureTierLLM, "no_controls")
-		return extractionRecord{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+		return extractionRecord{}, 0, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
 			"no controls could be extracted from document %q: the model found no requirements in its text. "+
 				"Nothing was stored. Import it with a document mapping (--mapping <id>) if it does contain requirements", documentID))
+	// The gateway withholds the text of Internal, DeadlineExceeded and
+	// Unavailable errors, so the advice for these goes in a message vouched
+	// for with callersafe.Wrap. It names no document: the storage key is
+	// internal, and an import that failed never returned it. The cause can
+	// quote the model's answer or name the LLM gateway's address, so it is
+	// only wrapped, for the gateway to log once (CWE-209).
 	case errors.Is(err, llmextract.ErrMalformedResponse):
 		count(structureTierLLM, "malformed")
-		// The cause can quote the model's answer, which is shaped by the
-		// document, so it is logged here, once, and withheld (CWE-209).
-		traceID := telemetry.TraceIDFromContext(ctx)
-		s.logger.ErrorContext(ctx, "LLM extraction answer unusable", "document_id", documentID, "trace_id", traceID, "error", err)
-		where := "the server logged the cause"
-		if traceID != "" {
-			where += " under trace " + traceID
-		}
-		return extractionRecord{}, connect.NewError(connect.CodeInternal, fmt.Errorf(
-			"the model's answer for document %q could not be used as controls (it was not the JSON the extraction prompt asks for, twice). "+
-				"Nothing was stored; retry the import, which may succeed (%s)", documentID, where))
+		return extractionRecord{}, 0, connect.NewError(connect.CodeInternal, callersafe.Wrap(
+			"LLM extraction failed: the model twice answered part of the document with something other than the list of controls the extraction prompt asks for. "+
+				"Nothing was stored. Retry the import, which may succeed; if it keeps failing, import the document with a document mapping (--mapping <id>), "+
+				"or ask an operator to choose an extraction model that follows the format (catalog.llm_extraction.model).",
+			fmt.Errorf("LLM extraction of %q: %w", documentID, err)))
 	case errors.Is(err, llmextract.ErrTimeout):
 		count(structureTierLLM, "timeout")
-		s.logger.ErrorContext(ctx, "LLM extraction timed out", "document_id", documentID, "timeout", opts.Timeout, "error", err)
-		return extractionRecord{}, connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf(
-			"LLM extraction of document %q did not finish within catalog.llm_extraction.timeout (%s). Nothing was stored. "+
-				"Retry later, or ask an operator to raise catalog.llm_extraction.timeout or catalog.llm_extraction.concurrency", documentID, opts.Timeout))
+		return extractionRecord{}, 0, connect.NewError(connect.CodeDeadlineExceeded, callersafe.Wrap(
+			"LLM extraction did not finish within catalog.llm_extraction.timeout, the limit on one import's whole extraction. Nothing was stored. "+
+				"Retry the import later, when the model server is less busy; if it keeps failing, split the document and import the parts, "+
+				"or ask an operator to raise catalog.llm_extraction.timeout or catalog.llm_extraction.concurrency.",
+			fmt.Errorf("LLM extraction of %q, timeout %s: %w", documentID, opts.Timeout, err)))
 	case errors.Is(err, llmclient.ErrTimeout):
 		// One call outlasted llm.timeout while the extraction as a whole was
-		// within its own. Transient, so the code clients retry on; the
-		// gateway withholds this text and logs it.
+		// within its own. Transient, so the code clients retry on.
 		count(structureTierLLM, "call_timeout")
-		return extractionRecord{}, connect.NewError(connect.CodeUnavailable, fmt.Errorf(
-			"an LLM call for document %q did not answer within llm.timeout. Nothing was stored. Retry the import; if it keeps failing, "+
-				"raise llm.timeout, or lower catalog.llm_extraction.chunk_chars or catalog.llm_extraction.concurrency "+
-				"(calls beyond the model server's parallel slots wait in its queue): %w", documentID, err))
+		return extractionRecord{}, 0, connect.NewError(connect.CodeUnavailable, callersafe.Wrap(
+			"LLM extraction failed: the model server did not answer one of the document's extraction calls within llm.timeout, which happens when it is busy with other work. "+
+				"Nothing was stored. Retry the import later; if it keeps failing, ask an operator to raise llm.timeout or catalog.llm_extraction.timeout_retries, "+
+				"or to lower catalog.llm_extraction.chunk_chars or catalog.llm_extraction.concurrency (calls beyond the model server's parallel slots wait in its queue).",
+			fmt.Errorf("LLM extraction of %q: %w", documentID, err)))
 	case err != nil && ctx.Err() != nil:
 		count(structureTierLLM, "canceled")
-		code := connect.CodeCanceled
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			code = connect.CodeDeadlineExceeded
+			return extractionRecord{}, 0, connect.NewError(connect.CodeDeadlineExceeded, callersafe.Wrap(
+				"LLM extraction stopped because the request's deadline passed before it finished. Nothing was stored. "+
+					"Retry the import; if the client sets a request timeout, allow more time.",
+				fmt.Errorf("LLM extraction of %q: %w", documentID, err)))
 		}
-		return extractionRecord{}, connect.NewError(code, fmt.Errorf(
+		return extractionRecord{}, 0, connect.NewError(connect.CodeCanceled, fmt.Errorf(
 			"LLM extraction of document %q stopped because the request ended. Nothing was stored", documentID))
 	case err != nil:
 		count(structureTierLLM, "error")
-		return extractionRecord{}, s.internalError(ctx, "ParseCatalog", fmt.Errorf("LLM extraction of %q: %w", documentID, err))
+		return extractionRecord{}, 0, s.internalError(ctx, "ParseCatalog", fmt.Errorf("LLM extraction of %q: %w", documentID, err))
 	}
 
 	rec := extractionRecord{
@@ -575,15 +589,16 @@ func (s *Service) runExtraction(ctx context.Context, documentID string, meta Ing
 	digest, _, err := itemsDigest(rec.Items)
 	if err != nil {
 		count(structureTierLLM, "error")
-		return extractionRecord{}, s.internalError(ctx, "ParseCatalog", err)
+		return extractionRecord{}, 0, s.internalError(ctx, "ParseCatalog", err)
 	}
 	rec.ItemsSHA256 = digest
-	return rec, nil
+	return rec, res.Report.TimeoutRetries, nil
 }
 
 // extractionReportProto is the API report of rec. calls is this import's
-// LLM calls: 0 when reused.
-func extractionReportProto(rec extractionRecord, reused bool, calls int) *crosscodexv1.LlmExtractionReport {
+// LLM calls and timeoutRetries those of them re-sent after a timeout: both 0
+// when reused.
+func extractionReportProto(rec extractionRecord, reused bool, calls, timeoutRetries int) *crosscodexv1.LlmExtractionReport {
 	out := &crosscodexv1.LlmExtractionReport{
 		Model: rec.Model, PromptName: rec.PromptName, PromptVersion: rec.PromptVersion, RecipeHash: rec.RecipeHash,
 		Chunks: int32(min(rec.Report.Chunks, math.MaxInt32)), Calls: int32(min(calls, math.MaxInt32)),
@@ -592,6 +607,7 @@ func extractionReportProto(rec extractionRecord, reused bool, calls int) *crossc
 		ChunksWithoutControls: int32(min(rec.Report.ChunksWithoutControls, math.MaxInt32)),
 		Reused:                reused, PromptTemplateSha256: rec.PromptTemplateSHA256, ModelRevision: rec.ModelRevision,
 		IngestionContentHash: rec.IngestionContentHash,
+		TimeoutRetries:       int32(min(timeoutRetries, math.MaxInt32)),
 	}
 	if len(rec.Report.Rejected) > 0 {
 		out.Rejected = make(map[string]int32, len(rec.Report.Rejected))

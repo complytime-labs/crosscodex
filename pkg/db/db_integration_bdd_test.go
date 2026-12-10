@@ -15,9 +15,11 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/types"
 	"go.opentelemetry.io/otel"
 
 	"github.com/complytime-labs/crosscodex/internal/testspecs"
+	"github.com/complytime-labs/crosscodex/pkg/authn"
 	"github.com/complytime-labs/crosscodex/pkg/db"
 	"github.com/complytime-labs/crosscodex/pkg/db/dbtest"
 	"github.com/complytime-labs/crosscodex/pkg/db/migrations"
@@ -559,6 +561,54 @@ var _ = Describe("Database Integration", Ordered, Serial, func() {
 			Expect(err).To(HaveOccurred())
 			Expect(errors.Is(err, db.ErrMigrationDirty)).To(BeTrue(), "expected error to wrap db.ErrMigrationDirty, got: %v", err)
 		})
+
+		// golang-migrate alone fails on a version it has no file for with a
+		// bare "no migration found for version N".
+		DescribeTable("refuses Up on a database ahead of the embedded migrations, leaving it unchanged",
+			func(version int64, dirty bool, want types.GomegaMatcher) {
+				ctx := context.Background()
+				suDB, err := sql.Open("pgx", suDSN)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() { suDB.Close() })
+				latest, err := db.LatestMigrationVersion()
+				Expect(err).NotTo(HaveOccurred())
+				// Registered first so the shared database is restored even
+				// when an assertion fails; cleanups run LIFO, before suDB.Close.
+				DeferCleanup(func() {
+					_, err := suDB.ExecContext(ctx, "UPDATE schema_migrations SET version = $1, dirty = false", latest)
+					Expect(err).NotTo(HaveOccurred())
+				})
+				_, err = suDB.ExecContext(ctx, "UPDATE schema_migrations SET version = $1, dirty = $2", version, dirty)
+				Expect(err).NotTo(HaveOccurred())
+				state := func() string {
+					var v int64
+					var d bool
+					var tables int
+					Expect(suDB.QueryRowContext(ctx, `SELECT version, dirty,
+						(SELECT count(*) FROM pg_tables WHERE schemaname = 'public') FROM schema_migrations`).Scan(&v, &d, &tables)).To(Succeed())
+					return fmt.Sprintf("version %d dirty %t tables %d", v, d, tables)
+				}
+				before := state()
+
+				migrator, err := db.NewMigrator(suDSN)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(migrator.Close)
+				err = migrator.Up(ctx)
+				Expect(err).To(want)
+				Expect(err).NotTo(MatchError(ContainSubstring("no migration found")))
+				Expect(state()).To(Equal(before), "a refused Up changes nothing")
+			},
+			Entry("version 4, from an earlier pre-release build", int64(4), false, And(
+				MatchError(db.ErrPreReleaseSchema),
+				MatchError(ContainSubstring("its schema is at version 4")),
+				MatchError(ContainSubstring("task deploy:down VOLUMES=1")))),
+			Entry("version 2, dirty, from an earlier pre-release build", int64(2), true, And(
+				MatchError(db.ErrPreReleaseSchema),
+				MatchError(ContainSubstring("its schema is at version 2")))),
+			Entry("a version newer than any pre-release build", db.ExportLastPreReleaseVersion+1, false, And(
+				MatchError(ContainSubstring("newer than this crosscodexd")),
+				MatchError(ContainSubstring("Upgrade crosscodexd")))),
+		)
 	})
 
 	// ===================================================================
@@ -1764,6 +1814,146 @@ var _ = Describe("Database Integration", Ordered, Serial, func() {
 			}
 			Expect(rows.Err()).NotTo(HaveOccurred())
 			Expect(found).To(ConsistOf(jobA))
+		})
+
+		// The jobs policy limits a set app.current_user to the jobs it
+		// created; Begin leaves the user unset only for an admin of the
+		// context's tenant. These run as app_user, the restricted role.
+		Describe("job scope of users and admins", func() {
+			const (
+				tenantID = "job-scope-alpha"
+				otherID  = "job-scope-bravo"
+			)
+			var (
+				tp                     db.TenantConnection
+				aliceJob, bobJob, uJob string
+			)
+			scoped := func(user string, id *authn.Identity) context.Context {
+				ctx, err := tenant.WithTenant(context.Background(), tenantID)
+				Expect(err).NotTo(HaveOccurred())
+				ctx = tenant.WithUser(ctx, user)
+				if id != nil {
+					ctx = authn.WithIdentity(ctx, id)
+				}
+				return ctx
+			}
+			admin := &authn.Identity{TenantID: tenantID, Subject: "carol", Roles: []string{authn.RoleAdmin}}
+			reviewer := &authn.Identity{TenantID: tenantID, Subject: "bob", Roles: []string{authn.RoleReviewer}}
+			visible := func(ctx context.Context) []string {
+				tx, err := tp.Begin(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				defer func() { _ = tx.Rollback() }()
+				rows, err := tx.Query(context.Background(),
+					"SELECT job_id FROM jobs WHERE job_id IN ($1, $2, $3)", aliceJob, bobJob, uJob)
+				Expect(err).NotTo(HaveOccurred())
+				defer rows.Close()
+				var ids []string
+				for rows.Next() {
+					var id string
+					Expect(rows.Scan(&id)).To(Succeed())
+					ids = append(ids, id)
+				}
+				Expect(rows.Err()).NotTo(HaveOccurred())
+				return ids
+			}
+			// stored reads a job's tenant and status as the superuser.
+			stored := func(jobID string) (string, string) {
+				var tid, status string
+				Expect(suPool.QueryRow(context.Background(),
+					"SELECT tenant_id, status FROM jobs WHERE job_id = $1", jobID).Scan(&tid, &status)).To(Succeed())
+				return tid, status
+			}
+
+			BeforeEach(func() {
+				setupTenant(tenantID, "Job Scope Alpha")
+				setupTenant(otherID, "Job Scope Bravo")
+				aliceJob = dbtest.TestID("scope-alice")
+				bobJob = dbtest.TestID("scope-bob")
+				uJob = dbtest.TestID("scope-other")
+				DeferCleanup(func() { cleanupJobs(aliceJob, bobJob, uJob) })
+
+				pool, err := db.NewPool(db.PoolConfig{DSN: appUserDSN(), MaxOpenConns: 2})
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(pool.Close)
+				tp = db.NewTenantPool(pool)
+
+				insert := func(tid, jobID, creator string) {
+					ctx, err := tenant.WithTenant(context.Background(), tid)
+					Expect(err).NotTo(HaveOccurred())
+					tx, err := tp.Begin(ctx)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(tx.Exec(context.Background(),
+						"INSERT INTO jobs (tenant_id, job_id, created_by, status) VALUES ($1, $2, $3, 'pending')",
+						tid, jobID, creator)).To(Succeed())
+					Expect(tx.Commit()).To(Succeed())
+				}
+				insert(tenantID, aliceJob, "alice")
+				insert(tenantID, bobJob, "bob")
+				insert(otherID, uJob, "carol")
+			})
+
+			It("shows an admin every job of its tenant and none of another tenant's", func() {
+				Expect(visible(scoped("carol", admin))).To(ConsistOf(aliceJob, bobJob))
+			})
+
+			It("shows a non-admin only the jobs it created", func() {
+				Expect(visible(scoped("bob", reviewer))).To(ConsistOf(bobJob))
+				Expect(visible(scoped("bob", nil))).To(ConsistOf(bobJob))
+			})
+
+			It("keeps an admin identity of another tenant to its own jobs", func() {
+				foreign := &authn.Identity{TenantID: otherID, Subject: "bob", Roles: []string{authn.RoleAdmin}}
+				Expect(visible(scoped("bob", foreign))).To(ConsistOf(bobJob))
+			})
+
+			It("lets an admin cancel another user's job of its tenant", func() {
+				tx, err := tp.Begin(scoped("carol", admin))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(tx.Exec(context.Background(),
+					"UPDATE jobs SET status = 'cancelled' WHERE job_id = $1", aliceJob)).To(Succeed())
+				Expect(tx.Commit()).To(Succeed())
+				_, status := stored(aliceJob)
+				Expect(status).To(Equal("cancelled"))
+			})
+
+			It("leaves another user's job unchanged when a non-admin updates it", func() {
+				tx, err := tp.Begin(scoped("bob", reviewer))
+				Expect(err).NotTo(HaveOccurred())
+				rows, err := tx.Query(context.Background(),
+					"UPDATE jobs SET status = 'cancelled' WHERE job_id = $1 RETURNING job_id", aliceJob)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(rows.Next()).To(BeFalse(), "a non-admin updated a job it did not create")
+				rows.Close()
+				Expect(tx.Commit()).To(Succeed())
+				_, status := stored(aliceJob)
+				Expect(status).To(Equal("pending"))
+			})
+
+			It("refuses an admin moving a job of its tenant to another tenant, and leaves it unchanged", func() {
+				tx, err := tp.Begin(scoped("carol", admin))
+				Expect(err).NotTo(HaveOccurred())
+				err = tx.Exec(context.Background(),
+					"UPDATE jobs SET tenant_id = $1 WHERE job_id = $2", otherID, aliceJob)
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("row-level security"))
+				_ = tx.Rollback()
+				tid, status := stored(aliceJob)
+				Expect(tid).To(Equal(tenantID))
+				Expect(status).To(Equal("pending"))
+			})
+
+			It("leaves another tenant's job unchanged when an admin updates it", func() {
+				tx, err := tp.Begin(scoped("carol", admin))
+				Expect(err).NotTo(HaveOccurred())
+				rows, err := tx.Query(context.Background(),
+					"UPDATE jobs SET created_by = 'carol' WHERE job_id = $1 RETURNING job_id", uJob)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(rows.Next()).To(BeFalse(), "an admin updated another tenant's job")
+				rows.Close()
+				_ = tx.Rollback()
+				tid, _ := stored(uJob)
+				Expect(tid).To(Equal(otherID))
+			})
 		})
 
 		It("rejects invalid tenant IDs", func() {

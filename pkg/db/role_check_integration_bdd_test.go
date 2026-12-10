@@ -34,10 +34,6 @@ func mustExec(ctx context.Context, tx *sql.Tx, stmt string) {
 }
 
 var _ = Describe("Schema version and restricted role checks", func() {
-	It("LatestMigrationVersion returns the highest embedded migration", func() {
-		Expect(db.LatestMigrationVersion()).To(Equal(uint(4)))
-	})
-
 	Describe("CheckSchemaVersion", func() {
 		DescribeTable("accepts a migrated database",
 			func(role string) {
@@ -150,15 +146,71 @@ var _ = Describe("Schema version and restricted role checks", func() {
 				ContainSubstring("task deploy:down VOLUMES=1"))))
 		})
 
-		It("tells the operator to upgrade when the schema is ahead", func() {
+		It("tells the operator to recreate a database created before catalog documents were folded into the baseline, as app_user", func() {
 			ctx, tx := roleCheckTx()
-			latest, err := db.LatestMigrationVersion()
-			Expect(err).NotTo(HaveOccurred())
-			mustExec(ctx, tx, fmt.Sprintf("UPDATE schema_migrations SET version = %d", latest+1))
-			err = db.CheckSchemaVersion(ctx, tx)
+			mustExec(ctx, tx, "ALTER TABLE catalogs DROP COLUMN document_slug")
+			mustExec(ctx, tx, "SET LOCAL ROLE app_user")
+			err := db.CheckSchemaVersion(ctx, tx)
+			Expect(err).To(MatchError(And(
+				ContainSubstring("catalogs.document_slug"),
+				ContainSubstring("created by an earlier build"),
+				ContainSubstring("task deploy:down VOLUMES=1"))))
+		})
+
+		It("tells the operator to recreate a database whose stage progress does not record waiting, as app_user", func() {
+			ctx, tx := roleCheckTx()
+			mustExec(ctx, tx, "ALTER TABLE job_stage_progress DROP COLUMN last_waiting_at")
+			mustExec(ctx, tx, "SET LOCAL ROLE app_user")
+			err := db.CheckSchemaVersion(ctx, tx)
+			Expect(err).To(MatchError(And(
+				ContainSubstring("job_stage_progress.last_waiting_at"),
+				ContainSubstring("created by an earlier build"),
+				ContainSubstring("task deploy:down VOLUMES=1"))))
+		})
+
+		It("tells the operator to recreate a database whose hold names are unique across tenants, as app_user", func() {
+			ctx, tx := roleCheckTx()
+			mustExec(ctx, tx, "DROP INDEX public.retention_holds_tenant_name_active_uidx")
+			mustExec(ctx, tx, "SET LOCAL ROLE app_user")
+			err := db.CheckSchemaVersion(ctx, tx)
+			Expect(err).To(MatchError(And(
+				ContainSubstring("index retention_holds_tenant_name_active_uidx"),
+				ContainSubstring("created by an earlier build"),
+				ContainSubstring("task deploy:down VOLUMES=1"))))
+		})
+
+		It("tells the operator to upgrade when the schema is newer than any pre-release build", func() {
+			ctx, tx := roleCheckTx()
+			mustExec(ctx, tx, fmt.Sprintf("UPDATE schema_migrations SET version = %d", db.ExportLastPreReleaseVersion+1))
+			err := db.CheckSchemaVersion(ctx, tx)
 			Expect(err).To(MatchError(ContainSubstring("newer than this crosscodexd")))
 			Expect(err).To(MatchError(ContainSubstring("Upgrade crosscodexd")))
 		})
+
+		// Pre-release migrations were folded into the baseline, so a database
+		// an earlier pre-release build migrated past it cannot be upgraded.
+		DescribeTable("tells the operator to recreate a database an earlier pre-release build migrated, as app_user, leaving it unchanged",
+			func(version int64, dirty bool) {
+				ctx, tx := roleCheckTx()
+				mustExec(ctx, tx, fmt.Sprintf("UPDATE schema_migrations SET version = %d, dirty = %t", version, dirty))
+				mustExec(ctx, tx, "SET LOCAL ROLE app_user")
+				err := db.CheckSchemaVersion(ctx, tx)
+				Expect(err).To(MatchError(db.ErrPreReleaseSchema))
+				Expect(err).To(MatchError(And(
+					ContainSubstring(fmt.Sprintf("its schema is at version %d", version)),
+					ContainSubstring("cannot be upgraded"),
+					ContainSubstring("task deploy:down VOLUMES=1"),
+					ContainSubstring("crosscodexd migrate"))))
+				var gotVersion int64
+				var gotDirty bool
+				Expect(tx.QueryRowContext(ctx, "SELECT version, dirty FROM schema_migrations").Scan(&gotVersion, &gotDirty)).To(Succeed())
+				Expect([]any{gotVersion, gotDirty}).To(Equal([]any{version, dirty}), "the check changes nothing")
+			},
+			Entry("version 2", int64(2), false),
+			Entry("version 3", int64(3), false),
+			Entry("version 4", int64(4), false),
+			Entry("version 4, dirty", int64(4), true),
+		)
 
 		It("refuses a dirty schema", func() {
 			ctx, tx := roleCheckTx()

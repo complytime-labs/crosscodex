@@ -9,7 +9,7 @@
 // rule in docs/dev/feedback-cleaning-results-spec.md).
 //
 // Store is the authoritative, tenant-scoped record, kept in three tables of
-// migration 003_mapping_feedback:
+// the baseline migration 001_initial_schema:
 //
 //   - mapping_votes: append-only votes. A reviewer's latest vote on a mapping
 //     is the one counted (LatestVotes).

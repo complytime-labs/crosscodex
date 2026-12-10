@@ -16,7 +16,7 @@ trap 'rm -rf "$d"' EXIT
 mkdir -p "$d/scripts" "$d/test/deploy" "$d/deploy" "$d/bin"
 cp "${root}/Taskfile.yml" "$d/"
 cp -r "${root}/.taskfiles" "$d/"
-cp "${root}"/deploy/*.yaml "${root}/deploy/.env.example" "${root}/deploy/local_up.sh" "$d/deploy/"
+cp "${root}"/deploy/*.yaml "${root}/deploy/.env.example" "${root}/deploy/local_up.sh" "${root}/deploy/local_roles.sh" "$d/deploy/"
 cp -r "${root}/deploy/litellm" "$d/deploy/"
 cp "${root}/deploy/.env.example" "$d/deploy/.env"
 cp "${root}/test/deploy/podman_env.sh" "$d/test/deploy/"

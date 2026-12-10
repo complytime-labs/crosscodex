@@ -15,6 +15,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"unicode"
+	"unicode/utf8"
 
 	connectrpc "connectrpc.com/connect"
 	pb "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
@@ -352,6 +353,7 @@ type llmExtractionResult struct {
 	IngestionContentHash  string           `json:"ingestion_content_hash"`
 	Chunks                int32            `json:"chunks"`
 	Calls                 int32            `json:"calls"`
+	TimeoutRetries        int32            `json:"timeout_retries"`
 	Controls              int32            `json:"controls"`
 	UnassignedElements    int32            `json:"unassigned_elements"`
 	ChunksWithoutControls int32            `json:"chunks_without_controls"`
@@ -368,7 +370,7 @@ func toLLMExtractionResult(r *pb.LlmExtractionReport) *llmExtractionResult {
 	out := &llmExtractionResult{
 		Model: r.GetModel(), ModelRevision: r.GetModelRevision(), PromptName: r.GetPromptName(), PromptVersion: r.GetPromptVersion(),
 		PromptTemplateSHA256: r.GetPromptTemplateSha256(), RecipeHash: r.GetRecipeHash(), IngestionContentHash: r.GetIngestionContentHash(),
-		Chunks: r.GetChunks(), Calls: r.GetCalls(), Controls: r.GetControls(), UnassignedElements: r.GetUnassignedElements(),
+		Chunks: r.GetChunks(), Calls: r.GetCalls(), TimeoutRetries: r.GetTimeoutRetries(), Controls: r.GetControls(), UnassignedElements: r.GetUnassignedElements(),
 		ChunksWithoutControls: r.GetChunksWithoutControls(), Rejected: map[string]int32{}, Reused: r.GetReused(),
 		ObservedModels: append([]string{}, r.GetObservedModels()...), ObservedDeployments: append([]string{}, r.GetObservedDeployments()...),
 	}
@@ -491,15 +493,18 @@ func printStructureMethod(w io.Writer, method, mapping string, extraction *pb.Ll
 	case method == "mapping":
 		fmt.Fprintf(w, "Structure: from mapping %s\n", terminalSafe(mapping))
 	case method == "none" && extraction != nil:
-		reused := ""
+		callsNote := ""
+		if n := extraction.GetTimeoutRetries(); n > 0 {
+			callsNote = fmt.Sprintf(" (%d re-sent after a timeout)", n)
+		}
 		if extraction.GetReused() {
-			reused = ", reused from an earlier import"
+			callsNote = ", reused from an earlier import"
 		}
 		fmt.Fprintf(w, "Structure: extracted by LLM (model %s, prompt %s@%s), best effort: controls %d, chunks %d, LLM calls %d%s; "+
 			"paragraphs in no control %d. Review the controls before analysis (crosscodex catalog controls %s); "+
 			"for the document's own IDs import it with --mapping <id>\n",
 			terminalSafe(extraction.GetModel()), terminalSafe(extraction.GetPromptName()), terminalSafe(extraction.GetPromptVersion()),
-			extraction.GetControls(), extraction.GetChunks(), extraction.GetCalls(), reused,
+			extraction.GetControls(), extraction.GetChunks(), extraction.GetCalls(), callsNote,
 			extraction.GetUnassignedElements(), terminalSafe(catalogID))
 		if rejected := extraction.GetRejected(); len(rejected) > 0 {
 			parts := make([]string, 0, len(rejected))
@@ -705,7 +710,11 @@ func newCatalogListCmd(state *cliState) *cobra.Command {
 		Use:     "list",
 		Aliases: []string{"ls"},
 		Short:   "List all catalogs",
-		Long:    `List all compliance catalogs in the system.`,
+		Long: `List all compliance catalogs in the system.
+
+A name longer than 60 characters is cut with "…" in the table so the other
+columns stay on screen. IDs are never cut. The full name is in --json and in
+"crosscodex catalog inspect <id>".`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			tenant, _ := cmd.Flags().GetString("tenant")
 
@@ -747,18 +756,11 @@ func newCatalogListCmd(state *cliState) *cobra.Command {
 					}
 					fmt.Fprintln(tw, header)
 					for _, cat := range catalogs {
-						format := cat.GetFormat().String()
-						switch format {
-						case "CATALOG_FORMAT_OSCAL":
-							format = "OSCAL"
-						case "CATALOG_FORMAT_GEMARA":
-							format = "GEMARA"
-						}
 						row := fmt.Sprintf("%s\t%s\t%d\t%s",
 							cat.GetCatalogId(),
-							cat.GetName(),
+							cutCell(cat.GetName(), catalogNameMaxRunes),
 							cat.GetControlCount(),
-							format,
+							catalogFormatLabel(cat.GetFormat()),
 						)
 						if versioned {
 							version := terminalSafe(catalogversion.OfCatalog(cat))
@@ -781,6 +783,37 @@ func newCatalogListCmd(state *cliState) *cobra.Command {
 	cmd.Flags().String("tenant", "", "Tenant to act on; must be the tenant your client certificate authenticates (default: that tenant)")
 
 	return cmd
+}
+
+// catalogNameMaxRunes is the widest catalog name `catalog list` prints in its
+// table; OSCAL catalog names of 140 characters or more would push the other
+// columns off screen.
+const catalogNameMaxRunes = 60
+
+// cutCell shortens s to at most limit characters for a table cell, ending a cut
+// value with "…". It counts runes, so a multibyte character is never split.
+func cutCell(s string, limit int) string {
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	return string([]rune(s)[:limit-1]) + "…"
+}
+
+// catalogFormatLabel names a catalog's format for people. The server records
+// no format for a catalog converted from a PDF, DOCX, HTML or text document
+// (or extracted by an LLM), which arrives as UNSPECIFIED. JSON output keeps
+// the enum name.
+func catalogFormatLabel(f pb.CatalogFormat) string {
+	switch f {
+	case pb.CatalogFormat_CATALOG_FORMAT_OSCAL:
+		return "OSCAL"
+	case pb.CatalogFormat_CATALOG_FORMAT_GEMARA:
+		return "GEMARA"
+	case pb.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED:
+		return "converted document"
+	default:
+		return f.String()
+	}
 }
 
 func newCatalogInspectCmd(state *cliState) *cobra.Command {
@@ -813,8 +846,12 @@ func newCatalogInspectCmd(state *cliState) *cobra.Command {
 				func(w io.Writer, color bool) {
 					fmt.Fprintf(w, "Catalog: %s\n", cat.GetName())
 					fmt.Fprintf(w, "ID: %s\n", cat.GetCatalogId())
-					fmt.Fprintf(w, "Format: %s\n", cat.GetFormat().String())
-					fmt.Fprintf(w, "Version: %s\n", cat.GetVersion())
+					fmt.Fprintf(w, "Format: %s\n", catalogFormatLabel(cat.GetFormat()))
+					recorded := terminalSafe(cat.GetVersion())
+					if recorded == "" {
+						recorded = "not recorded"
+					}
+					fmt.Fprintf(w, "Version: %s\n", recorded)
 					fmt.Fprintf(w, "Controls: %d\n", cat.GetControlCount())
 					if hash := cat.GetProvenance().GetLineageMetadata()["content_hash"]; hash != "" {
 						fmt.Fprintf(w, "Content SHA-256: %s\n", terminalSafe(hash))
@@ -1049,6 +1086,16 @@ func parseRetireArgs(args []string) (string, []string, error) {
 	return slug, labels, nil
 }
 
+// validateRejection is the import's classification of a rejected file plus
+// the limit of validate itself: it never converts documents, so a PDF that
+// import would accept on an ingestion deployment is rejected here too.
+func validateRejection(content []byte) error {
+	return fmt.Errorf("%w. 'catalog validate' checks only OSCAL JSON, locally. "+
+		"PDF, DOCX, HTML and text documents are checked by the server on 'catalog import' when the deployment has ingestion; "+
+		"JSON, CSV and XLSX sources need 'catalog import --mapping <id>'",
+		catalog.UnsupportedFormatError(pb.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED, content))
+}
+
 func newCatalogValidateCmd(_ *cliState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "validate <file>",
@@ -1056,7 +1103,9 @@ func newCatalogValidateCmd(_ *cliState) *cobra.Command {
 		Long: `Validate a catalog file against OSCAL structure locally.
 
 This command performs basic JSON validation and checks for required OSCAL
-structure. It does not require a running daemon.`,
+structure. It does not require a running daemon. It checks only OSCAL JSON:
+other documents (PDF, DOCX, HTML, text) are checked by the server when you
+run 'catalog import', on a deployment with ingestion.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filePath := args[0]
 			content, err := os.ReadFile(filePath)
@@ -1068,10 +1117,10 @@ structure. It does not require a running daemon.`,
 			// same advice (profile, XML, YAML, broken JSON) before an upload.
 			var data map[string]any
 			if err := json.Unmarshal(content, &data); err != nil {
-				return catalog.UnsupportedFormatError(pb.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED, content)
+				return validateRejection(content)
 			}
 			if _, ok := data[catalog.OSCALRootKey]; !ok {
-				return catalog.UnsupportedFormatError(pb.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED, content)
+				return validateRejection(content)
 			}
 
 			return emit(cmd,
@@ -1153,7 +1202,8 @@ crosscodex does not read. For anything else it is the file's SHA-256.
 
 Run it on the converted output (structured.json), not on an uploaded PDF,
 DOCX or HTML source: a source file reports kind "bytes", which never equals
-the catalog's content_hash. The source file's SHA-256 is the ingest link's
+the catalog's content_hash, and the text output says so. (An OSCAL JSON
+catalog also reports "bytes", but there the byte hash is the catalog's.) The source file's SHA-256 is the ingest link's
 content_hash byproduct instead.
 
 With --json the keys are path, kind ("ingestion" or "bytes") and
@@ -1184,6 +1234,11 @@ This command runs locally and does not require a running daemon.`,
 				func(w io.Writer, color bool) {
 					fmt.Fprintf(w, "content_hash: %s (%s)\n", hash, kind)
 					fmt.Fprintf(w, "  Path: %s\n", filePath)
+					if kind == catalog.ContentKindBytes && !oscal.DetectCatalogJSON(content).IsCatalog {
+						fmt.Fprintln(w, "  Note: this is the file's byte hash, not the content hash 'catalog inspect' shows if you imported "+
+							"this file as a document. An imported conversion hashes the converted output (structured.json), "+
+							"or the LLM extraction; run this command on the converted output instead.")
+					}
 				},
 				map[string]string{
 					"path":         filePath,

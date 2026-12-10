@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -249,6 +250,59 @@ var _ = Describe("Property Specifications", Ordered, func() {
 			}
 			if res.Report.Controls != len(res.Items) {
 				t.Fatalf("report says %d controls for %d items", res.Report.Controls, len(res.Items))
+			}
+		})
+	})
+
+	It("Extract makes at most chunks x (2 + TimeoutRetries) calls and counts every one, whatever times out", func() {
+		ctx, err := tenant.WithTenant(context.Background(), "tenant-a")
+		if err != nil {
+			GinkgoT().Fatalf("tenant: %v", err)
+		}
+		rapid.Check(GinkgoT(), func(t *rapid.T) {
+			els := drawElements(t)
+			retries := rapid.IntRange(0, 3).Draw(t, "timeout retries")
+			// outcomes scripts the calls in order: a timeout, a malformed answer
+			// or an accepted one; past the script every call is accepted.
+			outcomes := rapid.SliceOfN(rapid.IntRange(0, 2), 0, 12).Draw(t, "outcomes")
+			var mu sync.Mutex
+			n := 0
+			llm := &llmclienttest.Fake{CompleteFunc: func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				outcome := 2
+				if n < len(outcomes) {
+					outcome = outcomes[n]
+				}
+				n++
+				switch outcome {
+				case 0:
+					return nil, fmt.Errorf("slow: %w", llmclient.ErrTimeout)
+				case 1:
+					return reply("not json"), nil
+				}
+				return reply(`[]`), nil
+			}}
+			e, err := llmextract.New(llm, newRegistry())
+			if err != nil {
+				t.Fatalf("new: %v", err)
+			}
+			chunks := len(llmextract.Chunk(els, 50))
+			res, err := e.Extract(ctx, els, llmextract.Options{AuditID: "import-test", Model: "m", ChunkChars: 50, MaxChunks: 100, MaxControlsPerChunk: 10,
+				MaxTokens: 256, Concurrency: 2, Timeout: time.Minute, TimeoutRetries: retries})
+			made := len(llm.CompleteRequests())
+			if made > chunks*(2+retries) {
+				t.Fatalf("%d calls for %d chunks with %d timeout retries", made, chunks, retries)
+			}
+			if err != nil {
+				return
+			}
+			if res.Report.Calls != made {
+				t.Fatalf("report counts %d calls, %d were made", res.Report.Calls, made)
+			}
+			if res.Report.TimeoutRetries > chunks*retries || res.Report.TimeoutRetries > res.Report.Calls-chunks {
+				t.Fatalf("report counts %d timeout retries for %d chunks, %d calls, %d allowed per chunk",
+					res.Report.TimeoutRetries, chunks, res.Report.Calls, retries)
 			}
 		})
 	})

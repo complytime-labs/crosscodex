@@ -39,6 +39,7 @@ database:
   dsn: ""
   migration_dsn: ""
   graph_dsn: ""
+  purge_dsn: ""
   tenant_admin_dsn: ""
   extensions: []
   max_conns: 10
@@ -68,6 +69,7 @@ cli:
   no_color: false
   endpoint: ""
   upload_chunk_size: 1048576
+  health_timeout: 5s
 logging:
   level: warn
   format: text
@@ -98,6 +100,7 @@ catalog:
     max_tokens: 4096
     temperature: 0.0
     max_stored: 256
+    timeout_retries: 0
     concurrency: 1
     timeout: 10m
 attestation:
@@ -220,6 +223,8 @@ worker:
   queue_group: "llm-workers"
   max_abandoned_collections: 10000
   max_in_flight: 1
+  max_queued_bytes: 67108864
+  tasks_per_turn: 8
 synthesis:
   confidence_threshold: 0.5
   max_mappings_per_control: 10

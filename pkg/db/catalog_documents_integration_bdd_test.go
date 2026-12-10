@@ -14,9 +14,9 @@ import (
 	"github.com/complytime-labs/crosscodex/pkg/db/dbtest"
 )
 
-// Migration 002 adds catalog document lineage. The specs run as the
+// The baseline's catalog document lineage. The specs run as the
 // restricted app_user, the role the daemon uses, so RLS and GRANTs apply.
-var _ = Describe("catalog documents schema (migration 002)", Ordered, func() {
+var _ = Describe("catalog documents schema", Ordered, func() {
 	var (
 		ctx                context.Context
 		tenantA, tenantB   string
@@ -35,7 +35,7 @@ var _ = Describe("catalog documents schema (migration 002)", Ordered, func() {
 			{tenantA, legacyCatalog},
 		} {
 			setupTenant(t.tenantID, "Catalog documents "+t.tenantID)
-			// A catalog written as before migration 002: no version columns.
+			// A catalog imported without a document: no version columns.
 			Expect(suPool.Exec(ctx,
 				`INSERT INTO catalogs (catalog_id, tenant_id, name, version, source_type, object_path)
 				 VALUES ($1, $2, 'Doc catalog', '1.0', 'oscal', 'test-fixture')`, t.catalogID, t.tenantID)).To(Succeed())
@@ -55,7 +55,7 @@ var _ = Describe("catalog documents schema (migration 002)", Ordered, func() {
 		}
 	})
 
-	It("leaves an existing catalog readable by app_user with NULL version columns", func() {
+	It("reads an unversioned catalog as app_user with NULL version columns", func() {
 		var slug, label, supersedes, method sql.NullString
 		execAsTenant(appUserConn(), tenantA, func(tx *sql.Tx) {
 			Expect(tx.QueryRowContext(ctx,
@@ -63,7 +63,7 @@ var _ = Describe("catalog documents schema (migration 002)", Ordered, func() {
 				 FROM catalogs WHERE catalog_id = $1`, legacyCatalog).Scan(&slug, &label, &supersedes, &method)).To(Succeed())
 		})
 		Expect(slug.Valid || label.Valid || supersedes.Valid || method.Valid).To(BeFalse(),
-			"existing catalogs must stay valid as unversioned")
+			"a catalog without a document stays valid as unversioned")
 	})
 
 	It("refuses a supersedes link to another tenant's catalog", func() {

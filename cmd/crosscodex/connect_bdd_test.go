@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 
 	connectrpc "connectrpc.com/connect"
 	. "github.com/onsi/ginkgo/v2"
@@ -12,6 +16,7 @@ import (
 
 	pb "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1/crosscodexv1connect"
+	"github.com/complytime-labs/crosscodex/pkg/config"
 )
 
 // fakeHealthClient answers Health with a fixed response or error; every
@@ -42,13 +47,13 @@ var _ = Describe("Connection Management", func() {
 	Describe("healthCheck", func() {
 		It("passes only when the daemon reports HEALTHY", func() {
 			client := &fakeHealthClient{resp: dependencyHealth(pb.HealthStatus_HEALTH_STATUS_HEALTHY, "database reachable")}
-			Expect(healthCheck(context.Background(), client)).To(Succeed())
+			Expect(healthCheck(context.Background(), client, config.DefaultCLIHealthTimeout)).To(Succeed())
 		})
 
 		DescribeTable("fails closed on any other status and names the failing dependency",
 			func(status pb.HealthStatus) {
 				client := &fakeHealthClient{resp: dependencyHealth(status, "database unreachable")}
-				err := healthCheck(context.Background(), client)
+				err := healthCheck(context.Background(), client, config.DefaultCLIHealthTimeout)
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("database: database unreachable"))
 			},
@@ -59,13 +64,21 @@ var _ = Describe("Connection Management", func() {
 
 		It("fails closed on a non-healthy status with no dependency detail", func() {
 			client := &fakeHealthClient{resp: &pb.HealthCheckResponse{Status: pb.HealthStatus_HEALTH_STATUS_UNHEALTHY}}
-			err := healthCheck(context.Background(), client)
+			err := healthCheck(context.Background(), client, config.DefaultCLIHealthTimeout)
 			Expect(err).To(MatchError(ContainSubstring("HEALTH_STATUS_UNHEALTHY")))
+		})
+
+		It("gives up after the timeout it is given, with a deadline-exceeded error", func() {
+			client := &blockingHealthClient{}
+			start := time.Now()
+			err := healthCheck(context.Background(), client, 50*time.Millisecond)
+			Expect(connectrpc.CodeOf(err)).To(Equal(connectrpc.CodeDeadlineExceeded))
+			Expect(time.Since(start)).To(BeNumerically("<", 2*time.Second))
 		})
 
 		It("fails when the Health RPC errors", func() {
 			client := &fakeHealthClient{err: connectrpc.NewError(connectrpc.CodeUnavailable, errors.New("connection refused"))}
-			Expect(healthCheck(context.Background(), client)).To(MatchError(ContainSubstring("connection refused")))
+			Expect(healthCheck(context.Background(), client, config.DefaultCLIHealthTimeout)).To(MatchError(ContainSubstring("connection refused")))
 		})
 	})
 
@@ -212,5 +225,112 @@ var _ = Describe("loadConfig with a split role and no nats.url", func() {
 		Expect(loadConfig(state, "")).To(Succeed())
 		Expect(state.fullCfg.Role).To(Equal("gateway"))
 		Expect(state.cfg).NotTo(BeNil())
+	})
+})
+
+// blockingHealthClient never answers Health until the call's context ends,
+// as a daemon too busy to respond.
+type blockingHealthClient struct {
+	crosscodexv1connect.GatewayServiceClient
+}
+
+func (blockingHealthClient) Health(ctx context.Context, _ *connectrpc.Request[pb.HealthRequest]) (*connectrpc.Response[pb.HealthCheckResponse], error) {
+	<-ctx.Done()
+	return nil, connectrpc.NewError(connectrpc.CodeDeadlineExceeded, ctx.Err())
+}
+
+var _ = Describe("healthTimeout", func() {
+	DescribeTable("uses cli.health_timeout when set and the default otherwise",
+		func(cfg *config.ClientConfig, want time.Duration) {
+			Expect(healthTimeout(cfg)).To(Equal(want))
+		},
+		Entry("no configuration loaded", nil, config.DefaultCLIHealthTimeout),
+		Entry("an unset value", &config.ClientConfig{}, config.DefaultCLIHealthTimeout),
+		Entry("a configured value", &config.ClientConfig{HealthTimeout: 20 * time.Second}, 20*time.Second),
+	)
+})
+
+var _ = Describe("healthFailure", func() {
+	const endpoint = "https://localhost:50451"
+
+	It("says a daemon that did not answer in time may be busy, names the setting and the timeout, and keeps the cause", func() {
+		cause := fmt.Errorf("health check: %w", connectrpc.NewError(connectrpc.CodeDeadlineExceeded, errors.New("context deadline exceeded")))
+		err := healthFailure(endpoint, 5*time.Second, cause)
+		Expect(err).To(MatchError(cause))
+		Expect(err.Error()).To(And(
+			ContainSubstring("did not answer its health check within 5s"),
+			ContainSubstring("may be busy"),
+			ContainSubstring("Retry the command"),
+			ContainSubstring("cli.health_timeout"),
+			ContainSubstring("context deadline exceeded"),
+			Not(ContainSubstring("Is the daemon running?")),
+		))
+	})
+
+	It("says a refused connection means the daemon is down or the endpoint is wrong, and keeps the cause", func() {
+		cause := fmt.Errorf("health check: %w", connectrpc.NewError(connectrpc.CodeUnavailable, errors.New("connection refused")))
+		err := healthFailure(endpoint, 5*time.Second, cause)
+		Expect(err).To(MatchError(cause))
+		Expect(err.Error()).To(And(
+			ContainSubstring("cannot connect to crosscodexd at "+endpoint),
+			ContainSubstring("Is the daemon running?"),
+			ContainSubstring("Check --endpoint, CROSSCODEX_ENDPOINT and cli.endpoint"),
+			ContainSubstring("connection refused"),
+			Not(ContainSubstring("cli.health_timeout")),
+		))
+	})
+
+	Describe("with the real client", func() {
+		It("classifies a refused connection as cannot connect", func() {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			Expect(err).NotTo(HaveOccurred())
+			addr := ln.Addr().String()
+			Expect(ln.Close()).To(Succeed())
+			client, _, _ := connectClient(addr)
+
+			err = healthFailure(addr, time.Second, healthCheck(context.Background(), client, time.Second))
+			Expect(err.Error()).To(ContainSubstring("cannot connect to crosscodexd at " + addr))
+		})
+
+		It("classifies a listener that never answers as no answer in time", func() {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			Expect(err).NotTo(HaveOccurred())
+			var (
+				mu       sync.Mutex
+				accepted []net.Conn
+				done     = make(chan struct{})
+			)
+			go func() {
+				defer close(done)
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					mu.Lock()
+					accepted = append(accepted, conn)
+					mu.Unlock()
+				}
+			}()
+			DeferCleanup(func() {
+				ln.Close()
+				<-done
+				mu.Lock()
+				defer mu.Unlock()
+				for _, conn := range accepted {
+					conn.Close()
+				}
+			})
+			addr := ln.Addr().String()
+			client, _, _ := connectClient(addr)
+
+			err = healthFailure(addr, 100*time.Millisecond, healthCheck(context.Background(), client, 100*time.Millisecond))
+			Expect(err.Error()).To(ContainSubstring("did not answer its health check within 100ms"))
+		})
+	})
+
+	It("keeps the generic advice for a daemon that answered but reports itself unhealthy", func() {
+		err := healthFailure(endpoint, 5*time.Second, errors.New("daemon reports HEALTH_STATUS_DEGRADED (database: down)"))
+		Expect(err.Error()).To(And(ContainSubstring("failed its health check"), ContainSubstring("database: down")))
 	})
 })

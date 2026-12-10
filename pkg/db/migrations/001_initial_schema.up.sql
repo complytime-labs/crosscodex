@@ -360,6 +360,52 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON job_stages TO app_user;
 
 -- ---------------------------------------------------------------------------
 
+-- Per-stage task progress for `run status` (issue #278).
+-- One row per (job, stage) counts the stage's tasks as they finish, so an
+-- operator can see done/total, failures, retries and cache hits while the job
+-- runs. A stage that has not announced its size holds
+-- tasks_total 0 until it does.
+--
+-- app_user is a restricted role so that a compromised daemon cannot truncate,
+-- alter or bypass tenant isolation on this table: it may only read and write
+-- rows of the tenant named by app.current_tenant. Unlike job_stages there is
+-- no completed-job immutability trigger: progress is a live counter, and a
+-- finished job's final counts are archived by retention.
+CREATE TABLE IF NOT EXISTS job_stage_progress (
+    tenant_id        TEXT NOT NULL REFERENCES tenants(tenant_id),
+    job_id           TEXT NOT NULL,
+    stage_name       TEXT NOT NULL,
+    tasks_total      INTEGER NOT NULL DEFAULT 0 CHECK (tasks_total >= 0),
+    tasks_done       INTEGER NOT NULL DEFAULT 0 CHECK (tasks_done >= 0),
+    tasks_succeeded  INTEGER NOT NULL DEFAULT 0 CHECK (tasks_succeeded >= 0),
+    tasks_failed     INTEGER NOT NULL DEFAULT 0 CHECK (tasks_failed >= 0),
+    tasks_retried    INTEGER NOT NULL DEFAULT 0 CHECK (tasks_retried >= 0),
+    tasks_cache_hits INTEGER NOT NULL DEFAULT 0 CHECK (tasks_cache_hits >= 0),
+    last_success_at  TIMESTAMPTZ,
+    -- When a running stage was last seen waiting: a progress flush interval in
+    -- which the workers finished only tasks that were not its own, so
+    -- `run status` can say a stage is waiting for its turn on the shared
+    -- workers. A timestamp only: the row names no other job or tenant.
+    last_waiting_at  TIMESTAMPTZ,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, job_id, stage_name),
+    CONSTRAINT job_stage_progress_done_check CHECK (tasks_done = tasks_succeeded + tasks_failed),
+    -- Composite so the check names the row's own tenant: foreign key checks
+    -- bypass RLS, so a job_id alone would let one tenant attach a row to
+    -- another tenant's job.
+    CONSTRAINT job_stage_progress_job_tenant_fkey
+        FOREIGN KEY (job_id, tenant_id) REFERENCES public.jobs (job_id, tenant_id)
+);
+
+ALTER TABLE job_stage_progress ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON job_stage_progress
+    USING (tenant_id = current_setting('app.current_tenant', true));
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON job_stage_progress TO app_user;
+
+-- ---------------------------------------------------------------------------
+
 -- vote_summaries holds one row per analyzer contribution to a (source, target)
 -- pair, not one row per pair. analyzer_name names the analyzer that produced
 -- the row, as in analysis_results.analyzer_name ('requires' or 'relationship'
@@ -602,6 +648,16 @@ CREATE TRIGGER vote_summaries_immutable_delete
 -- the primary key; catalogs_catalog_tenant_key exists only as the target of
 -- the composite foreign keys. ON DELETE is NO ACTION: catalog purge deletes
 -- the dependents before the catalog.
+--
+-- Catalog document versions (#204): a catalog_documents row names a document
+-- (the slug) a tenant tracks across versions and points at its current
+-- version. Each version is an ordinary catalogs row; document_slug,
+-- version_label, supersedes_catalog_id and link_method record which document
+-- it belongs to, its label, the version it supersedes and how that link was
+-- established. All four are nullable: a catalog imported without a document
+-- is "unversioned". Their references are composite on (catalog_id,
+-- tenant_id) like every other, and retiring a version re-points its
+-- successor and the document before deleting the catalog.
 
 CREATE TABLE IF NOT EXISTS catalogs (
     catalog_id        TEXT PRIMARY KEY,
@@ -618,7 +674,15 @@ CREATE TABLE IF NOT EXISTS catalogs (
     extractor_name    TEXT,
     extractor_version TEXT,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT catalogs_catalog_tenant_key UNIQUE (catalog_id, tenant_id)
+    document_slug         TEXT,
+    version_label         TEXT,
+    supersedes_catalog_id TEXT,
+    link_method           TEXT,
+    CONSTRAINT catalogs_catalog_tenant_key UNIQUE (catalog_id, tenant_id),
+    CONSTRAINT catalogs_link_method_check
+        CHECK (link_method IN ('declared', 'metadata', 'name')),
+    CONSTRAINT catalogs_supersedes_tenant_fkey
+        FOREIGN KEY (supersedes_catalog_id, tenant_id) REFERENCES public.catalogs (catalog_id, tenant_id)
 );
 
 ALTER TABLE catalogs ENABLE ROW LEVEL SECURITY;
@@ -627,6 +691,28 @@ CREATE POLICY tenant_isolation ON catalogs
     USING (tenant_id = current_setting('app.current_tenant', true));
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON catalogs TO app_user;
+
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS catalog_documents (
+    tenant_id          TEXT NOT NULL REFERENCES tenants(tenant_id),
+    document_slug      TEXT NOT NULL,
+    current_catalog_id TEXT NOT NULL,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, document_slug),
+    -- Mirrors the slug regex the import path validates. Postgres ARE's $
+    -- anchors at the true end of the string, so a trailing newline fails.
+    CONSTRAINT catalog_documents_slug_check CHECK (document_slug ~ '^[a-z0-9][a-z0-9-]{0,62}$'),
+    CONSTRAINT catalog_documents_current_tenant_fkey
+        FOREIGN KEY (current_catalog_id, tenant_id) REFERENCES public.catalogs (catalog_id, tenant_id)
+);
+
+ALTER TABLE catalog_documents ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON catalog_documents
+    USING (tenant_id = current_setting('app.current_tenant', true));
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON catalog_documents TO app_user;
 
 -- ---------------------------------------------------------------------------
 
@@ -1035,10 +1121,21 @@ CREATE TABLE IF NOT EXISTS public.retention_holds (
     released_by     TEXT        NULL
 );
 
--- Only one active hold per name (released_at IS NULL) is permitted.
-CREATE UNIQUE INDEX IF NOT EXISTS retention_holds_name_active_uidx
+-- Hold names are unique per tenant among active (unreleased) holds. A name
+-- unique across ALL tenants would let a tenant whose create failed with "name
+-- in use" learn that another tenant held that name (a cross-tenant existence
+-- oracle), and let one tenant block another's hold names. Global holds
+-- (tenant_id NULL, created only on a privileged path) keep their own
+-- uniqueness among global holds. A tenant hold and a global hold may share a
+-- name; releasing by name touches only the tenant's own hold
+-- (pkg/retention pgHoldStore.Release filters on tenant_id).
+CREATE UNIQUE INDEX IF NOT EXISTS retention_holds_tenant_name_active_uidx
+    ON public.retention_holds (tenant_id, name)
+    WHERE released_at IS NULL AND tenant_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS retention_holds_global_name_active_uidx
     ON public.retention_holds (name)
-    WHERE released_at IS NULL;
+    WHERE released_at IS NULL AND tenant_id IS NULL;
 
 ALTER TABLE public.retention_holds ENABLE ROW LEVEL SECURITY;
 
@@ -1061,6 +1158,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.retention_holds TO app_user;
 GRANT USAGE ON SCHEMA public TO purge_user;
 GRANT SELECT, DELETE ON public.jobs                    TO purge_user;
 GRANT SELECT, DELETE ON public.job_stages              TO purge_user;
+GRANT SELECT, DELETE ON public.job_stage_progress      TO purge_user;
 GRANT SELECT, DELETE ON public.catalogs                TO purge_user;
 GRANT SELECT, DELETE ON public.classifications         TO purge_user;
 GRANT SELECT, DELETE ON public.embeddings              TO purge_user;
@@ -1073,6 +1171,15 @@ GRANT SELECT, DELETE ON public.requires_candidates     TO purge_user;
 GRANT SELECT, DELETE ON public.llm_result_cache        TO purge_user;
 GRANT SELECT, DELETE ON public.job_cache_entries       TO purge_user;
 GRANT SELECT, DELETE ON public.job_cache_stats         TO purge_user;
+
+-- purge_user (retention purge and catalog retire) takes a catalog out of its
+-- document's version chain before deleting it: it reads catalog_documents to
+-- refuse a document's current version, and re-points the successor's
+-- supersedes_catalog_id to the deleted version's predecessor (see
+-- unlinkCatalogVersion in pkg/retention/purge.go). It gets exactly that: no
+-- write on catalog_documents, and UPDATE on that one column of catalogs.
+GRANT SELECT ON public.catalog_documents TO purge_user;
+GRANT UPDATE (supersedes_catalog_id) ON public.catalogs TO purge_user;
 
 -- ============================================================================
 -- Artifact pair verdicts
@@ -1183,6 +1290,11 @@ CREATE TRIGGER artifact_pair_verdicts_refuse_truncate
 -- NULL); request is the canonical request and attestation its signed in-toto
 -- link, both stored byte for byte.
 --
+-- A cleaning reprojection (crosscodexd admin ... --reproject) marks findings
+-- whose verdicts no longer exist in the graph as 'stale' rather than deleting
+-- them. Only the reprojection records that verdict, as decided_by
+-- 'reproject', and it records nothing else, so the two are tied by a CHECK.
+--
 -- app_user is a restricted role so that a compromised daemon cannot rewrite
 -- which run or who decided what: it may read, insert and update findings
 -- (never delete them) but only read and append runs and decisions, and the
@@ -1200,7 +1312,7 @@ CREATE TABLE IF NOT EXISTS edge_findings (
     concerns       JSONB NOT NULL,
     targets        JSONB NOT NULL,
     edge_ids       JSONB NOT NULL,
-    status         TEXT NOT NULL CHECK (status IN ('reported', 'pending', 'retired', 'dismissed', 'restored', 'cleared')),
+    status         TEXT NOT NULL CHECK (status IN ('reported', 'pending', 'retired', 'dismissed', 'restored', 'cleared', 'stale')),
     graph_applied  BOOLEAN NOT NULL DEFAULT true,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -1245,7 +1357,7 @@ CREATE TABLE IF NOT EXISTS edge_finding_decisions (
     tenant_id   TEXT NOT NULL,
     decision_id TEXT NOT NULL,
     finding_id  TEXT NOT NULL,
-    verdict     TEXT NOT NULL CHECK (verdict IN ('retire', 'dismiss', 'restore')),
+    verdict     TEXT NOT NULL CHECK (verdict IN ('retire', 'dismiss', 'restore', 'stale')),
     decided_by  TEXT NOT NULL,
     run_id      TEXT,
     rationale   TEXT NOT NULL,
@@ -1258,7 +1370,10 @@ CREATE TABLE IF NOT EXISTS edge_finding_decisions (
     -- is not checked.
     FOREIGN KEY (tenant_id, run_id, decided_at) REFERENCES edge_cleaning_runs (tenant_id, plan_token, applied_at),
     -- A policy decision names the run that made it; a reviewer's names none.
-    CONSTRAINT edge_finding_decisions_provenance CHECK ((decided_by = 'policy') = (run_id IS NOT NULL))
+    CONSTRAINT edge_finding_decisions_provenance CHECK ((decided_by = 'policy') = (run_id IS NOT NULL)),
+    -- Only the reprojection records the 'stale' verdict, and it records
+    -- nothing else.
+    CONSTRAINT edge_finding_decisions_reproject CHECK ((verdict = 'stale') = (decided_by = 'reproject'))
 );
 
 -- Serves GetFinding's decision history and the foreign key's checks.
@@ -1281,6 +1396,176 @@ CREATE TRIGGER edge_finding_decisions_refuse_truncate
     BEFORE TRUNCATE ON public.edge_finding_decisions
     FOR EACH STATEMENT EXECUTE FUNCTION public.refuse_change(
         'edge_finding_decisions is an append-only record of who decided what, so TRUNCATE is refused. To reverse a decision record a new one (restore reverses a retire).');
+
+-- ============================================================================
+-- Mapping votes, determinations and reviews
+-- ============================================================================
+-- Mapping feedback and determinations (issues #230, #291, #289). See
+-- docs/dev/feedback-cleaning-results-spec.md.
+--
+-- mapping_votes is the append-only record of feedback on a job's mapping
+-- (source_id, target_id in job_id): who voted, how, and the evidence they cite.
+-- suggested_type is the relationship a 'refine' vote proposes and only a
+-- 'refine' vote carries one.
+--
+-- mapping_determinations is the append-only record of every valid / invalid /
+-- stale call on a mapping: decided_by is a reviewer ID or 'reproject' (outcome
+-- 'stale'); request is the canonical request and attestation its signed
+-- in-toto link, both stored byte for byte.
+--
+-- mapping_reviews holds the current determination of each mapping, so it is
+-- upserted: determination_id names the determination that set it, edge_ids
+-- the graph edges the determination changed and graph_applied is false until
+-- those edge changes are written. The graph is a projection of these rows.
+--
+-- app_user is a restricted role so that a compromised daemon cannot rewrite
+-- who voted or decided what: it may only read and append votes and
+-- determinations, and read, insert and update reviews (never delete them).
+-- Rows are never deleted because the record is the audit trail; to reverse a
+-- determination record a new one. The refusal triggers hold for every role,
+-- the owner included.
+CREATE TABLE IF NOT EXISTS mapping_votes (
+    tenant_id      TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    vote_id        TEXT NOT NULL,
+    mapping_id     TEXT NOT NULL,
+    job_id         TEXT NOT NULL,
+    source_id      TEXT NOT NULL,
+    target_id      TEXT NOT NULL,
+    voter          TEXT NOT NULL,
+    vote_type      TEXT NOT NULL CHECK (vote_type IN ('agree', 'disagree', 'refine', 'escalate')),
+    suggested_type TEXT,
+    rationale      TEXT NOT NULL,
+    evidence       JSONB NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (tenant_id, vote_id),
+    -- Only a refine vote proposes a relationship type, and it must.
+    CONSTRAINT mapping_votes_suggested_type CHECK ((vote_type = 'refine') = (suggested_type IS NOT NULL))
+);
+
+-- Serves the votes of one mapping in a job, per voter, oldest first.
+CREATE INDEX IF NOT EXISTS idx_mapping_votes_mapping
+    ON mapping_votes (tenant_id, job_id, mapping_id, voter, created_at);
+
+ALTER TABLE mapping_votes ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON mapping_votes
+    USING (tenant_id = current_setting('app.current_tenant', true));
+
+-- SELECT and INSERT only: votes are never changed or removed.
+GRANT SELECT, INSERT ON mapping_votes TO app_user;
+
+CREATE TRIGGER mapping_votes_refuse_update
+    BEFORE UPDATE OR DELETE ON public.mapping_votes
+    FOR EACH ROW EXECUTE FUNCTION public.refuse_change(
+        'mapping_votes is an append-only record of who voted what; rows are never changed or removed. To change your view of a mapping record a new vote.');
+CREATE TRIGGER mapping_votes_refuse_truncate
+    BEFORE TRUNCATE ON public.mapping_votes
+    FOR EACH STATEMENT EXECUTE FUNCTION public.refuse_change(
+        'mapping_votes is an append-only record of who voted what, so TRUNCATE is refused. To change your view of a mapping record a new vote.');
+
+CREATE TABLE IF NOT EXISTS mapping_determinations (
+    tenant_id        TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    determination_id TEXT NOT NULL,
+    mapping_id       TEXT NOT NULL,
+    job_id           TEXT NOT NULL,
+    source_id        TEXT NOT NULL,
+    target_id        TEXT NOT NULL,
+    outcome          TEXT NOT NULL CHECK (outcome IN ('valid', 'invalid', 'stale')),
+    decided_by       TEXT NOT NULL,
+    rationale        TEXT NOT NULL,
+    request          BYTEA NOT NULL,
+    attestation      BYTEA NOT NULL,
+    decided_at       TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (tenant_id, determination_id),
+    -- Only the reprojection marks a mapping stale, and it records nothing else.
+    CONSTRAINT mapping_determinations_reproject CHECK ((outcome = 'stale') = (decided_by = 'reproject'))
+);
+
+-- Serves a mapping's determination history and the reviews foreign key's checks.
+CREATE INDEX IF NOT EXISTS idx_mapping_determinations_mapping
+    ON mapping_determinations (tenant_id, mapping_id, decided_at);
+
+ALTER TABLE mapping_determinations ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON mapping_determinations
+    USING (tenant_id = current_setting('app.current_tenant', true));
+
+-- SELECT and INSERT only: determinations are never changed or removed.
+GRANT SELECT, INSERT ON mapping_determinations TO app_user;
+
+CREATE TRIGGER mapping_determinations_refuse_update
+    BEFORE UPDATE OR DELETE ON public.mapping_determinations
+    FOR EACH ROW EXECUTE FUNCTION public.refuse_change(
+        'mapping_determinations is an append-only record of who decided what; rows are never changed or removed. To reverse a determination record a new one.');
+CREATE TRIGGER mapping_determinations_refuse_truncate
+    BEFORE TRUNCATE ON public.mapping_determinations
+    FOR EACH STATEMENT EXECUTE FUNCTION public.refuse_change(
+        'mapping_determinations is an append-only record of who decided what, so TRUNCATE is refused. To reverse a determination record a new one.');
+
+CREATE TABLE IF NOT EXISTS mapping_reviews (
+    tenant_id        TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    mapping_id       TEXT NOT NULL,
+    job_id           TEXT NOT NULL,
+    source_id        TEXT NOT NULL,
+    target_id        TEXT NOT NULL,
+    status           TEXT NOT NULL CHECK (status IN ('valid', 'invalid', 'stale')),
+    determination_id TEXT NOT NULL,
+    decided_at       TIMESTAMPTZ NOT NULL,
+    edge_ids         JSONB NOT NULL,
+    graph_applied    BOOLEAN NOT NULL,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, mapping_id),
+    FOREIGN KEY (tenant_id, determination_id) REFERENCES mapping_determinations (tenant_id, determination_id)
+);
+
+ALTER TABLE mapping_reviews ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON mapping_reviews
+    USING (tenant_id = current_setting('app.current_tenant', true));
+
+-- No DELETE: a reversed determination replaces the row's status.
+GRANT SELECT, INSERT, UPDATE ON mapping_reviews TO app_user;
+
+-- ---------------------------------------------------------------------------
+-- mapping_cleaning_states is the one rule for what cleaning and reviewers have
+-- done to a mapping (#230, #291): the verdicts a cleaning finding retired,
+-- restored or marked stale (a finding's targets are JSON objects with job_id, source_id and
+-- target_id, cleaning.VerdictKey),
+-- and the mapping reviews that retired, marked stale or restored one
+-- (a 'valid' review counts only when it changed edges, edge_ids not empty).
+-- A mapping can appear several times; consumers pick the latest row by
+-- (changed_at DESC, source, ref_id). security_invoker makes the view run with
+-- the caller's row-level security, so tenant isolation holds through it.
+CREATE VIEW mapping_cleaning_states WITH (security_invoker = true) AS
+    SELECT f.tenant_id,
+           t.key ->> 'job_id'        AS job_id,
+           t.key ->> 'source_id'     AS source_id,
+           t.key ->> 'target_id'     AS target_id,
+           f.status                  AS state,
+           'finding'                 AS source,
+           f.finding_id              AS ref_id,
+           f.updated_at              AS changed_at,
+           f.graph_applied           AS graph_applied
+    FROM edge_findings f
+    CROSS JOIN LATERAL jsonb_array_elements(f.targets) AS t(key)
+    WHERE f.status IN ('retired', 'restored', 'stale')
+    UNION ALL
+    SELECT r.tenant_id,
+           r.job_id,
+           r.source_id,
+           r.target_id,
+           CASE r.status WHEN 'invalid' THEN 'retired'
+                         WHEN 'stale'   THEN 'stale'
+                         ELSE 'restored' END AS state,
+           'determination'                   AS source,
+           r.determination_id                AS ref_id,
+           r.decided_at                      AS changed_at,
+           r.graph_applied                   AS graph_applied
+    FROM mapping_reviews r
+    WHERE r.status IN ('invalid', 'stale')
+       OR (r.status = 'valid' AND r.edge_ids <> '[]'::jsonb);
+
+GRANT SELECT ON mapping_cleaning_states TO app_user;
 
 -- ============================================================================
 -- Tenant administration

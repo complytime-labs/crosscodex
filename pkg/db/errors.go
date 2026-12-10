@@ -12,6 +12,7 @@ var (
 	ErrTenantRequired       = errors.New("tenant ID required in context")
 	ErrExtensionMissing     = errors.New("required PostgreSQL extension not available")
 	ErrMigrationDirty       = errors.New("migration state is dirty")
+	ErrPreReleaseSchema     = errors.New("the database was migrated by an earlier pre-release build of crosscodexd")
 	ErrPoolNotReady         = errors.New("connection pool not ready")
 	ErrImmutableRecord      = errors.New("completed records cannot be modified")
 	ErrTenantGraphViolation = errors.New("tenant graph context mismatch")

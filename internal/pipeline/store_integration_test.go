@@ -661,7 +661,7 @@ var _ = Describe("Service cancellation against PGStore", func() {
 })
 
 var _ = Describe("PGStore stage progress integration", func() {
-	It("accumulates deltas onto a stage's row, takes the latest total and keeps the latest success, as the restricted role", func() {
+	It("accumulates deltas onto a stage's row, takes the latest total and keeps the latest success and wait, as the restricted role", func() {
 		store, _, tenantID, ctx := setupPGStore()
 		job := newITJob(tenantID)
 		Expect(store.CreateJob(ctx, job)).To(Succeed())
@@ -669,11 +669,12 @@ var _ = Describe("PGStore stage progress integration", func() {
 		first := time.Now().UTC().Truncate(time.Microsecond)
 		earlier := first.Add(-time.Minute)
 		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{
-			Total: 10, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &first,
+			Total: 10, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &first, LastWaitingAt: &first,
 		})).To(Succeed())
-		// A resumed stage: a new total, and a success older than the stored one.
+		// A resumed stage: a new total, and a success and a wait older
+		// than the stored ones.
 		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{
-			Total: 8, Succeeded: 2, Failed: 2, Retried: 1, LastSuccessAt: &earlier,
+			Total: 8, Succeeded: 2, Failed: 2, Retried: 1, LastSuccessAt: &earlier, LastWaitingAt: &earlier,
 		})).To(Succeed())
 		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{Total: 8, Failed: 1})).To(Succeed())
 		Expect(store.AddStageProgress(ctx, job.JobID, "requires", analysis.ProgressDelta{Total: 4})).To(Succeed())
@@ -684,11 +685,59 @@ var _ = Describe("PGStore stage progress integration", func() {
 		classify := got["classify"]
 		Expect(classify.LastSuccessAt).NotTo(BeNil())
 		Expect(*classify.LastSuccessAt).To(BeTemporally("==", first))
+		Expect(classify.LastWaitingAt).NotTo(BeNil())
+		Expect(*classify.LastWaitingAt).To(BeTemporally("==", first))
 		classify.LastSuccessAt = nil
+		classify.LastWaitingAt = nil
 		Expect(classify).To(Equal(pipeline.StageProgress{
 			Total: 8, Done: 9, Succeeded: 5, Failed: 4, Retried: 3, CacheHits: 1,
 		}))
 		Expect(got["requires"]).To(Equal(pipeline.StageProgress{Total: 4}))
+	})
+
+	It("starts a stage's row over on a Replace delta, so a resumed run shows its own counts and times and a stage that is not run again keeps its own", func() {
+		store, _, tenantID, ctx := setupPGStore()
+		job := newITJob(tenantID)
+		Expect(store.CreateJob(ctx, job)).To(Succeed())
+
+		earlier := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+		// A failed run: 1829 of 1830 tasks finished, one failed.
+		Expect(store.AddStageProgress(ctx, job.JobID, "requires", analysis.ProgressDelta{
+			Replace: true, Total: 1830, Succeeded: 1828, Failed: 1, Retried: 2, CacheHits: 5, LastSuccessAt: &earlier, LastWaitingAt: &earlier,
+		})).To(Succeed())
+		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{Replace: true, Total: 3, Succeeded: 3})).To(Succeed())
+
+		// The resumed run answers every task from the result cache.
+		Expect(store.AddStageProgress(ctx, job.JobID, "requires", analysis.ProgressDelta{
+			Replace: true, Total: 1830, Succeeded: 1830, CacheHits: 1830,
+		})).To(Succeed())
+		// A late delta of the resumed run adds to its row, not to the old one.
+		Expect(store.AddStageProgress(ctx, job.JobID, "requires", analysis.ProgressDelta{Total: 1830, Retried: 1})).To(Succeed())
+
+		got, err := store.GetStageProgress(ctx, job.JobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got["requires"]).To(Equal(pipeline.StageProgress{
+			Total: 1830, Done: 1830, Succeeded: 1830, Retried: 1, CacheHits: 1830,
+		}), "done never exceeds total, last success and last wait are the new run's (none)")
+		Expect(got["classify"]).To(Equal(pipeline.StageProgress{Total: 3, Done: 3, Succeeded: 3}))
+	})
+
+	It("clears the progress of the stages ResetStagesFrom resets and keeps the earlier ones'", func() {
+		store, _, tenantID, ctx := setupPGStore()
+		job := newITJob(tenantID)
+		Expect(store.CreateJob(ctx, job)).To(Succeed())
+		stages := []string{"classify", "requires", "relationship"}
+		Expect(store.CreateStages(ctx, job.JobID, stages)).To(Succeed())
+		for _, stage := range stages {
+			Expect(store.AddStageProgress(ctx, job.JobID, stage, analysis.ProgressDelta{Total: 2, Succeeded: 2})).To(Succeed())
+		}
+
+		Expect(store.ResetStagesFrom(ctx, job.JobID, "requires", stages)).To(Succeed())
+
+		got, err := store.GetStageProgress(ctx, job.JobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(HaveLen(1))
+		Expect(got["classify"]).To(Equal(pipeline.StageProgress{Total: 2, Done: 2, Succeeded: 2}))
 	})
 
 	It("shows another tenant nothing and refuses its writes to the job, leaving the rows unchanged", func() {

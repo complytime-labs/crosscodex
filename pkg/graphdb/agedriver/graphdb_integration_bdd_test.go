@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.opentelemetry.io/otel/codes"
 
 	"github.com/complytime-labs/crosscodex/internal/testspecs"
 	"github.com/complytime-labs/crosscodex/pkg/db"
@@ -688,6 +689,85 @@ var _ = Describe("GraphDB Integration", Ordered, func() {
 			Expect(err).To(MatchError(graphdb.ErrNodeNotFound), "the write must not have happened")
 		})
 
+		// PostgreSQL's read-only check does not stop AGE's SET, REMOVE and
+		// DELETE, which change heap tuples directly; the shared contract's
+		// "ExecuteQuery refuses a query that writes" covers each clause.
+		// This spec pins the telemetry of the transaction-ID check.
+		It("rejects a SET that PostgreSQL's read-only check lets through, marks the span Error and counts an error", func() {
+			tp, err := telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { _ = tp.Shutdown(context.Background()) })
+			traced, err := agedriver.New(testDB, agedriver.WithTelemetry(tp.TracerProvider().Tracer("test"), tp.MeterProvider().Meter("test")))
+			Expect(err).NotTo(HaveOccurred())
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			Expect(client.CreateNode(ctx, tenantID, graphdb.Node{ID: "s-1", Label: "Requirement", ValidFrom: now})).To(Succeed())
+
+			_, err = traced.ExecuteQuery(ctx, tenantID, "MATCH (n:Requirement) SET n.x = 1 RETURN n.id", nil)
+			Expect(err).To(MatchError(graphdb.ErrReadOnlyViolation))
+			Expect(err.Error()).To(Equal("execute query: read-only transaction violation: the query writes to the graph, but ExecuteQuery is read-only; write with CreateNode, CreateEdge, BulkCreateEdges or SupersedeFact instead"))
+
+			spans := telemetrytest.FindSpans(tp.GetSpans(), "graphdb.ExecuteQuery")
+			Expect(spans).To(HaveLen(1))
+			Expect(spans[0].Status().Code).To(Equal(codes.Error))
+			byOutcome, _ := queryMetrics(tp, "execute_query")
+			Expect(byOutcome).To(Equal(map[string]int64{"error/error": 1}))
+			n, err := client.GetNode(ctx, tenantID, "s-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(n.Properties).NotTo(HaveKey("x"), "the write must not have persisted")
+		})
+
+		It("rejects a syntax error with ErrInvalidCypher and a message free of PostgreSQL text, keeps the cause on the span, and changes nothing", func() {
+			tp, err := telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { _ = tp.Shutdown(context.Background()) })
+			traced, err := agedriver.New(testDB, agedriver.WithTelemetry(tp.TracerProvider().Tracer("test"), tp.MeterProvider().Meter("test")))
+			Expect(err).NotTo(HaveOccurred())
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			Expect(client.CreateNode(ctx, tenantID, graphdb.Node{ID: "s-1", Label: "Requirement", ValidFrom: now})).To(Succeed())
+			before, err := client.GetNode(ctx, tenantID, "s-1")
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = traced.ExecuteQuery(ctx, tenantID, "MATCH (n:Requirement RETURN n", nil)
+			Expect(err).To(MatchError(graphdb.ErrInvalidCypher))
+			Expect(err.Error()).To(Equal("execute query: invalid openCypher query: the query has a syntax error and was not run. Check it against the openCypher that Apache AGE supports, correct it, and send it again"))
+
+			Expect(spanExceptionMessages(tp, "graphdb.ExecuteQuery")).To(ContainElement(ContainSubstring("SQLSTATE 42601")),
+				"operators find PostgreSQL's text on the span")
+			after, err := client.GetNode(ctx, tenantID, "s-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(after).To(Equal(before))
+		})
+
+		// Each query is a mistake only the caller's text can make. The message
+		// must not carry PostgreSQL's text, which names the internal graph.
+		DescribeTable("rejects a caller's query mistake with ErrInvalidCypher, a message that names no graph, the cause on the span, and changes nothing",
+			func(cypher, sqlstate string) {
+				tp, err := telemetrytest.NewTestProvider()
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() { _ = tp.Shutdown(context.Background()) })
+				traced, err := agedriver.New(testDB, agedriver.WithTelemetry(tp.TracerProvider().Tracer("test"), tp.MeterProvider().Meter("test")))
+				Expect(err).NotTo(HaveOccurred())
+				now := time.Now().UTC().Truncate(time.Microsecond)
+				Expect(client.CreateNode(ctx, tenantID, graphdb.Node{ID: "s-1", Label: "Requirement", ValidFrom: now})).To(Succeed())
+				before, err := client.GetNode(ctx, tenantID, "s-1")
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = traced.ExecuteQuery(ctx, tenantID, cypher, nil)
+				Expect(err).To(MatchError(graphdb.ErrInvalidCypher))
+				Expect(err.Error()).NotTo(ContainSubstring("crosscodex_"), "the internal graph name must not reach the caller")
+				Expect(err.Error()).NotTo(ContainSubstring("SQLSTATE"))
+
+				Expect(spanExceptionMessages(tp, "graphdb.ExecuteQuery")).To(ContainElement(ContainSubstring("SQLSTATE "+sqlstate)),
+					"operators find PostgreSQL's text on the span")
+				after, err := client.GetNode(ctx, tenantID, "s-1")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(after).To(Equal(before))
+			},
+			Entry("an unknown function (42883)", "RETURN no_such_function(1)", "42883"),
+			Entry("an undefined variable (42703)", "MATCH (n:Requirement) RETURN m", "42703"),
+			Entry("a division by zero (22012)", "RETURN 1 / 0", "22012"),
+		)
+
 		It("substitutes a parameter value containing a single quote", func() {
 			now := time.Now().UTC().Truncate(time.Microsecond)
 			Expect(client.CreateNode(ctx, tenantID, graphdb.Node{
@@ -1319,19 +1399,3 @@ var _ = Describe("AGE missing-graph error", func() {
 			"AGE must report the untruncated 63-byte graph name, and the span must keep it for operators")
 	})
 })
-
-// spanExceptionMessages returns the exception.message of every error event
-// recorded on the spans named name.
-func spanExceptionMessages(tp *telemetrytest.TestProvider, name string) []string {
-	var msgs []string
-	for _, s := range telemetrytest.FindSpans(tp.GetSpans(), name) {
-		for _, ev := range s.Events() {
-			for _, kv := range ev.Attributes {
-				if kv.Key == "exception.message" {
-					msgs = append(msgs, kv.Value.AsString())
-				}
-			}
-		}
-	}
-	return msgs
-}

@@ -168,6 +168,9 @@ var _ = Describe("RPC error messages", func() {
 		},
 		Entry("not found", fmt.Errorf("get node: %w", graphdb.ErrNodeNotFound), connect.CodeNotFound),
 		Entry("invalid argument", fmt.Errorf("label %q: %w", "bad label", graphdb.ErrInvalidCypher), connect.CodeInvalidArgument),
+		Entry("invalid argument for a query syntax error, as agedriver words it",
+			fmt.Errorf("execute query: %w: the query has a syntax error and was not run. Check it against the openCypher that Apache AGE supports, correct it, and send it again", graphdb.ErrInvalidCypher),
+			connect.CodeInvalidArgument),
 		Entry("unsupported", fmt.Errorf("execute query: %w", graphdb.ErrNotSupported), connect.CodeUnimplemented),
 	)
 

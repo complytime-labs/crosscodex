@@ -709,6 +709,42 @@ var _ = Describe("Verify", Ordered, func() {
 			_, err = trusted.Verify(ctx, unsigned)
 			Expect(err).To(MatchError(attestation.ErrUntrustedKey))
 		})
+
+		Context("for a layout", func() {
+			layoutOpts := attestation.LayoutOptions{
+				Steps:     []attestation.Step{{Name: "ingest", Command: []string{"ingest"}, Threshold: 1}},
+				ExpiresIn: time.Hour,
+			}
+
+			It("returns ErrUntrustedKey, still wrapping ErrVerificationFailed, for a layout signed by another key", func() {
+				ctx := context.Background()
+				layout, err := other.CreateLayout(ctx, layoutOpts)
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = trusted.VerifyLayout(ctx, layout.Raw)
+				Expect(err).To(MatchError(attestation.ErrUntrustedKey))
+				Expect(err).To(MatchError(attestation.ErrVerificationFailed))
+			})
+
+			It("does not return ErrUntrustedKey for a layout the trusted key signed that was altered", func() {
+				ctx := context.Background()
+				layout, err := trusted.CreateLayout(ctx, layoutOpts)
+				Expect(err).NotTo(HaveOccurred())
+
+				var env map[string]any
+				Expect(json.Unmarshal(layout.Raw, &env)).To(Succeed())
+				payload, err := base64.StdEncoding.DecodeString(env["payload"].(string))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(payload)).To(ContainSubstring("ingest"))
+				env["payload"] = base64.StdEncoding.EncodeToString([]byte(strings.Replace(string(payload), "ingest", "inject", 1)))
+				altered, err := json.Marshal(env)
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = trusted.VerifyLayout(ctx, altered)
+				Expect(err).To(MatchError(attestation.ErrVerificationFailed))
+				Expect(err).NotTo(MatchError(attestation.ErrUntrustedKey))
+			})
+		})
 	})
 
 	It("returns correct VerifiedLink fields", func() {

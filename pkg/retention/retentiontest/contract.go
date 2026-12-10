@@ -49,14 +49,17 @@ var contractNow = time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
 //     (db.ErrTenantRequired) and leaves the store unchanged;
 //   - row-level security: List and Active show the caller's holds and global
 //     ones, never another tenant's; Create refuses a hold for another tenant
-//     or for no tenant; Release by another tenant is a silent no-op;
+//     or for no tenant; Release by another tenant fails like an unknown name;
 //   - Create: returns the stored hold with a store-assigned ID and CreatedAt
 //     and no release data, ignoring caller-supplied values for those; refuses
-//     a name that has an unreleased hold, even in another tenant; accepts it
-//     again once released;
-//   - Release: marks the hold released by the caller; unknown names and
-//     already released holds are silent no-ops that keep the first release;
-//     a visible global hold cannot be released and stays active;
+//     a name that has an unreleased hold of the same tenant with
+//     retention.ErrHoldNameInUse; accepts it again once released; accepts a
+//     name another tenant's or a global hold has (names are unique per
+//     tenant, so one tenant can neither learn nor block another's names);
+//   - Release: marks the caller's own hold released by the caller, never
+//     another tenant's or a global hold of the same name; unknown names,
+//     already released holds, other tenants' holds and names only a global
+//     hold has fail with retention.ErrHoldNotFound and change nothing;
 //   - List and Active: List keeps released and expired holds, Active drops
 //     them (a hold expiring exactly at now is expired); both order newest
 //     CreatedAt first.
@@ -222,18 +225,33 @@ func HoldStoreContract(setup HoldStoreSetup) {
 				ginkgo.Entry("no tenant (a global hold)", func() retention.HoldScope { return retention.HoldScope{} }),
 			)
 
-			ginkgo.It("refuses a name that has an unreleased hold, in the same or another tenant, and stores nothing new", func() {
+			ginkgo.It("refuses a name that has an unreleased hold of the same tenant, and stores nothing new", func() {
 				first := createA("dup")
 				_, err := env.Store.Create(ctxA, retention.Hold{Name: nameOf("dup"), Scope: scopeA, CreatedBy: "alice"})
-				gomega.Expect(err).To(gomega.HaveOccurred())
-				_, err = env.Store.Create(ctxB, retention.Hold{Name: nameOf("dup"), Scope: scopeB, CreatedBy: "bob"})
-				gomega.Expect(err).To(gomega.HaveOccurred())
+				gomega.Expect(err).To(gomega.MatchError(retention.ErrHoldNameInUse))
+				listed := listA()
+				gomega.Expect(listed).To(gomega.HaveLen(1))
+				gomega.Expect(listed[0].ID).To(gomega.Equal(first.ID))
+			})
+
+			ginkgo.It("lets two tenants each hold the same name, each seeing only its own", func() {
+				first := createA("shared")
+				second, err := env.Store.Create(ctxB, retention.Hold{Name: nameOf("shared"), Scope: scopeB, CreatedBy: "bob"})
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(second.ID).NotTo(gomega.Equal(first.ID))
 				listed := listA()
 				gomega.Expect(listed).To(gomega.HaveLen(1))
 				gomega.Expect(listed[0].ID).To(gomega.Equal(first.ID))
 				got, err := env.Store.List(ctxB)
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
-				gomega.Expect(ownHolds(got)).To(gomega.BeEmpty())
+				gomega.Expect(ownHolds(got)).To(gomega.HaveLen(1))
+				gomega.Expect(ownHolds(got)[0].ID).To(gomega.Equal(second.ID))
+			})
+
+			ginkgo.It("accepts a name a global hold has", func() {
+				seedA("platform", func(h *retention.Hold) { h.Scope = globalScope })
+				createA("platform")
+				gomega.Expect(ownNames(activeA())).To(gomega.Equal([]string{"platform", "platform"}))
 			})
 
 			ginkgo.It("accepts a name again once its earlier hold is released", func() {
@@ -258,17 +276,17 @@ func HoldStoreContract(setup HoldStoreSetup) {
 				gomega.Expect(activeA()).To(gomega.BeEmpty())
 			})
 
-			ginkgo.It("is a silent no-op for an unknown name", func() {
+			ginkgo.It("fails with ErrHoldNotFound for an unknown name, changing nothing", func() {
 				createA("legal")
-				gomega.Expect(env.Store.Release(ctxA, nameOf("nope"), "bob")).To(gomega.Succeed())
+				gomega.Expect(env.Store.Release(ctxA, nameOf("nope"), "bob")).To(gomega.MatchError(retention.ErrHoldNotFound))
 				gomega.Expect(ownNames(activeA())).To(gomega.Equal([]string{"legal"}))
 			})
 
-			ginkgo.It("is idempotent and keeps the first release's data", func() {
+			ginkgo.It("fails with ErrHoldNotFound for an already released hold and keeps the first release's data", func() {
 				createA("legal")
 				gomega.Expect(env.Store.Release(ctxA, nameOf("legal"), "bob")).To(gomega.Succeed())
 				first := listA()
-				gomega.Expect(env.Store.Release(ctxA, nameOf("legal"), "carol")).To(gomega.Succeed())
+				gomega.Expect(env.Store.Release(ctxA, nameOf("legal"), "carol")).To(gomega.MatchError(retention.ErrHoldNotFound))
 				second := listA()
 				gomega.Expect(second).To(gomega.HaveLen(1))
 				gomega.Expect(second[0].ReleasedBy).To(gomega.Equal("bob"))
@@ -276,20 +294,43 @@ func HoldStoreContract(setup HoldStoreSetup) {
 				gomega.Expect(*second[0].ReleasedAt).To(gomega.BeTemporally("==", *first[0].ReleasedAt))
 			})
 
-			ginkgo.It("is a silent no-op for another tenant's hold, which stays active", func() {
+			ginkgo.It("fails with ErrHoldNotFound for another tenant's hold, which stays active", func() {
 				createA("legal")
-				gomega.Expect(env.Store.Release(ctxB, nameOf("legal"), "mallory")).To(gomega.Succeed())
+				gomega.Expect(env.Store.Release(ctxB, nameOf("legal"), "mallory")).To(gomega.MatchError(retention.ErrHoldNotFound))
 				active := activeA()
 				gomega.Expect(ownNames(active)).To(gomega.Equal([]string{"legal"}))
 				gomega.Expect(active[0].ReleasedBy).To(gomega.BeEmpty())
 			})
 
-			ginkgo.It("cannot release a visible global hold, which stays active", func() {
+			ginkgo.It("releases only the caller's hold when another tenant has one of the same name", func() {
+				createA("shared")
+				_, err := env.Store.Create(ctxB, retention.Hold{Name: nameOf("shared"), Scope: scopeB, CreatedBy: "bob"})
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(env.Store.Release(ctxB, nameOf("shared"), "bob")).To(gomega.Succeed())
+				active := activeA()
+				gomega.Expect(ownNames(active)).To(gomega.Equal([]string{"shared"}))
+				gomega.Expect(active[0].ReleasedBy).To(gomega.BeEmpty())
+				got, err := env.Store.Active(ctxB, contractNow)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(ownHolds(got)).To(gomega.BeEmpty())
+			})
+
+			ginkgo.It("fails with ErrHoldNotFound for a name only a visible global hold has, which stays active", func() {
 				seedA("platform", func(h *retention.Hold) { h.Scope = globalScope })
-				gomega.Expect(env.Store.Release(ctxA, nameOf("platform"), "bob")).To(gomega.HaveOccurred())
+				gomega.Expect(env.Store.Release(ctxA, nameOf("platform"), "bob")).To(gomega.MatchError(retention.ErrHoldNotFound))
 				active := activeA()
 				gomega.Expect(ownNames(active)).To(gomega.Equal([]string{"platform"}))
 				gomega.Expect(active[0].ReleasedAt).To(gomega.BeNil())
+			})
+
+			ginkgo.It("releases the caller's hold and leaves a global hold of the same name active", func() {
+				seedA("platform", func(h *retention.Hold) { h.Scope = globalScope })
+				own := createA("platform")
+				gomega.Expect(env.Store.Release(ctxA, nameOf("platform"), "bob")).To(gomega.Succeed())
+				active := activeA()
+				gomega.Expect(active).To(gomega.HaveLen(1))
+				gomega.Expect(active[0].Scope.TenantID).To(gomega.BeEmpty())
+				gomega.Expect(active[0].ID).NotTo(gomega.Equal(own.ID))
 			})
 		})
 

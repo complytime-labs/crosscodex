@@ -19,6 +19,14 @@ var (
 	// have reached a stream; a caller that cannot lose it must retry or fail.
 	ErrNotStored = errors.New("message not stored")
 
+	// ErrNotConfirmed indicates PublishConfirmed's message left this process
+	// but the server did not confirm receiving it within the publish ack
+	// timeout, or the timeout is misconfigured (then nothing was sent, and
+	// the error also wraps ErrPublishFailed). An unconfirmed message may be
+	// lost or may still arrive, for example after a reconnect, so a caller
+	// that publishes it again must tolerate a duplicate.
+	ErrNotConfirmed = errors.New("message receipt not confirmed by the NATS server")
+
 	// ErrSubscribeFailed indicates subscription creation failed.
 	ErrSubscribeFailed = errors.New("failed to create subscription")
 

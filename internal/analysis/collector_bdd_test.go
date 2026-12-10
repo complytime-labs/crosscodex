@@ -853,17 +853,48 @@ var _ = Describe("NATSCollector", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(observer.snapshot()).To(Equal(want))
 		},
-		Entry("a success", nil, []string{""}, observedProgress{succeeded: 1}),
-		Entry("a retry, then a success", nil, []string{"worker error", ""}, observedProgress{succeeded: 1, retried: 1}),
+		Entry("a success", nil, []string{""}, observedProgress{succeeded: 1, results: 1}),
+		Entry("a retry, then a success", nil, []string{"worker error", ""}, observedProgress{succeeded: 1, retried: 1, results: 2}),
 		Entry("a retry, then a failure with retries exhausted", nil, []string{"worker error", "worker error"},
-			observedProgress{failed: 1, retried: 1}),
+			observedProgress{failed: 1, retried: 1, results: 2}),
 		Entry("a retry whose redispatch fails", errors.New("bus down"), []string{"worker error"},
-			observedProgress{failed: 1, retried: 1}),
+			observedProgress{failed: 1, retried: 1, results: 1}),
 	)
+
+	It("reports every worker result on its subject and every worker progress tick, its own or another's, to the observer", func() {
+		observer := &recordingObserver{}
+		req := analysis.CollectRequest{
+			TaskType:       natsbus.TaskClassify,
+			JobID:          "job-1",
+			ExpectedIDs:    []string{"t-1"},
+			Tasks:          []analyzer.Task{{TaskID: "t-1", TaskType: "classify", Payload: &structpb.Struct{}}},
+			Timeout:        time.Second,
+			StageTimeout:   time.Hour,
+			SuccessTimeout: time.Hour,
+			MaxRetries:     1,
+			Backoff:        time.Millisecond,
+			Dispatcher:     fakeDisp,
+			Progress:       observer,
+		}
+		handle, err := collector.PrepareCollect(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		for range 3 {
+			Expect(fakeNATS.Deliver(&natsbus.Message{Subject: natsbus.WorkerProgressSubject})).To(Succeed())
+		}
+		payload, err := structpb.NewStruct(map[string]any{"result": "ok"})
+		Expect(err).NotTo(HaveOccurred())
+		deliverResult(fakeNATS, "t-other", payload, "")
+		deliverResult(fakeNATS, "t-1", payload, "")
+
+		_, err = collector.AwaitResults(ctx, handle)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(observer.snapshot()).To(Equal(observedProgress{succeeded: 1, results: 2, ticks: 3}),
+			"a result for a task the collection does not expect still came from a worker")
+	})
 })
 
 // observedProgress counts the calls a recordingObserver received.
-type observedProgress struct{ succeeded, failed, retried int }
+type observedProgress struct{ succeeded, failed, retried, results, ticks int }
 
 // recordingObserver is an analysis.ProgressObserver that counts its calls.
 type recordingObserver struct {
@@ -874,6 +905,8 @@ type recordingObserver struct {
 func (o *recordingObserver) TaskSucceeded() { o.mu.Lock(); o.got.succeeded++; o.mu.Unlock() }
 func (o *recordingObserver) TaskFailed()    { o.mu.Lock(); o.got.failed++; o.mu.Unlock() }
 func (o *recordingObserver) TaskRetried()   { o.mu.Lock(); o.got.retried++; o.mu.Unlock() }
+func (o *recordingObserver) WorkerResult()  { o.mu.Lock(); o.got.results++; o.mu.Unlock() }
+func (o *recordingObserver) WorkerTick()    { o.mu.Lock(); o.got.ticks++; o.mu.Unlock() }
 
 func (o *recordingObserver) snapshot() observedProgress {
 	o.mu.Lock()

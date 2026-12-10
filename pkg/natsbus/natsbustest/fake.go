@@ -28,14 +28,16 @@ var (
 	_ natsbus.Subscription = (*Sub)(nil)
 )
 
-// Publication is one message accepted by Publish, PublishWithHeaders or
-// PublishDurable. Headers is nil when the call carried none (Publish, or a nil
-// map). Durable is true only for PublishDurable.
+// Publication is one message accepted by Publish, PublishWithHeaders,
+// PublishConfirmed or PublishDurable. Headers is nil when the call carried
+// none (Publish, or a nil map). Durable is true only for PublishDurable,
+// Confirmed only for PublishConfirmed.
 type Publication struct {
-	Subject string
-	Data    []byte
-	Headers map[string][]string
-	Durable bool
+	Subject   string
+	Data      []byte
+	Headers   map[string][]string
+	Durable   bool
+	Confirmed bool
 }
 
 func clonePublication(p Publication) Publication {
@@ -54,8 +56,8 @@ func clonePublication(p Publication) Publication {
 // boundary before any Func runs, without recording the call: every method but
 // Close returns natsbus.ErrConnectionClosed after Close, and Publish and
 // PublishWithHeaders return the tenant error when the context carries no
-// tenant (PublishDurable included). PublishWorkerProgress needs no tenant, like the real client.
-// Publish, PublishWithHeaders, PublishDurable and PublishWorkerProgress record and return nil;
+// tenant (PublishConfirmed and PublishDurable included). PublishWorkerProgress needs no tenant, like the real client.
+// Publish, PublishWithHeaders, PublishConfirmed, PublishDurable and PublishWorkerProgress record and return nil;
 // Subscribe, QueueSubscribe, SubscribeWorkerProgress and ConsumeDurable record
 // a Sub and return it, unless their Func decides otherwise; Close returns nil.
 // Unset CreateStreamFunc, DeleteStreamFunc, AuditStreamRetentionFunc,
@@ -69,6 +71,10 @@ type Fake struct {
 	// PublishWithHeadersFunc, if set, alone decides what PublishWithHeaders
 	// returns. Every accepted publish is recorded in Published.
 	PublishWithHeadersFunc func(ctx context.Context, subject string, data []byte, headers map[string][]string) error
+	// PublishConfirmedFunc, if set, alone decides what PublishConfirmed
+	// returns. Every accepted publish is recorded in Published with
+	// Confirmed true. Script an ErrNotConfirmed failure through it.
+	PublishConfirmedFunc func(ctx context.Context, subject string, data []byte, headers map[string][]string) error
 	// PublishDurableFunc, if set, alone decides what PublishDurable returns.
 	// Every accepted publish is recorded in Published with Durable true.
 	PublishDurableFunc func(ctx context.Context, subject string, data []byte, headers map[string][]string) error
@@ -128,14 +134,14 @@ func (f *Fake) checkOpen(wrap string) error {
 
 // publish applies the real client's closed and tenant checks, records the
 // publication, and reports whether it was accepted.
-func (f *Fake) publish(ctx context.Context, subject string, data []byte, headers map[string][]string, durable bool) error {
-	if err := f.checkOpen("publish to " + subject); err != nil {
+func (f *Fake) publish(ctx context.Context, pub Publication) error {
+	if err := f.checkOpen("publish to " + pub.Subject); err != nil {
 		return err
 	}
 	if _, err := tenant.FromContext(ctx); err != nil {
-		return fmt.Errorf("publish to %s: tenant required: %w", subject, err)
+		return fmt.Errorf("publish to %s: tenant required: %w", pub.Subject, err)
 	}
-	pub := clonePublication(Publication{Subject: subject, Data: data, Headers: headers, Durable: durable})
+	pub = clonePublication(pub)
 	f.mu.Lock()
 	f.published = append(f.published, pub)
 	f.mu.Unlock()
@@ -145,7 +151,7 @@ func (f *Fake) publish(ctx context.Context, subject string, data []byte, headers
 // Publish validates and records the message, then returns what PublishFunc
 // decides, or nil when it is unset.
 func (f *Fake) Publish(ctx context.Context, subject string, data []byte) error {
-	if err := f.publish(ctx, subject, data, nil, false); err != nil {
+	if err := f.publish(ctx, Publication{Subject: subject, Data: data}); err != nil {
 		return err
 	}
 	if f.PublishFunc != nil {
@@ -158,11 +164,25 @@ func (f *Fake) Publish(ctx context.Context, subject string, data []byte) error {
 // PublishWithHeadersFunc decides, or nil when it is unset. Fake does not add
 // provenance headers.
 func (f *Fake) PublishWithHeaders(ctx context.Context, subject string, data []byte, headers map[string][]string) error {
-	if err := f.publish(ctx, subject, data, headers, false); err != nil {
+	if err := f.publish(ctx, Publication{Subject: subject, Data: data, Headers: headers}); err != nil {
 		return err
 	}
 	if f.PublishWithHeadersFunc != nil {
 		return f.PublishWithHeadersFunc(ctx, subject, data, headers)
+	}
+	return nil
+}
+
+// PublishConfirmed validates and records the message with Confirmed set,
+// then returns what PublishConfirmedFunc decides, or nil when it is unset.
+// Fake does not add provenance headers. Like the real client, a call
+// PublishConfirmedFunc fails was still published, so it stays recorded.
+func (f *Fake) PublishConfirmed(ctx context.Context, subject string, data []byte, headers map[string][]string) error {
+	if err := f.publish(ctx, Publication{Subject: subject, Data: data, Headers: headers, Confirmed: true}); err != nil {
+		return err
+	}
+	if f.PublishConfirmedFunc != nil {
+		return f.PublishConfirmedFunc(ctx, subject, data, headers)
 	}
 	return nil
 }
@@ -172,7 +192,7 @@ func (f *Fake) PublishWithHeaders(ctx context.Context, subject string, data []by
 // not add provenance headers. Script an ErrNotStored failure through
 // PublishDurableFunc.
 func (f *Fake) PublishDurable(ctx context.Context, subject string, data []byte, headers map[string][]string) error {
-	if err := f.publish(ctx, subject, data, headers, true); err != nil {
+	if err := f.publish(ctx, Publication{Subject: subject, Data: data, Headers: headers, Durable: true}); err != nil {
 		return err
 	}
 	if f.PublishDurableFunc != nil {
@@ -182,7 +202,7 @@ func (f *Fake) PublishDurable(ctx context.Context, subject string, data []byte, 
 }
 
 // Published returns every accepted publication from Publish,
-// PublishWithHeaders, PublishDurable and PublishWorkerProgress, in call order. The publications are deep copies, so a
+// PublishWithHeaders, PublishConfirmed, PublishDurable and PublishWorkerProgress, in call order. The publications are deep copies, so a
 // caller mutating one does not alter the record.
 func (f *Fake) Published() []Publication {
 	f.mu.Lock()

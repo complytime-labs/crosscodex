@@ -62,6 +62,21 @@ func WithTelemetry(tp trace.TracerProvider, mp metric.MeterProvider) Option {
 			if err != nil {
 				slog.Warn("failed to create abandoned collections gauge", "error", err)
 			}
+			w.queuedTasksGauge, err = meter.Int64Gauge(
+				"worker.queue.tasks",
+				metric.WithDescription("Tasks the worker has received and not yet started"),
+			)
+			if err != nil {
+				slog.Warn("failed to create queued tasks gauge", "error", err)
+			}
+			w.queuedBytesGauge, err = meter.Int64Gauge(
+				"worker.queue.bytes",
+				metric.WithDescription("Message bytes of the tasks the worker has received and not yet started (bounded by worker.max_queued_bytes)"),
+				metric.WithUnit("By"),
+			)
+			if err != nil {
+				slog.Warn("failed to create queued bytes gauge", "error", err)
+			}
 		}
 	}
 }

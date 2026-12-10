@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"connectrpc.com/connect"
@@ -51,8 +52,8 @@ func (s *Service) GetJob(ctx context.Context, req *connect.Request[pb.GetJobRequ
 	}
 
 	if !authn.IsAdmin(*identity) && resp.Msg.GetJob().GetAudit().GetCreatedBy() != identity.Subject {
-		s.recordMetrics(ctx, "GetJob", start, connect.CodePermissionDenied)
-		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("not the job owner"))
+		s.recordMetrics(ctx, "GetJob", start, connect.CodeNotFound)
+		return nil, connect.NewError(connect.CodeNotFound, JobNotFoundError(req.Msg.GetJobId()))
 	}
 
 	if includeSummaries {
@@ -190,9 +191,17 @@ func (s *Service) RetryJob(ctx context.Context, req *connect.Request[pb.RetryJob
 	return resp, nil
 }
 
-// authorizeJobOwner refuses, with PermissionDenied, a caller other than an
-// admin who did not create jobID, looking the job up in the caller's tenant.
-// method names the RPC for errors and metrics.
+// JobNotFoundError is the NotFound error for a job the caller cannot see. It
+// is the same for a missing job, another tenant's job and, for a caller that
+// is not an admin, another user's job, so it reveals none of them.
+func JobNotFoundError(jobID string) error {
+	return fmt.Errorf("job %q not found for this tenant. Check the job ID that \"crosscodex run start\" printed when the job was submitted", jobID)
+}
+
+// authorizeJobOwner refuses a caller other than an admin who did not create
+// jobID, looking the job up in the caller's tenant. The refusal is the
+// NotFound of a missing job (JobNotFoundError). method names the RPC for
+// errors and metrics.
 func (s *Service) authorizeJobOwner(ctx context.Context, method string, start time.Time, identity *authn.Identity, tc *pb.TenantContext, jobID string) error {
 	if authn.IsAdmin(*identity) {
 		return nil
@@ -210,8 +219,8 @@ func (s *Service) authorizeJobOwner(ctx context.Context, method string, start ti
 		return connect.NewError(connect.CodeInternal, errors.New("backend returned nil job"))
 	}
 	if getResp.Msg.GetJob().GetAudit().GetCreatedBy() != identity.Subject {
-		s.recordMetrics(ctx, method, start, connect.CodePermissionDenied)
-		return connect.NewError(connect.CodePermissionDenied, errors.New("not the job owner"))
+		s.recordMetrics(ctx, method, start, connect.CodeNotFound)
+		return connect.NewError(connect.CodeNotFound, JobNotFoundError(jobID))
 	}
 	return nil
 }

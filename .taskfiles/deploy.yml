@@ -160,6 +160,17 @@ vars:
   # list, loaded in order: deploy:local appends the ingestion overlays
   # (LOCAL_INGESTION_OVERLAYS) to the offline one.
   COMPOSE_OVERLAY: '{{.COMPOSE_OVERLAY | default ""}}'
+  # REPLACE_PKI=1 lets certs:generate replace an existing PKI that fails
+  # verification (expiring, damaged, an older layout). Anything else, the
+  # default, refuses and says what a replacement loses: a new CA voids every
+  # client certificate issued from the old one. The attestation keypair is
+  # kept either way while it is valid. The ephemeral smoke stack sets it.
+  REPLACE_PKI: '{{.REPLACE_PKI | default ""}}'
+  # Retention purges and catalog retire on the local stack (RETENTION, the CLI
+  # var or env): 0 (default) leaves them off, 1 loads compose.retention.yaml
+  # with a generated purge_user DSN. Off by default because
+  # `crosscodex admin retention scan` purges unless given --dry-run.
+  LOCAL_RETENTION: '{{.RETENTION | default "0"}}'
 
 tasks:
   build:
@@ -240,16 +251,18 @@ tasks:
     desc: Generate the host-side TLS PKI + attestation keys (skipped when the on-disk material is valid)
     cmds:
       # Locks, re-verifies, and atomically replaces CERTS_DIR only if needed,
-      # so runs racing past the status check below don't both regenerate.
-      - go run {{.ROOT_DIR}}/deploy/certgen/gen.go {{.CERTS_DIR}}
+      # so runs racing past the status check below don't both regenerate. An
+      # existing set is replaced only with REPLACE_PKI=1; without it the
+      # generator exits 1 and changes nothing. It refuses either way while
+      # CERTS_DIR holds a file it does not manage.
+      - go run {{.ROOT_DIR}}/deploy/certgen/gen.go {{if eq .REPLACE_PKI "1"}}--replace {{end}}{{.CERTS_DIR}}
     status:
-      # Regenerate when anything is missing, mismatched, lacks a compose SAN
-      # (e.g. sets predating praxis), or expires within a day. A full regen
-      # mints a new CA, client cert and attestation key, changing the
-      # fingerprint and forcing certs:load to reload every volume. A set in
-      # the shared-server-key layout of earlier releases fails the same way,
-      # so an upgrade regenerates automatically (docs: deploy/README.md,
-      # "Upgrading").
+      # Run the generator when anything is missing, mismatched, lacks a
+      # compose SAN (e.g. sets predating praxis), expires within a day, or is
+      # in the shared-server-key layout of earlier releases. A replacement
+      # mints a new CA and client cert (keeping a valid attestation keypair),
+      # changing the fingerprint and forcing certs:load to reload every
+      # volume (docs: deploy/README.md, "Upgrading").
       - go run {{.ROOT_DIR}}/deploy/certgen/gen.go --verify {{.CERTS_DIR}}
 
   certs:load:
@@ -538,6 +551,9 @@ tasks:
       LLM_GATEWAY: "{{.LLM_GATEWAY}}"
       PRAXIS_MODELS_ENDPOINT: '{{.PRAXIS_MODELS_ENDPOINT | default "false"}}'
       SMOKE_PRAXIS_PORT: "{{.SMOKE_PRAXIS_PORT}}"
+      # The smoke PKI is throwaway (smoke:down deletes it), so a stale one
+      # left by an interrupted run is replaced rather than refused.
+      REPLACE_PKI: "1"
       # Seconds smoke_up.sh waits for the analysis job (it validates the
       # value). Raise it for CPU-only inference: SMOKE_JOB_TIMEOUT=600.
       SMOKE_JOB_TIMEOUT: '{{.SMOKE_JOB_TIMEOUT | default "120"}}'
@@ -603,16 +619,22 @@ tasks:
       - rm -rf {{.SMOKE_CERTS_DIR}}
 
   local:
-    desc: Bring up a persistent, offline stack to try CrossCodex under its own identity (project crosscodex-local, port 50251, PKI in .local/crosscodex/pki), then build the CLI and print how to connect (LOCAL=1 for the fast host-build path; INGESTION=1 adds document ingestion, INGESTION=rustfs also moves object storage to RustFS)
+    desc: >-
+      Bring up a persistent, offline stack to try CrossCodex under its own identity (project crosscodex-local, port 50251, PKI in .local/crosscodex/pki),
+      then build the CLI and print how to connect (LOCAL=1 for the fast host-build path; INGESTION=1 adds document ingestion, INGESTION=rustfs also
+      moves object storage to RustFS; RETENTION=1 enables retention purges and catalog retire; REPLACE_PKI=1 accepts replacing a PKI that fails verification)
     vars:
       LLM_GATEWAY: "{{.LOCAL_LLM_GATEWAY}}"
       INGESTION: "{{.LOCAL_INGESTION}}"
+      RETENTION: "{{.LOCAL_RETENTION}}"
     requires:
       vars:
         - name: LLM_GATEWAY
           enum: [litellm]
         - name: INGESTION
           enum: ["0", "1", rustfs]
+        - name: RETENTION
+          enum: ["0", "1"]
     # Checked before cmds, so nothing is built or started without deploy/.env;
     # same message as deploy:up, which local_up.sh's child would otherwise
     # reach only after the provider checks and image builds.
@@ -636,6 +658,11 @@ tasks:
       # Overlays local_up.sh appends to its offline overlay (empty unless
       # INGESTION is 1 or rustfs).
       INGESTION_OVERLAYS: "{{.LOCAL_INGESTION_OVERLAYS}}"
+      # Read by the child `task deploy:up` (certs:generate).
+      REPLACE_PKI: "{{.REPLACE_PKI}}"
+      # The local stack's own overlays: its daemon drop-in (reviewer mapping)
+      # and, with RETENTION=1, retention.
+      LOCAL_OVERLAYS: '{{.ROOT_DIR}}/deploy/compose.local.yaml{{if eq .RETENTION "1"}} {{.ROOT_DIR}}/deploy/compose.retention.yaml{{end}}'
       # Offline LLM provider knobs, as for smoke:up: the baked-model Ollama
       # container by default, OLLAMA_HOST for an existing Ollama, or
       # OPENAI_COMPAT_HOST for another OpenAI-compatible server.
@@ -649,7 +676,13 @@ tasks:
       OLLAMA_PANEL_MODELS: '{{.OLLAMA_PANEL_MODELS | default ""}}'
       CONTAINER_ENGINE: "{{.CONTAINER_ENGINE}}"
     cmds:
-      - LOCAL="{{.LOCAL}}" COMPOSE_CMD="{{.COMPOSE_CMD}}" bash {{.ROOT_DIR}}/deploy/local_up.sh
+      # local_roles.sh prints the tenant_admin DSN (and, with RETENTION=1, the
+      # purge_user DSN) with passwords generated once into
+      # .local/crosscodex/role-passwords.env, unless the operator set them.
+      - |
+        roles="$(bash {{.ROOT_DIR}}/deploy/local_roles.sh "{{.LOCAL_DIR}}" "{{.RETENTION}}")" || exit 1
+        eval "${roles}"
+        LOCAL="{{.LOCAL}}" COMPOSE_CMD="{{.COMPOSE_CMD}}" bash {{.ROOT_DIR}}/deploy/local_up.sh
       # The host CLI dials the published gateway port over mTLS. Generated API
       # code is gitignored, so a fresh clone needs it before the build.
       # CGO_ENABLED=0 mirrors the release binary, as smoke_up.sh does.
@@ -662,19 +695,48 @@ tasks:
         echo
         echo "  {{.LOCAL_DIR}}/bin/crosscodex --endpoint https://localhost:{{.LOCAL_GATEWAY_PORT}} --tls-ca {{.LOCAL_CERTS_DIR}}/ca.pem --tls-cert {{.LOCAL_CERTS_DIR}}/client.pem --tls-key {{.LOCAL_CERTS_DIR}}/client-key.pem catalog list"
         echo
+        echo "For a reviewer identity (votes, determinations, cleaning decisions): task deploy:local:reviewer REVIEWER=<id>"
         echo "Stop it with 'task deploy:local:down'; its data is kept for the next 'task deploy:local'."
+
+  local:reviewer:
+    desc: >-
+      Give the running deploy:local stack a reviewer (REVIEWER=<id>, lowercase letters and digits; optional BY=<operator> and REASON=<text>
+      for the audit log): issue a reviewer-only client certificate from the stack CA into .local/crosscodex/reviewers, register the reviewer
+      for the stack's tenant, and print the CLI flags. Idempotent; never overwrites an existing reviewer key.
+    vars:
+      # Empty BY makes local_reviewer.sh record the OS user.
+      BY: '{{.BY | default ""}}'
+      REASON: '{{.REASON | default "reviewer for the deploy:local trial stack"}}'
+    requires:
+      vars: [REVIEWER]
+    env:
+      COMPOSE_PROJECT_NAME: "{{.LOCAL_PROJECT}}"
+      CERTS_DIR: "{{.LOCAL_CERTS_DIR}}"
+      OUT_DIR: "{{.LOCAL_DIR}}"
+      GATEWAY_PORT: "{{.LOCAL_GATEWAY_PORT}}"
+      ROOT_DIR: "{{.ROOT_DIR}}"
+      CONTAINER_ENGINE: "{{.CONTAINER_ENGINE}}"
+      REVIEWER: "{{.REVIEWER}}"
+      BY: "{{.BY}}"
+      REASON: "{{.REASON}}"
+    cmds:
+      - bash {{.ROOT_DIR}}/deploy/local_reviewer.sh
 
   local:down:
     desc: >-
       Stop the deploy:local stack, keeping its data volumes and PKI. Pass VOLUMES=1 to drop them: it runs
       deploy:down VOLUMES=1 on the local stack, then removes .local/crosscodex (the PKI and its CA key) only if that succeeded.
-      It always removes the ingestion service; pass INGESTION=rustfs, as for deploy:local, to remove the RustFS services and volume too.
+      It always removes the ingestion service; pass INGESTION=rustfs, as for deploy:local, to remove the RustFS services and volume too,
+      and RETENTION=1 to remove the retention archive volume.
     vars:
       INGESTION: "{{.LOCAL_INGESTION}}"
+      RETENTION: "{{.LOCAL_RETENTION}}"
     requires:
       vars:
         - name: INGESTION
           enum: ["0", "1", rustfs]
+        - name: RETENTION
+          enum: ["0", "1"]
     # Same identity as local, so deploy:down acts on the local stack. The
     # offline overlay lets compose also remove the ollama service it added,
     # and the ingestion overlays the services they add (below);
@@ -690,11 +752,14 @@ tasks:
       # even when INGESTION is not repeated here; it needs no secrets.
       # compose.rustfs.yaml only with INGESTION=rustfs: it refuses to parse
       # without the RustFS keys.
-      COMPOSE_OVERLAY: '{{.ROOT_DIR}}/deploy/compose.offline.yaml {{.ROOT_DIR}}/deploy/compose.ingestion.yaml{{if eq .INGESTION "rustfs"}} {{.ROOT_DIR}}/deploy/compose.rustfs.yaml{{end}}'
+      # compose.local.yaml always (it needs nothing); compose.retention.yaml
+      # only with RETENTION=1, since it refuses to parse without the purge
+      # DSN, which the cmd below then sets from local_roles.sh.
+      COMPOSE_OVERLAY: '{{.ROOT_DIR}}/deploy/compose.offline.yaml {{.ROOT_DIR}}/deploy/compose.ingestion.yaml {{.ROOT_DIR}}/deploy/compose.local.yaml{{if eq .INGESTION "rustfs"}} {{.ROOT_DIR}}/deploy/compose.rustfs.yaml{{end}}{{if eq .RETENTION "1"}} {{.ROOT_DIR}}/deploy/compose.retention.yaml{{end}}'
       CROSSCODEX_GATEWAY_CONFIG_DIR: "{{.LOCAL_DIR}}"
     cmds:
       # Same podman runtime view as local_up.sh (TMPDIR/STORAGE_DRIVER in a
       # container). Without VOLUMES=1 the data and key volumes survive. With it,
       # the PKI is removed only after the volumes were, so a failed teardown
       # keeps the CA key that matches the volumes still there.
-      - export ROOT_DIR="{{.ROOT_DIR}}" && . {{.ROOT_DIR}}/test/deploy/podman_env.sh && task deploy:down{{if eq .VOLUMES "1"}} VOLUMES=1 && rm -rf "{{.LOCAL_DIR}}"{{end}}
+      - export ROOT_DIR="{{.ROOT_DIR}}" && . {{.ROOT_DIR}}/test/deploy/podman_env.sh{{if eq .RETENTION "1"}} && roles="$(bash {{.ROOT_DIR}}/deploy/local_roles.sh "{{.LOCAL_DIR}}" 1)" && eval "${roles}"{{end}} && task deploy:down{{if eq .VOLUMES "1"}} VOLUMES=1 && rm -rf "{{.LOCAL_DIR}}"{{end}}

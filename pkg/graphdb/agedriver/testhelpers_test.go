@@ -37,3 +37,19 @@ func queryMetrics(tp *telemetrytest.TestProvider, op string) (map[string]int64, 
 	}
 	return byOutcome, latencies
 }
+
+// spanExceptionMessages returns the exception.message of every error event
+// recorded on the spans named name.
+func spanExceptionMessages(tp *telemetrytest.TestProvider, name string) []string {
+	var msgs []string
+	for _, s := range telemetrytest.FindSpans(tp.GetSpans(), name) {
+		for _, ev := range s.Events() {
+			for _, kv := range ev.Attributes {
+				if kv.Key == "exception.message" {
+					msgs = append(msgs, kv.Value.AsString())
+				}
+			}
+		}
+	}
+	return msgs
+}

@@ -1,0 +1,31 @@
+# Retention purges and catalog retire (off unless this file is loaded). Use
+# with the base file and the LLM gateway fragment you run, e.g.
+#   task deploy:up COMPOSE_OVERLAY=compose.retention.yaml
+# (and the same COMPOSE_OVERLAY for deploy:down), or
+#   task deploy:local RETENTION=1
+# Needs CROSSCODEX_DATABASE_PURGE_DSN in .env (deploy/.env.example); deploy:local
+# RETENTION=1 generates it. migrate sets purge_user's password from it, and
+# crosscodexd gets it as database.purge_dsn plus a local archive
+# (retention.config.yaml) in the crosscodex-archive volume.
+#
+# A purge deletes data for good once it is archived: `crosscodex admin
+# retention scan` without --dry-run purges everything past its tier, and
+# `crosscodex catalog retire --yes` removes catalog versions. Procedures:
+# README.md, "Data Retention".
+x-purge-dsn: &purge-dsn
+  CROSSCODEX_DATABASE_PURGE_DSN: ${CROSSCODEX_DATABASE_PURGE_DSN:?CROSSCODEX_DATABASE_PURGE_DSN required by compose.retention.yaml; see deploy/.env.example}
+
+services:
+  migrate:
+    environment:
+      <<: *purge-dsn
+
+  crosscodexd:
+    environment:
+      <<: *purge-dsn
+    volumes:
+      - crosscodex-archive:/var/lib/crosscodex/archive
+      - ./retention.config.yaml:/etc/crosscodex/conf.d/50-retention.yaml:ro
+
+volumes:
+  crosscodex-archive:
