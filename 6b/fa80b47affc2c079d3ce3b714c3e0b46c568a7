@@ -1,0 +1,42 @@
+internal/analysis/progress_bdd_test.go
+  s_f81416f9e7e4f6::t_27515a8ea3f2a5 481-487,489
+  s_f81416f9e7e4f6::t_7d1275f624b84f 213,216,220-224
+  s_f81416f9e7e4f6::t_b49d49b47aa264 225,243
+  s_f81416f9e7e4f6::t_a33fd2adc8f3bb 488
+  s_f81416f9e7e4f6::t_a0046b547d5a49 68-69,76-78,195-212,214-215,217-219,226-242,244,490
+  s_f81416f9e7e4f6::t_85454596461f5c 245,491
+docs/dev/stage-progress.md
+  s_f81416f9e7e4f6::t_b2d91952269f5c 19-27,30-31
+  s_f81416f9e7e4f6::t_78bf0526ded4c1 63
+internal/analysis/progress.go
+  s_f81416f9e7e4f6::t_7d1275f624b84f 20-25,35,42,151,157,295
+internal/pipeline/store_bdd_test.go
+  s_f81416f9e7e4f6::t_d0b8e06b5f9436 811-849,1035-1055
+cmd/crosscodex/run.go
+  s_f81416f9e7e4f6::t_b2d91952269f5c 161-163
+internal/pipeline/store.go
+  s_f81416f9e7e4f6::t_f889d71e353bfc 1229-1235
+  s_f81416f9e7e4f6::t_410561bd8868e7 829-833,841-845,1184-1187,1241
+api/proto/crosscodex/v1/pipeline.proto
+  s_f81416f9e7e4f6::t_b2d91952269f5c 279-281
+README.md
+  s_f81416f9e7e4f6::t_b2d91952269f5c 19-20,738
+internal/pipeline/store_integration_test.go
+  s_f81416f9e7e4f6::t_cf179419798140 698-742
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6bfa80b47affc2c079d3ce3b714c3e0b46c568a7",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
