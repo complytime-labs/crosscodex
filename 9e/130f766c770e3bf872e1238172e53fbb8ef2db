@@ -1,0 +1,29 @@
+test/tooling/deploy-config-copies.venom.yml
+  s_1a8f4c32b15576::t_536766e83c938e 1-14,30-52
+  s_1a8f4c32b15576::t_fe8c55321fcf18 15-29
+deploy/config.yaml
+  s_1a8f4c32b15576::t_62053b8dfbd2a5 75-77
+internal/testcerts/client_bdd_test.go
+  s_1a8f4c32b15576::t_d69280dd04a497 4-6,8-10,21-56,129-148,189-210
+deploy/README.md
+  s_1a8f4c32b15576::t_1902820c0eefc9 352-360,362-365
+  s_1a8f4c32b15576::t_d69280dd04a497 361
+.taskfiles/test.yml
+  s_1a8f4c32b15576::t_ac1e5d09988407 74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9e130f766c770e3bf872e1238172e53fbb8ef2db",
+  "prompts": {},
+  "sessions": {
+    "s_1a8f4c32b15576": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "816c4d46-1777-4284-8b22-ee9a45bea90c",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
