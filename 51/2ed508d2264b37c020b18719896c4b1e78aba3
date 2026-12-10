@@ -1,0 +1,19 @@
+test/tooling/deploy-config-copies.venom.yml
+  s_1a8f4c32b15576::t_fe8c55321fcf18 15-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "512ed508d2264b37c020b18719896c4b1e78aba3",
+  "prompts": {},
+  "sessions": {
+    "s_1a8f4c32b15576": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "816c4d46-1777-4284-8b22-ee9a45bea90c",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
