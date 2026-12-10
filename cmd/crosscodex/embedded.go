@@ -311,13 +311,13 @@ func (b *localPipelineBackend) GetJob(ctx context.Context, req *connectrpc.Reque
 	job, err := b.store.GetJob(ctx, req.Msg.GetJobId())
 	if err != nil {
 		if errors.Is(err, pipeline.ErrNotFound) {
-			return nil, connectrpc.NewError(connectrpc.CodeNotFound, pipeline.JobNotFoundError(req.Msg.GetJobId()))
+			return nil, connectrpc.NewError(connectrpc.CodeNotFound, gateway.JobNotFoundError(req.Msg.GetJobId()))
 		}
 		return nil, connectrpc.NewError(connectrpc.CodeInternal, fmt.Errorf("get job: %w", err))
 	}
 
 	if job.TenantID != tenantID {
-		return nil, connectrpc.NewError(connectrpc.CodeNotFound, pipeline.JobNotFoundError(req.Msg.GetJobId()))
+		return nil, connectrpc.NewError(connectrpc.CodeNotFound, gateway.JobNotFoundError(req.Msg.GetJobId()))
 	}
 
 	stages, err := b.store.GetStages(ctx, req.Msg.GetJobId())

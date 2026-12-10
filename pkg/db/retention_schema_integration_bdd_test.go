@@ -19,8 +19,9 @@ import (
 //  2. As purge_user (member of retention_purge), DELETE of a completed job
 //     succeeds without any SET LOCAL — role membership is engine-enforced.
 //  3. NEGATIVE: app_user cannot escalate via SET ROLE retention_purge.
-//  4. retention_holds table is present and its partial unique index on name
-//     WHERE released_at IS NULL is enforced.
+//  4. retention_holds table is present and its partial unique indexes on
+//     active names are enforced: per tenant, and among
+//     global holds.
 //
 // The suite entry point (RunSpecs) is provided by TestDBIntegrationBDD in
 // db_integration_bdd_test.go; do not add another one here.
@@ -175,6 +176,57 @@ var _ = Describe("Retention Schema", Ordered, func() {
 				`INSERT INTO retention_holds (id, name, created_at, created_by, released_at, released_by)
 				 VALUES (gen_random_uuid(), 'hold-test-alpha', now(), 'test-runner', now(), 'test-runner')`)
 			Expect(err).NotTo(HaveOccurred(), "released hold with same name must bypass the partial unique index")
+		})
+
+		// Active hold names are scoped to the tenant, so one tenant
+		// can neither learn nor block another's names. These run as app_user.
+		Describe("active hold names per tenant", func() {
+			const name = "hold-test-per-tenant"
+			insertAs := func(conn *sql.DB, tenantID string) error {
+				ctx := context.Background()
+				tx, err := conn.BeginTx(ctx, nil)
+				Expect(err).NotTo(HaveOccurred())
+				defer tx.Rollback() //nolint:errcheck
+				_, err = tx.ExecContext(ctx, "SELECT set_config('app.current_tenant', $1, true)", tenantID)
+				Expect(err).NotTo(HaveOccurred())
+				if _, err = tx.ExecContext(ctx,
+					`INSERT INTO retention_holds (name, tenant_id, created_by) VALUES ($1, $2, 'test-runner')`,
+					name, tenantID); err != nil {
+					return err
+				}
+				return tx.Commit()
+			}
+			activeCount := func(tenantID string) int {
+				var n int
+				Expect(suPool.QueryRow(context.Background(),
+					"SELECT count(*) FROM retention_holds WHERE name = $1 AND tenant_id = $2 AND released_at IS NULL",
+					name, tenantID).Scan(&n)).To(Succeed())
+				return n
+			}
+
+			BeforeEach(func() {
+				DeferCleanup(func() {
+					_ = suPool.Exec(context.Background(), "DELETE FROM retention_holds WHERE name = $1", name)
+				})
+			})
+
+			It("lets two tenants each hold an active hold of the same name", func() {
+				conn := appUserConn()
+				Expect(insertAs(conn, "hold-name-alpha")).To(Succeed())
+				Expect(insertAs(conn, "hold-name-bravo")).To(Succeed())
+				Expect(activeCount("hold-name-alpha")).To(Equal(1))
+				Expect(activeCount("hold-name-bravo")).To(Equal(1))
+			})
+
+			It("refuses a second active hold of the same name in one tenant and stores nothing", func() {
+				conn := appUserConn()
+				Expect(insertAs(conn, "hold-name-alpha")).To(Succeed())
+				err := insertAs(conn, "hold-name-alpha")
+				Expect(err).To(HaveOccurred())
+				Expect(db.IsPgErrorCode(err, "23505")).To(BeTrue(), "expected unique_violation (23505), got: %v", err)
+				Expect(err.Error()).To(ContainSubstring("retention_holds_tenant_name_active_uidx"))
+				Expect(activeCount("hold-name-alpha")).To(Equal(1))
+			})
 		})
 	})
 })

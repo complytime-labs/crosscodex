@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	connectrpc "connectrpc.com/connect"
 	pb "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
@@ -132,7 +133,10 @@ var _ = Describe("Admin Commands", func() {
 			}
 			_, _, err := execute(newAdminTestRoot(&cliState{adminClient: stub}), "admin", "retention", "scan")
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("tenant"))
+			Expect(err.Error()).To(ContainSubstring("--tenant is required"))
+			Expect(err.Error()).To(ContainSubstring("the server requires admin requests to name their tenant"))
+			Expect(err.Error()).To(ContainSubstring("pass the tenant your client certificate authenticates"))
+			Expect(stub.scanCalls).To(BeZero(), "no request is sent without a tenant")
 		})
 	})
 
@@ -259,6 +263,14 @@ var _ = Describe("Admin Commands", func() {
 			Expect(stub.releaseReq.GetTenantContext().GetTenantId()).To(Equal("acme"))
 			Expect(stdout).To(ContainSubstring("litigation"))
 			Expect(stdout).To(ContainSubstring("released"))
+		})
+
+		It("reports the server's NotFound and prints no confirmation when no active hold was released", func() {
+			stub := &stubAdminClient{releaseErr: connectrpc.NewError(connectrpc.CodeNotFound, errors.New(`no active hold named "litigation"; nothing was released`))}
+			stdout, _, err := execute(newAdminTestRoot(&cliState{adminClient: stub}), "admin", "hold", "release", "--tenant", "acme", "--name", "litigation")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("nothing was released"))
+			Expect(stdout).NotTo(ContainSubstring("released\n"))
 		})
 	})
 

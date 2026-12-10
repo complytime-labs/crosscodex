@@ -256,6 +256,15 @@ application code.
   `app_user` may only write rows for the current tenant and may **not** create
   global (NULL-tenant) holds. Global holds are a privileged-path concept, never
   created through the tenant-scoped admin API.
+- **Hold names are unique per tenant.** Two partial unique indexes on active
+  holds (in `001_initial_schema`): `(tenant_id, name)` for
+  tenant holds and `(name)` among global holds. A name unique across all
+  tenants (as the baseline once had) let a tenant learn from `AlreadyExists` that another
+  tenant held that name, and block it. `HoldStore.Release` filters on the
+  context tenant, so releasing by name never touches another tenant's hold
+  (RLS hides it anyway) or a global hold of the same name (which the `WITH
+  CHECK` clause would refuse, failing the whole release); a name only a global
+  hold has answers `ErrHoldNotFound`.
 - **`CreateHold` forces the scope tenant.** The admin service overwrites the
   incoming scope's tenant with the resolved caller tenant
   (`internal/admin/service.go`), so a caller cannot plant a hold for another

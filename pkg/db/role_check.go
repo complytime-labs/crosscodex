@@ -45,7 +45,7 @@ func LatestMigrationVersion() (uint, error) {
 
 // CheckSchemaVersion refuses a database whose schema is not at
 // LatestMigrationVersion, whose last migration failed (dirty), or that was
-// created from an earlier edition of the baseline (baselineColumns). The daemon
+// created from an earlier edition of the baseline (baselineColumns, baselineIndexes). The daemon
 // never migrates; `crosscodexd migrate` does, as the schema owner. Call it on
 // the app_user (database.dsn) connection; other restricted roles lack the
 // SELECT grant on schema_migrations.
@@ -89,6 +89,16 @@ func CheckSchemaVersion(ctx context.Context, q RowQueryer) error {
 			return staleBaselineError(version, c.function+"() column "+c.column)
 		}
 	}
+	for _, c := range baselineIndexes {
+		var present bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_indexes
+			WHERE schemaname = 'public' AND tablename = $1 AND indexname = $2)`, c.table, c.index).Scan(&present); err != nil {
+			return fmt.Errorf("cannot check the schema for index %s (%w). Check the database connection, then start crosscodexd again", c.index, err)
+		}
+		if !present {
+			return staleBaselineError(version, "index "+c.index)
+		}
+	}
 	return nil
 }
 
@@ -107,7 +117,7 @@ func staleBaselineError(version int64, what string) error {
 // release). Such a database reports the current version but lacks them, so
 // CheckSchemaVersion looks for each; the daemon would otherwise start and
 // fail at its first write. Add a column here when folding one into the
-// baseline; the list empties once migrations are append-only.
+// baseline (an index: baselineIndexes); the list empties once migrations are append-only.
 var baselineColumns = []struct{ table, column string }{
 	{"jobs", "error_class"},
 	{"job_stages", "cache_attempt"},
@@ -129,6 +139,13 @@ var baselineColumns = []struct{ table, column string }{
 // folded into the baseline the same way.
 var baselineFunctionColumns = []struct{ function, column string }{
 	{"resumable_jobs", "error_class"},
+}
+
+// baselineIndexes are indexes folded into the baseline the same way, where
+// the old edition had a different index (or none) and the database would
+// otherwise keep running with it, silently.
+var baselineIndexes = []struct{ table, index string }{
+	{"retention_holds", "retention_holds_tenant_name_active_uidx"},
 }
 
 // CheckRestrictedRole refuses a connection whose role bypasses row-level

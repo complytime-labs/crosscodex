@@ -2,10 +2,25 @@ package retention
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/complytime-labs/crosscodex/pkg/db"
+	"github.com/complytime-labs/crosscodex/pkg/tenant"
+)
+
+var (
+	// ErrHoldNameInUse is returned by HoldStore.Create when an unreleased hold
+	// of the same tenant already has the name. Names are unique per tenant
+	// among unreleased holds, so another tenant's hold never causes it.
+	ErrHoldNameInUse = errors.New("an unreleased hold with this name already exists")
+	// ErrHoldNotFound is returned by HoldStore.Release when the caller's tenant
+	// has no unreleased hold with the name. A hold that never existed, one
+	// already released, another tenant's hold and a global hold (which no
+	// tenant releases) are indistinguishable.
+	ErrHoldNotFound = errors.New("no unreleased hold with this name")
 )
 
 // HoldScope defines the matching criteria for a legal or compliance hold.
@@ -66,7 +81,12 @@ func (h Hold) Covers(c Candidate) bool {
 
 // HoldStore persists and retrieves retention holds.
 type HoldStore interface {
+	// Create wraps ErrHoldNameInUse when an unreleased hold of the ctx tenant
+	// has the name.
 	Create(ctx context.Context, h Hold) (Hold, error)
+	// Release releases the ctx tenant's unreleased hold with the name, never
+	// another tenant's or a global one, and wraps ErrHoldNotFound when there
+	// is none.
 	Release(ctx context.Context, name, releasedBy string) error
 	List(ctx context.Context) ([]Hold, error)
 	Active(ctx context.Context, now time.Time) ([]Hold, error)
@@ -196,6 +216,11 @@ func (s *pgHoldStore) Create(ctx context.Context, h Hold) (Hold, error) {
 	)
 	created, err := scanHold(row)
 	if err != nil {
+		// SQLSTATE 23505 is the partial unique index on a tenant's unreleased
+		// names (retention_holds_tenant_name_active_uidx).
+		if db.IsPgErrorCode(err, "23505") {
+			return Hold{}, fmt.Errorf("hold store: create: %w", ErrHoldNameInUse)
+		}
 		return Hold{}, fmt.Errorf("hold store: create: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -204,22 +229,35 @@ func (s *pgHoldStore) Create(ctx context.Context, h Hold) (Hold, error) {
 	return created, nil
 }
 
-// Release marks the named active hold as released. It is idempotent when the
-// hold is already released (the WHERE released_at IS NULL predicate excludes it).
-// The update runs inside a tenant-scoped transaction so RLS applies.
+// Release marks the ctx tenant's named active hold as released. A name with
+// no such hold (unknown, already released, another tenant's, which RLS hides,
+// or only a global hold's, which the tenant filter skips) updates no row and
+// returns ErrHoldNotFound. The update runs inside a tenant-scoped transaction
+// so RLS applies; the explicit tenant filter keeps a global hold of the same
+// name out of the update, whose WITH CHECK would otherwise fail it.
 func (s *pgHoldStore) Release(ctx context.Context, name, releasedBy string) error {
+	tenantID, err := tenant.FromContext(ctx)
+	if err != nil {
+		return fmt.Errorf("hold store: begin release: %w", db.ErrTenantRequired)
+	}
 	tx, err := s.conn.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("hold store: begin release: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := tx.Exec(ctx, `
+	var releasedID string
+	err = tx.QueryRow(ctx, `
 		UPDATE public.retention_holds
 		SET released_at = now(), released_by = $2
-		WHERE name = $1 AND released_at IS NULL`,
-		name, releasedBy,
-	); err != nil {
+		WHERE tenant_id = $3 AND name = $1 AND released_at IS NULL
+		RETURNING id`,
+		name, releasedBy, tenantID,
+	).Scan(&releasedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("hold store: release: %w", ErrHoldNotFound)
+	}
+	if err != nil {
 		return fmt.Errorf("hold store: release: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

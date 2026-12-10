@@ -276,6 +276,12 @@ func (s *Service) CreateHold(ctx context.Context, req *connect.Request[pb.Create
 	}
 
 	created, err := s.holds.Create(ctx, h)
+	if errors.Is(err, retention.ErrHoldNameInUse) {
+		return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Errorf(
+			"tenant %q already has an active hold named %q, so nothing was created. "+
+				"Release it first with \"crosscodex admin hold release --tenant %s --name %s\", or choose another name",
+			resolved, h.Name, resolved, h.Name))
+	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("create hold: %w", err))
 	}
@@ -287,7 +293,7 @@ func (s *Service) ReleaseHold(ctx context.Context, req *connect.Request[pb.Relea
 	if err := requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	ctx, _, err := scopeCtx(ctx, req.Msg.GetTenantContext())
+	ctx, resolved, err := scopeCtx(ctx, req.Msg.GetTenantContext())
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +301,15 @@ func (s *Service) ReleaseHold(ctx context.Context, req *connect.Request[pb.Relea
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
 	}
 
-	if err := s.holds.Release(ctx, req.Msg.GetName(), authn.IdentityFromContext(ctx).Subject); err != nil {
+	err = s.holds.Release(ctx, req.Msg.GetName(), authn.IdentityFromContext(ctx).Subject)
+	if errors.Is(err, retention.ErrHoldNotFound) {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf(
+			"tenant %q has no active hold named %q; nothing was released. It may already be released, or the name may be wrong; "+
+				"a global hold, which applies to every tenant, is not released per tenant. "+
+				"\"crosscodex admin hold list --tenant %s\" shows the tenant's holds",
+			resolved, req.Msg.GetName(), resolved))
+	}
+	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("release hold: %w", err))
 	}
 	return connect.NewResponse(&pb.ReleaseHoldResponse{}), nil

@@ -22,7 +22,11 @@ CrossCodex is in early development. All foundational, domain, and service packag
 
 **LLM extraction failures now say what to do.** An import whose LLM extraction failed used to report only `internal gateway error; the server logged the cause under error reference <ref>...` (`unavailable`, `deadline_exceeded` or `internal`). It now keeps the same code and says what happened (a call outlasted `llm.timeout`, the extraction outlasted `catalog.llm_extraction.timeout`, or the model's answer was unusable twice) and what to do, then `Error reference <ref>: give it to an operator if this keeps failing; the server logged the cause under it.` The message no longer names the converted document's storage key. A script that matched the old text should match the code instead.
 
-**Graph queries can no longer write (security fix).** `crosscodex results query` and the graph `Query` and `TemporalQuery` RPCs were documented as read-only, but a query using Cypher `SET`, `REMOVE` or `DELETE` changed the graph and returned success. Such a query is now refused with `permission_denied` (`read-only transaction violation: ...`) and changes nothing, like `CREATE` and `MERGE` already were. A Cypher syntax error now returns `invalid_argument` with a fixed message instead of `internal`. Change graph data through the write RPCs (`CreateNode`, `CreateEdge`, `BulkCreateEdges`, `SupersedeFact`). Changes made through `query` before this release are not undone; they reached only the graph, never the authoritative relational tables it is built from.
+**An admin can act on every job of its tenant.** `run status`, `run cancel`, `run retry`, `results summary`/`export`/`debug`/`candidates`, `prompt render --job` and `crosswalk` answered an admin `NOT_FOUND` for a job another user of the tenant started, although the documented rule was "the job's owner or an admin". They now serve the admin. The same fix reaches the admin calls that read the tenant's jobs: the retention RPCs (`crosscodex admin retention ...` through the gateway) and `catalog retire` saw only the jobs the calling admin had started, so retention skipped other users' expired jobs and retire did not consider other users' jobs of the catalog; they now see every job of the tenant. Another user's job still answers a non-admin `NOT_FOUND`, and the gateway's own owner check now answers the same `NOT_FOUND` as a missing job instead of `PERMISSION_DENIED` ("not the job owner"), so the answer never reveals that the job exists. A script matching `permission_denied` for someone else's job should match `NOT_FOUND`. No schema, proto or config change. Who may call what is now listed in one place: [Roles and job access](#roles-and-job-access).
+
+**Graph queries can no longer write (security fix).** `crosscodex results query` and the graph `Query` and `TemporalQuery` RPCs were documented as read-only, but a query using Cypher `SET`, `REMOVE` or `DELETE` changed the graph and returned success. Such a query is now refused with `permission_denied` (`read-only transaction violation: ...`) and changes nothing, like `CREATE` and `MERGE` already were. A query the caller got wrong now returns `invalid_argument` with a fixed message instead of `internal`: a syntax error, an unknown function, an undefined or repeated variable, an unsupported openCypher feature, a division by zero, or an argument or number a function cannot use. Fix the query and send it again; only failures that are not the query's fault still return `internal`. Change graph data through the write RPCs (`CreateNode`, `CreateEdge`, `BulkCreateEdges`, `SupersedeFact`). Changes made through `query` before this release are not undone; they reached only the graph, never the authoritative relational tables it is built from.
+
+`crosscodex admin hold release` (`ReleaseHold`) now fails with `NOT_FOUND` when no active hold has the name; it used to succeed silently, so a repeated or mistyped release looked like a release. `CreateHold` with the name of an active hold of the same tenant now fails with `ALREADY_EXISTS` (it was `INTERNAL`). Hold names are now unique per tenant instead of across all tenants (a change to the pre-release baseline schema, not a migration: recreate a development database created before it, or the daemon refuses to start and says so): a tenant can no longer learn of, or be blocked by, another tenant's hold name, and `ReleaseHold` releases only the caller's tenant's hold of that name. `retention.HoldStore.Release` returns `ErrHoldNotFound` and `Create` returns `ErrHoldNameInUse` for the same cases. A script that released holds idempotently should treat `NOT_FOUND` as "already released".
 
 `CancelJob` on a job that exists but is not running now returns `FAILED_PRECONDITION` (it was `NOT_FOUND`), with the job's status and, for a failed or cancelled job, `crosscodex run retry <id>`. `NOT_FOUND` now means only that the tenant has no such job, and every pipeline job error names the job ID. A script that matched `not_found: job is not running` should match `FAILED_PRECONDITION`.
 
@@ -734,7 +738,7 @@ crosscodex prompt render --analyzer critique --job <job-id> --source r3/SR-03.01
 - **It shows the current configuration, not the job's.** The prompt templates and analysis settings (statement length bounds) are those of the daemon, or of embedded mode, running now. If they changed since the job ran, the prompt differs from the one the job sent.
 - **Without `--job`** the controls' types and levels are absent, and each framework is the catalog's current name. With `--job` the job's catalogs, the catalog names it recorded and its stored classify result are used, and `--source-catalog` and `--target-catalog` default to the job's.
 - **`critique` reviews one verdict.** Give exactly one of `--job` and `--verdict`. `--job` uses the verdict that job accepted for the pair, and is refused when the job accepted none, or accepted both a relationship and a REQUIRES for it (its critique stage reviewed each with its own prompt, and a render shows one): then use `--verdict` instead of `--job`, naming a relationship type such as `EQUIVALENT` or `REQUIRES`, with the job's justifications as repeatable `--justification`. `--verdict` and `--justification` apply to `critique` only. `--justification` needs `--verdict` and cannot be combined with `--job`.
-- **Access.** Rendering from catalogs alone is open to any user of the tenant, as reading the catalogs is. With `--job` it shows the job's classifications and verdicts, so only the job's owner or an admin may use it; anyone else gets `PermissionDenied`. An unknown job, another tenant's job and an unknown control all answer `NotFound`.
+- **Access.** Rendering from catalogs alone is open to any user of the tenant, as reading the catalogs is. With `--job` it shows the job's classifications and verdicts, so only the job's owner or an admin may use it. Anyone else gets the same `NotFound` as for an unknown job, another tenant's job or an unknown control (see [Roles and job access](#roles-and-job-access)).
 - **`--tenant`** names the tenant to act on. It must be the tenant your client certificate authenticates; by default that tenant is used.
 - **Limits.** IDs are limited to 256 bytes and `--justification` to 64 entries.
 - It works in embedded mode, which renders from the local database. How it works: [docs/dev/prompt-render.md](docs/dev/prompt-render.md).
@@ -1448,6 +1452,36 @@ Every layer enforces tenant isolation independently:
 
 X.509 client certificates are the only way to sign in today. The GSSAPI and SAML authenticators refuse every request.
 
+### Roles and job access
+
+A certificate gets its tenant and roles from `auth.x509_mappings` (see [Key Configuration Examples](#key-configuration-examples)). The roles are `admin` and `reviewer`; neither includes the other. Every mapped certificate of a tenant is a user of that tenant, whatever its roles: today any user may import catalogs and start analysis jobs, and only the calls below that name a role check one. A finer authorization model is planned (#288).
+
+A job belongs to the user who started it. An admin of the tenant may read, cancel and retry every job of the tenant; any other user only its own. Asking about another user's job answers exactly as for a job that does not exist (`NOT_FOUND`), so the answer does not reveal that the job exists. Reviewer calls are the exception: they act on any completed job of the tenant.
+
+| CLI command | RPC | Who may |
+|---|---|---|
+| `catalog import` | `SubmitDocument`, `StreamDocument` | any user of the tenant |
+| `catalog list`, `catalog inspect`, `catalog controls` | `ListCatalogs`, `GetCatalog`, `ListCatalogControls`, `SearchControls`, `GetControl` | any user |
+| `catalog retire` | `RetireCatalogVersion` | `admin` |
+| `run start` | `StartAnalysis` | any user; the job is theirs |
+| `run status` | `GetJob` | the job's owner, or an `admin` |
+| `run cancel` | `CancelJob` | the job's owner, or an `admin` |
+| `run retry` | `RetryJob` | the job's owner, or an `admin` |
+| (no command) | `ListJobs` | an `admin` lists every job of the tenant; anyone else, their own |
+| `results summary`, `results export`, `results debug` | `ListJobMappings` | the job's owner, or an `admin` |
+| `results candidates` | `ListJobCandidates` | the job's owner, or an `admin` |
+| (no command) | `GetControlMappings` | any user; it lists the mappings of the jobs the caller may read |
+| `crosswalk` | `GetCrosswalk` | any user; it draws on the completed jobs the caller may read (`--job` of another user's job finds nothing) |
+| `prompt render` | `RenderPrompt` | any user from catalogs alone; with `--job`, the job's owner or an `admin` |
+| `results review` | `GetReviewQueue` | `reviewer` or `admin`, for any job of the tenant |
+| `results vote` | `SubmitVote` | `reviewer`, for any job of the tenant |
+| `results determine` | `RecordDetermination` | `reviewer` who is an active registered reviewer, for any job of the tenant |
+| `results query` | `QueryGraph` | `admin` |
+| `admin cleaning run` / `findings`, `show` / `decide` | `EdgeCleaningService` | `admin` / `reviewer` or `admin` / active registered `reviewer` |
+| `admin ...` (tenants, certificates, retention, holds) | `AdminService` | `admin` |
+
+The owner rule is enforced twice: the gateway checks the caller before answering, and the `jobs` row-level security policy shows a non-admin only the jobs whose `created_by` is that user (`app.current_user`). For an admin of the tenant `pkg/db` leaves `app.current_user` unset, so the policy confines the admin to its tenant only.
+
 ### FIPS 140 Support
 
 CrossCodex supports dual builds (standard and FIPS) from the same source:
@@ -1584,6 +1618,8 @@ crosscodex admin hold list --tenant acme
 # trail but no longer block purges.
 crosscodex admin hold release --tenant acme --name "litigation-2026-014"
 ```
+
+Hold names are unique among a tenant's active holds: creating a second active hold with a name the tenant already uses fails with `AlreadyExists`. Another tenant's holds never conflict and are never revealed: two tenants may each hold the same name. Releasing touches only your tenant's hold; a name with no active hold of your tenant (never created, already released, another tenant's, or only a global hold's) fails with `NotFound` and `nothing was released`, so a script never mistakes a no-op for a release. `--tenant` is required on every admin command because the server requires admin requests to name their tenant; pass the tenant your client certificate authenticates.
 
 ### Mapping Feedback (`crosscodex results`)
 

@@ -1035,10 +1035,21 @@ CREATE TABLE IF NOT EXISTS public.retention_holds (
     released_by     TEXT        NULL
 );
 
--- Only one active hold per name (released_at IS NULL) is permitted.
-CREATE UNIQUE INDEX IF NOT EXISTS retention_holds_name_active_uidx
+-- Hold names are unique per tenant among active (unreleased) holds. A name
+-- unique across ALL tenants would let a tenant whose create failed with "name
+-- in use" learn that another tenant held that name (a cross-tenant existence
+-- oracle), and let one tenant block another's hold names. Global holds
+-- (tenant_id NULL, created only on a privileged path) keep their own
+-- uniqueness among global holds. A tenant hold and a global hold may share a
+-- name; releasing by name touches only the tenant's own hold
+-- (pkg/retention pgHoldStore.Release filters on tenant_id).
+CREATE UNIQUE INDEX IF NOT EXISTS retention_holds_tenant_name_active_uidx
+    ON public.retention_holds (tenant_id, name)
+    WHERE released_at IS NULL AND tenant_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS retention_holds_global_name_active_uidx
     ON public.retention_holds (name)
-    WHERE released_at IS NULL;
+    WHERE released_at IS NULL AND tenant_id IS NULL;
 
 ALTER TABLE public.retention_holds ENABLE ROW LEVEL SECURITY;
 

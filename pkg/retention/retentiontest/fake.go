@@ -90,8 +90,8 @@ func (f *Fake) Create(ctx context.Context, h retention.Hold) (retention.Hold, er
 		return retention.Hold{}, errors.New("hold store: create: scope tenant is not the context tenant")
 	}
 	for _, existing := range f.holds {
-		if existing.Name == h.Name && existing.ReleasedAt == nil {
-			return retention.Hold{}, errors.New("hold store: create: an unreleased hold has this name")
+		if existing.Name == h.Name && existing.ReleasedAt == nil && existing.Scope.TenantID == tenantID {
+			return retention.Hold{}, fmt.Errorf("hold store: create: %w", retention.ErrHoldNameInUse)
 		}
 	}
 	id := f.nextID()
@@ -119,8 +119,8 @@ func (f *Fake) nextID() string {
 	}
 }
 
-// Release marks the visible unreleased holds named name as released. See the
-// package documentation.
+// Release marks the caller tenant's unreleased hold named name as released.
+// See the package documentation.
 func (f *Fake) Release(ctx context.Context, name, releasedBy string) error {
 	tenantID, err := tenantFor(ctx, "release")
 	if err != nil {
@@ -134,14 +134,12 @@ func (f *Fake) Release(ctx context.Context, name, releasedBy string) error {
 	f.load()
 	var targets []int
 	for i, h := range f.holds {
-		if h.Name != name || h.ReleasedAt != nil || !visible(h, tenantID) {
-			continue
+		if h.Name == name && h.ReleasedAt == nil && h.Scope.TenantID == tenantID {
+			targets = append(targets, i)
 		}
-		if h.Scope.TenantID == "" {
-			// All-or-nothing, like the transaction: nothing is released.
-			return errors.New("hold store: release: hold is global")
-		}
-		targets = append(targets, i)
+	}
+	if len(targets) == 0 {
+		return fmt.Errorf("hold store: release: %w", retention.ErrHoldNotFound)
 	}
 	releasedAt := f.now()
 	for _, i := range targets {

@@ -19,7 +19,7 @@ mappings, so every request carries `job_id`), then read its live edges in both
 stages with `cleaning.Engine.VerdictEdges`. Never follow edge IDs.
 
 Mapping reads (`Store.JobMappings`) run with `tenant.WithoutUser`: the jobs
-policy would otherwise confine them to the job's creator, and reviewers act on
+policy would otherwise confine a non-admin to the jobs it created, and reviewers act on
 other users' jobs. The reviewer or admin role gate is in `Service`, so the read
 is tenant-wide only for those callers.
 

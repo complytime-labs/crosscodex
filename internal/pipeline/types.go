@@ -45,8 +45,9 @@ type Job struct {
 
 // JobCreator returns the created_by of a job created in ctx: the calling
 // user, else tenantID for a system call that carries no user. The jobs RLS
-// policy refuses a row whose created_by differs from a set app.current_user,
-// and the gateway lists a non-admin only the jobs it created.
+// policy refuses a row whose created_by differs from a set app.current_user
+// (pkg/db leaves it unset for an admin of the tenant), and the gateway lists
+// a non-admin only the jobs it created.
 func JobCreator(ctx context.Context, tenantID string) string {
 	if user := tenant.UserFromContext(ctx); user != "" {
 		return user

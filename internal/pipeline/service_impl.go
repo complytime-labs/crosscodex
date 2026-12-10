@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
+	"github.com/complytime-labs/crosscodex/internal/gateway"
 	"github.com/complytime-labs/crosscodex/pkg/jobconfig"
 	"github.com/complytime-labs/crosscodex/pkg/natsbus"
 	"github.com/complytime-labs/crosscodex/pkg/telemetry"
@@ -219,7 +220,7 @@ func (s *Service) GetJob(ctx context.Context, req *connect.Request[pb.GetJobRequ
 	job, err := s.store.GetJob(ctx, req.Msg.JobId)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, JobNotFoundError(req.Msg.JobId))
+			return nil, connect.NewError(connect.CodeNotFound, gateway.JobNotFoundError(req.Msg.JobId))
 		}
 		span.RecordError(err)
 		span.SetStatus(otelcodes.Error, err.Error())
@@ -349,7 +350,7 @@ func (s *Service) CancelJob(ctx context.Context, req *connect.Request[pb.CancelJ
 	job, err := s.store.GetJob(ctx, req.Msg.JobId)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, JobNotFoundError(req.Msg.JobId))
+			return nil, connect.NewError(connect.CodeNotFound, gateway.JobNotFoundError(req.Msg.JobId))
 		}
 		span.RecordError(err)
 		span.SetStatus(otelcodes.Error, err.Error())
@@ -388,12 +389,6 @@ func (s *Service) CancelJob(ctx context.Context, req *connect.Request[pb.CancelJ
 	}), nil
 }
 
-// JobNotFoundError is the NotFound error for a job the tenant cannot see. It
-// is the same for a missing job and another tenant's, so it reveals neither.
-func JobNotFoundError(jobID string) error {
-	return fmt.Errorf("job %q not found for this tenant. Check the job ID that \"crosscodex run start\" printed when the job was submitted", jobID)
-}
-
 // notRunningError explains why a stored job that is not running cannot be
 // cancelled: there is nothing to cancel, and a failed or cancelled job can be
 // retried.
@@ -424,7 +419,7 @@ func (s *Service) RetryJob(ctx context.Context, req *connect.Request[pb.RetryJob
 	job, err := s.store.GetJob(ctx, req.Msg.JobId)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, JobNotFoundError(req.Msg.JobId))
+			return nil, connect.NewError(connect.CodeNotFound, gateway.JobNotFoundError(req.Msg.JobId))
 		}
 		span.RecordError(err)
 		span.SetStatus(otelcodes.Error, err.Error())

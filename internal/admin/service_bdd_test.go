@@ -298,6 +298,68 @@ var _ = Describe("Admin retention RPCs RBAC", func() {
 			Expect(stored[0].ReleasedBy).To(Equal("admin-user"))
 		})
 
+		It("refuses a duplicate hold name with AlreadyExists, an actionable message, and stores nothing new", func() {
+			ctx := adminCtx("tenant-a", authn.RoleAdmin)
+			req := connect.NewRequest(&pb.CreateHoldRequest{
+				TenantContext: &pb.TenantContext{TenantId: "tenant-a"},
+				Name:          "burn-hold",
+			})
+			_, err := svc.CreateHold(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = svc.CreateHold(ctx, req)
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeAlreadyExists))
+			Expect(err.Error()).To(ContainSubstring(`tenant "tenant-a" already has an active hold named "burn-hold"`))
+			Expect(err.Error()).To(ContainSubstring("crosscodex admin hold release --tenant tenant-a --name burn-hold"))
+			Expect(err.Error()).To(ContainSubstring("choose another name"))
+			stored, err := holds.List(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored).To(HaveLen(1))
+		})
+
+		It("creates a hold named like another tenant's active hold, revealing and changing nothing of it", func() {
+			create := func(tenantID string) error {
+				_, err := svc.CreateHold(adminCtx(tenantID, authn.RoleAdmin), connect.NewRequest(&pb.CreateHoldRequest{
+					TenantContext: &pb.TenantContext{TenantId: tenantID},
+					Name:          "burn-hold",
+				}))
+				return err
+			}
+			Expect(create("tenant-a")).To(Succeed())
+			Expect(create("tenant-b")).To(Succeed())
+			for _, tenantID := range []string{"tenant-a", "tenant-b"} {
+				ctx := adminCtx(tenantID, authn.RoleAdmin)
+				stored, err := holds.List(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stored).To(HaveLen(1))
+				Expect(stored[0].Scope.TenantID).To(Equal(tenantID))
+				Expect(stored[0].ReleasedAt).To(BeNil())
+			}
+		})
+
+		It("answers a release of a hold that is not active with NotFound and changes nothing", func() {
+			holds.Seed = []retention.Hold{{ID: "seeded", Name: "audit-hold", Scope: retention.HoldScope{TenantID: "tenant-a"}}}
+			ctx := adminCtx("tenant-a", authn.RoleAdmin)
+			release := func(name string) error {
+				_, err := svc.ReleaseHold(ctx, connect.NewRequest(&pb.ReleaseHoldRequest{
+					TenantContext: &pb.TenantContext{TenantId: "tenant-a"},
+					Name:          name,
+				}))
+				return err
+			}
+			err := release("never-existed")
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+			Expect(err.Error()).To(ContainSubstring(`tenant "tenant-a" has no active hold named "never-existed"; nothing was released`))
+			Expect(err.Error()).To(ContainSubstring("crosscodex admin hold list --tenant tenant-a"))
+
+			Expect(release("audit-hold")).To(Succeed())
+			Expect(connect.CodeOf(release("audit-hold"))).To(Equal(connect.CodeNotFound))
+			stored, err := holds.List(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored).To(HaveLen(1))
+			Expect(stored[0].ReleasedBy).To(Equal("admin-user"))
+		})
+
 		It("lists holds mapped to proto", func() {
 			holds.Seed = []retention.Hold{{ID: "1", Name: "h1", CreatedAt: time.Unix(1, 0).UTC()}}
 			ctx := adminCtx("tenant-a", authn.RoleAdmin)

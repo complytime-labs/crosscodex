@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 
+	"github.com/complytime-labs/crosscodex/pkg/authn"
 	"github.com/complytime-labs/crosscodex/pkg/tenant"
 )
 
@@ -72,8 +73,12 @@ func (tp *tenantPool) Begin(ctx context.Context) (Transaction, error) {
 		return nil, fmt.Errorf("enter tenant: %w", err)
 	}
 
-	// Set the user if present (optional for RLS)
-	if userID := tenant.UserFromContext(ctx); userID != "" {
+	// Set the user if present (optional for RLS): the jobs policy then shows
+	// only the jobs that user created. An admin of the tenant acts on every
+	// job of its tenant, so it is left unscoped; only an authn.Identity that
+	// is that same user, in this tenant, holding the admin role qualifies.
+	// Anything else keeps the per-user scope (fail closed).
+	if userID := tenant.UserFromContext(ctx); userID != "" && !isTenantAdmin(ctx, tenantID, userID) {
 		if err := tx.Exec(ctx, "SELECT set_config('app.current_user', $1, true)", userID); err != nil {
 			_ = tx.Rollback()
 			span.SetStatus(codes.Error, err.Error())
@@ -83,6 +88,13 @@ func (tp *tenantPool) Begin(ctx context.Context) (Transaction, error) {
 
 	span.SetStatus(codes.Ok, "")
 	return tx, nil
+}
+
+// isTenantAdmin reports whether ctx's authn.Identity is userID, of tenantID,
+// with the admin role.
+func isTenantAdmin(ctx context.Context, tenantID, userID string) bool {
+	id := authn.IdentityFromContext(ctx)
+	return id != nil && id.TenantID == tenantID && id.Subject == userID && authn.IsAdmin(*id)
 }
 
 // Query is rejected on TenantPool. SET LOCAL has no effect outside a

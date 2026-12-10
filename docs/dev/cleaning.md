@@ -55,7 +55,7 @@ parsable, finite `agreement_fraction` property, analyzer stage first.
 
 ### Tenant-wide jobs read
 
-The `jobs` RLS policy shows only the context user's own jobs. A cleaning pass
+The `jobs` RLS policy shows a non-admin context user only its own jobs (`pkg/db` sets no `app.current_user` for an admin of the tenant). A cleaning pass
 judges every verdict of the tenant, so `PGFindingStore.CompletedJobs` drops the
 user with `tenant.WithoutUser(ctx)` before reading. Tenant isolation is
 unaffected: the context still carries the tenant, the transaction still sets
