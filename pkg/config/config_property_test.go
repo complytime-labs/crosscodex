@@ -573,6 +573,7 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				MaxTokens:           rapid.IntRange(0, 70000).Draw(t, label+"tokens"),
 				Temperature:         rapid.Float64Range(-1, 3).Draw(t, label+"temp"),
 				MaxStored:           rapid.IntRange(0, 120000).Draw(t, label+"stored"),
+				TimeoutRetries:      rapid.IntRange(-1, 5).Draw(t, label+"retries"),
 				Concurrency:         rapid.IntRange(0, 20).Draw(t, label+"conc"),
 				Timeout:             time.Duration(rapid.Int64Range(0, int64(3*time.Hour)).Draw(t, label+"timeout")),
 			}
@@ -584,6 +585,7 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				c.MaxControlsPerChunk >= 1 && c.MaxControlsPerChunk <= 1000 &&
 				c.MaxTokens >= 256 && c.MaxTokens <= 65536 &&
 				c.MaxStored >= 1 && c.MaxStored <= 100000 &&
+				c.TimeoutRetries >= 0 && c.TimeoutRetries <= 3 &&
 				c.Temperature >= 0 && c.Temperature <= 2 &&
 				c.Concurrency >= 1 && c.Concurrency <= 16 &&
 				c.Timeout >= 10*time.Second && c.Timeout <= 2*time.Hour

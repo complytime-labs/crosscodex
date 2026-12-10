@@ -130,8 +130,9 @@ message LlmExtractionReport {
   string recipe_hash = 4;
   // Chunks the document was split into: one LLM call each, at least.
   int32 chunks = 5;
-  // LLM calls made by this import, retries of a malformed answer included.
-  // 0 when reused is true.
+  // LLM calls made by this import, retries of a malformed answer and
+  // re-sends after a timeout (timeout_retries) included. 0 when reused is
+  // true.
   int32 calls = 6;
   // Controls extracted.
   int32 controls = 7;
@@ -164,6 +165,10 @@ message LlmExtractionReport {
   // The distinct deployment identifiers the LLM gateway reported, sorted;
   // empty when the gateway reports none.
   repeated string observed_deployments = 16;
+  // LLM calls, of calls, re-sent because the previous call for the same
+  // chunk outlasted llm.timeout (at most catalog.llm_extraction.timeout_retries
+  // per chunk). 0 when reused is true.
+  int32 timeout_retries = 17;
 }
 
 message ParseCatalogResponse {

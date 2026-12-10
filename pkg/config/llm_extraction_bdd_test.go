@@ -13,7 +13,7 @@ import (
 var _ = Describe("catalog.llm_extraction", func() {
 	defaults := config.LLMExtractionTenantConfig{
 		Enabled: true, Model: "default", ChunkChars: 4000, MaxChunks: 48, MaxControlsPerChunk: 200,
-		MaxTokens: 4096, Temperature: 0, MaxStored: 256, Concurrency: 1, Timeout: 10 * time.Minute,
+		MaxTokens: 4096, Temperature: 0, MaxStored: 256, TimeoutRetries: 0, Concurrency: 1, Timeout: 10 * time.Minute,
 	}
 
 	It("defaults every field and gives an unknown tenant the global values", func() {
@@ -46,17 +46,18 @@ var _ = Describe("catalog.llm_extraction", func() {
 		Entry("concurrency at its maximum", "    concurrency: 16\n", func(c config.LLMExtractionConfig) { Expect(c.Concurrency).To(Equal(16)) }),
 		Entry("timeout at its minimum", "    timeout: 10s\n", func(c config.LLMExtractionConfig) { Expect(c.Timeout).To(Equal(10 * time.Second)) }),
 		Entry("timeout at its maximum", "    timeout: 2h\n", func(c config.LLMExtractionConfig) { Expect(c.Timeout).To(Equal(2 * time.Hour)) }),
+		Entry("timeout_retries at its maximum", "    timeout_retries: 3\n", func(c config.LLMExtractionConfig) { Expect(c.TimeoutRetries).To(Equal(3)) }),
 	)
 
 	Describe("tenant overrides", func() {
 		It("loads an override of every overridable field, and another tenant inherits the global values", func() {
 			_, cfg, err := loadConfigFile("catalog:\n  llm_extraction:\n    max_chunks: 8\n    tenant_overrides:\n      acme-corp:\n" +
 				"        enabled: false\n        model: extractor\n        chunk_chars: 5000\n        max_chunks: 32\n" +
-				"        max_controls_per_chunk: 50\n        max_tokens: 2048\n        temperature: 0.5\n        max_stored: 10\n")
+				"        max_controls_per_chunk: 50\n        max_tokens: 2048\n        temperature: 0.5\n        max_stored: 10\n        timeout_retries: 2\n")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cfg.Catalog.LLMExtraction.ForTenant("acme-corp")).To(Equal(config.LLMExtractionTenantConfig{
 				Enabled: false, Model: "extractor", ChunkChars: 5000, MaxChunks: 32, MaxControlsPerChunk: 50,
-				MaxTokens: 2048, Temperature: 0.5, MaxStored: 10, Concurrency: 1, Timeout: 10 * time.Minute,
+				MaxTokens: 2048, Temperature: 0.5, MaxStored: 10, TimeoutRetries: 2, Concurrency: 1, Timeout: 10 * time.Minute,
 			}))
 			other := defaults
 			other.MaxChunks = 8
@@ -153,6 +154,8 @@ var _ = Describe("catalog.llm_extraction", func() {
 			Entry("concurrency above 16", func(c *config.LLMExtractionConfig) { c.Concurrency = 17 }, g+"concurrency", g+"concurrency 17", "between 1 and 16"),
 			Entry("a timeout below 10s", func(c *config.LLMExtractionConfig) { c.Timeout = 9 * time.Second }, g+"timeout", g+"timeout 9s", "between 10s and 2h0m0s"),
 			Entry("a timeout above 2h", func(c *config.LLMExtractionConfig) { c.Timeout = 2*time.Hour + time.Second }, g+"timeout", g+"timeout 2h0m1s", "between 10s and 2h0m0s"),
+			Entry("a negative timeout_retries", func(c *config.LLMExtractionConfig) { c.TimeoutRetries = -1 }, g+"timeout_retries", g+"timeout_retries -1", "between 0 and 3", "may bill it again"),
+			Entry("timeout_retries above 3", func(c *config.LLMExtractionConfig) { c.TimeoutRetries = 4 }, g+"timeout_retries", g+"timeout_retries 4", "between 0 and 3"),
 			Entry("an empty model", func(c *config.LLMExtractionConfig) { c.Model = "" }, g+"model", g+"model \"\"", "must not be empty"),
 			Entry("an override chunk_chars below 1000", override(config.LLMExtractionOverride{ChunkChars: intp(999)}), o+"chunk_chars", o+"chunk_chars 999", "between 1000 and 100000"),
 			Entry("an override chunk_chars above 100000", override(config.LLMExtractionOverride{ChunkChars: intp(100001)}), o+"chunk_chars", o+"chunk_chars 100001", "between 1000 and 100000"),
@@ -166,6 +169,7 @@ var _ = Describe("catalog.llm_extraction", func() {
 			Entry("an override max_stored above 100000", override(config.LLMExtractionOverride{MaxStored: intp(100001)}), o+"max_stored", o+"max_stored 100001", "between 1 and 100000"),
 			Entry("an override temperature above 2", override(config.LLMExtractionOverride{Temperature: fltp(2.5)}), o+"temperature", o+"temperature 2.5", "between 0 and 2"),
 			Entry("an override NaN temperature", override(config.LLMExtractionOverride{Temperature: fltp(math.NaN())}), o+"temperature", o+"temperature NaN", "between 0 and 2"),
+			Entry("an override timeout_retries above 3", override(config.LLMExtractionOverride{TimeoutRetries: intp(4)}), o+"timeout_retries", o+"timeout_retries 4", "between 0 and 3"),
 			Entry("an override empty model", override(config.LLMExtractionOverride{Model: strp("")}), o+"model", o+"model \"\"", "must not be empty"),
 			Entry("an invalid tenant ID key", func(c *config.LLMExtractionConfig) {
 				c.TenantOverrides = map[string]config.LLMExtractionOverride{"INVALID": {}}

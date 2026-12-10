@@ -353,6 +353,7 @@ type llmExtractionResult struct {
 	IngestionContentHash  string           `json:"ingestion_content_hash"`
 	Chunks                int32            `json:"chunks"`
 	Calls                 int32            `json:"calls"`
+	TimeoutRetries        int32            `json:"timeout_retries"`
 	Controls              int32            `json:"controls"`
 	UnassignedElements    int32            `json:"unassigned_elements"`
 	ChunksWithoutControls int32            `json:"chunks_without_controls"`
@@ -369,7 +370,7 @@ func toLLMExtractionResult(r *pb.LlmExtractionReport) *llmExtractionResult {
 	out := &llmExtractionResult{
 		Model: r.GetModel(), ModelRevision: r.GetModelRevision(), PromptName: r.GetPromptName(), PromptVersion: r.GetPromptVersion(),
 		PromptTemplateSHA256: r.GetPromptTemplateSha256(), RecipeHash: r.GetRecipeHash(), IngestionContentHash: r.GetIngestionContentHash(),
-		Chunks: r.GetChunks(), Calls: r.GetCalls(), Controls: r.GetControls(), UnassignedElements: r.GetUnassignedElements(),
+		Chunks: r.GetChunks(), Calls: r.GetCalls(), TimeoutRetries: r.GetTimeoutRetries(), Controls: r.GetControls(), UnassignedElements: r.GetUnassignedElements(),
 		ChunksWithoutControls: r.GetChunksWithoutControls(), Rejected: map[string]int32{}, Reused: r.GetReused(),
 		ObservedModels: append([]string{}, r.GetObservedModels()...), ObservedDeployments: append([]string{}, r.GetObservedDeployments()...),
 	}
@@ -492,15 +493,18 @@ func printStructureMethod(w io.Writer, method, mapping string, extraction *pb.Ll
 	case method == "mapping":
 		fmt.Fprintf(w, "Structure: from mapping %s\n", terminalSafe(mapping))
 	case method == "none" && extraction != nil:
-		reused := ""
+		callsNote := ""
+		if n := extraction.GetTimeoutRetries(); n > 0 {
+			callsNote = fmt.Sprintf(" (%d re-sent after a timeout)", n)
+		}
 		if extraction.GetReused() {
-			reused = ", reused from an earlier import"
+			callsNote = ", reused from an earlier import"
 		}
 		fmt.Fprintf(w, "Structure: extracted by LLM (model %s, prompt %s@%s), best effort: controls %d, chunks %d, LLM calls %d%s; "+
 			"paragraphs in no control %d. Review the controls before analysis (crosscodex catalog controls %s); "+
 			"for the document's own IDs import it with --mapping <id>\n",
 			terminalSafe(extraction.GetModel()), terminalSafe(extraction.GetPromptName()), terminalSafe(extraction.GetPromptVersion()),
-			extraction.GetControls(), extraction.GetChunks(), extraction.GetCalls(), reused,
+			extraction.GetControls(), extraction.GetChunks(), extraction.GetCalls(), callsNote,
 			extraction.GetUnassignedElements(), terminalSafe(catalogID))
 		if rejected := extraction.GetRejected(); len(rejected) > 0 {
 			parts := make([]string, 0, len(rejected))

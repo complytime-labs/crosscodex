@@ -85,7 +85,7 @@ Use `task` for everything; never run raw `go build` / `go test`.
 ## Errors and configuration
 
 - Return wrapped errors (`fmt.Errorf("...: %w", err)`); don't log and return. Exception: where detail is withheld from the caller (CWE-209, e.g. `internal/graph` `rpcError` for `CodeInternal`), log the full error once at that boundary.
-- Gateway handlers (and anything mounted on the gateway server) return dependency errors through `publicError` (`internal/gateway/helpers.go`); never `return nil, err` from a backend call. A backend must not wrap a raw driver or storage error in a caller-actionable code (`NotFound`, `InvalidArgument`, ...): the gateway passes those codes through verbatim.
+- Gateway handlers (and anything mounted on the gateway server) return dependency errors through `publicError` (`internal/gateway/helpers.go`); never `return nil, err` from a backend call. A backend must not wrap a raw driver or storage error in a caller-actionable code (`NotFound`, `InvalidArgument`, ...): the gateway passes those codes through verbatim. To show the caller advice under a withheld code (`Unavailable`, `Internal`, ...), an in-process backend wraps the cause with `callersafe.Wrap(message, cause)`; the message holds only its own words, values the caller knows and config key names.
 - Classify errors with sentinels and `errors.Is`, never by matching error text.
 - Human-triggerable errors state what happened, why it was blocked, and what to do instead — e.g. `cannot modify job abc123: status is "completed". To retry, create a new job instead of resetting this one.`
 - Tuning values a deployment might change (thresholds, patterns, allowlists, chunk sizes, retry counts) are config in `pkg/config`, not code.

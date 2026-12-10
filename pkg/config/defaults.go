@@ -99,6 +99,7 @@ catalog:
     max_tokens: 4096
     temperature: 0.0
     max_stored: 256
+    timeout_retries: 0
     concurrency: 1
     timeout: 10m
 attestation:

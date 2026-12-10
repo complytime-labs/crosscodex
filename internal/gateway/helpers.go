@@ -10,6 +10,7 @@ import (
 	"github.com/complytime-labs/crosscodex/internal/rpcserver"
 	"github.com/complytime-labs/crosscodex/pkg/attestation"
 	"github.com/complytime-labs/crosscodex/pkg/authn"
+	"github.com/complytime-labs/crosscodex/pkg/callersafe"
 	"github.com/complytime-labs/crosscodex/pkg/storage"
 	"github.com/complytime-labs/crosscodex/pkg/tenant"
 	"go.opentelemetry.io/otel/attribute"
@@ -57,14 +58,24 @@ func (s *Service) startHandlerSpan(ctx context.Context, method string, identity 
 // the reference, the trace ID when the span is this server's own (a remote
 // one is caller-chosen), and the tenant and subject when known, so an operator
 // can find the cause and who hit it.
+//
+// An in-process backend can vouch for a message with callersafe.Wrap. Such
+// an error, whatever its code, is logged the same way and returns the
+// vouched message (callersafe.Message) and the error reference instead of the
+// fixed message; its code follows the same policy, and its wrapped cause is
+// never returned. An error without the marker, including any that crossed a
+// Connect hop, is treated as above.
 func (s *Service) publicError(ctx context.Context, method string, err error) error {
 	code := connect.CodeOf(err)
+	vouched, hasVouched := callersafe.Message(err)
 	switch code {
 	case connect.CodeInvalidArgument, connect.CodeNotFound, connect.CodeAlreadyExists,
 		connect.CodeFailedPrecondition, connect.CodeOutOfRange, connect.CodePermissionDenied,
 		connect.CodeUnauthenticated, connect.CodeResourceExhausted, connect.CodeCanceled,
 		connect.CodeUnimplemented:
-		return err
+		if !hasVouched {
+			return err
+		}
 	case connect.CodeUnavailable, connect.CodeDeadlineExceeded, connect.CodeAborted:
 		// Keep the code; only the message is withheld.
 	default:
@@ -79,6 +90,10 @@ func (s *Service) publicError(ctx context.Context, method string, err error) err
 		attrs = append(attrs, "subject", identity.Subject)
 	}
 	s.logger.ErrorContext(ctx, "gateway request failed", append(attrs, "error", err)...)
+	if hasVouched {
+		return connect.NewError(code, fmt.Errorf(
+			"%s Error reference %s: give it to an operator if this keeps failing; the server logged the cause under it", vouched, ref))
+	}
 	return connect.NewError(code, fmt.Errorf(
 		"internal gateway error; the server logged the cause under error reference %s. Retry the request, and if it keeps failing, give that reference to an operator", ref))
 }

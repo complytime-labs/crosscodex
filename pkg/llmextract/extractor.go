@@ -58,6 +58,7 @@ type Extractor struct {
 
 	tracer   trace.Tracer              // optional, nil-safe
 	calls    metric.Int64Counter       // optional, nil-safe
+	retries  metric.Int64Counter       // optional, nil-safe
 	duration metric.Int64Histogram     // optional, nil-safe
 	inFlight metric.Int64UpDownCounter // optional, nil-safe; an up-down counter, not a gauge, so concurrent Adds are atomic
 }
@@ -66,7 +67,8 @@ type Extractor struct {
 type Option func(*Extractor)
 
 // WithTelemetry enables tracing and metrics: a span per Extract, the counter
-// crosscodex.catalog.llm_extraction.calls.total{result}, the histogram
+// crosscodex.catalog.llm_extraction.calls.total{result}, the counter
+// crosscodex.catalog.llm_extraction.timeout_retries.total, the histogram
 // crosscodex.catalog.llm_extraction.call.duration_ms{result} and the
 // in-flight count crosscodex.catalog.llm_extraction.inflight. Either
 // provider may be nil; nil providers are ignored. No instrument or span
@@ -80,6 +82,8 @@ func WithTelemetry(tp trace.TracerProvider, mp metric.MeterProvider) Option {
 			meter := mp.Meter("crosscodex")
 			e.calls, _ = meter.Int64Counter("crosscodex.catalog.llm_extraction.calls.total",
 				metric.WithDescription("LLM extraction calls by result: ok, malformed (the response was not accepted) or error"))
+			e.retries, _ = meter.Int64Counter("crosscodex.catalog.llm_extraction.timeout_retries.total",
+				metric.WithDescription("LLM extraction calls re-sent because the previous call for the same chunk timed out (catalog.llm_extraction.timeout_retries)"))
 			e.duration, _ = meter.Int64Histogram("crosscodex.catalog.llm_extraction.call.duration_ms",
 				metric.WithDescription("LLM extraction call duration in milliseconds, by result"), metric.WithUnit("ms"))
 			e.inFlight, _ = meter.Int64UpDownCounter("crosscodex.catalog.llm_extraction.inflight",
@@ -150,6 +154,9 @@ func (o Options) validate() error {
 	if !auditIDPattern.MatchString(o.AuditID) {
 		return fmt.Errorf("option AuditID is %d bytes and must be 1 to 128 letters, digits, \"-\" or \"_\": it is the job ID the LLM calls are audited under, and without one their results are withheld: %w", len(o.AuditID), ErrInvalidOptions)
 	}
+	if o.TimeoutRetries < 0 {
+		return fmt.Errorf("option TimeoutRetries is %d but must not be negative: set catalog.llm_extraction.timeout_retries: %w", o.TimeoutRetries, ErrInvalidOptions)
+	}
 	if o.Timeout <= 0 {
 		return fmt.Errorf("option Timeout is %s but must be positive: set catalog.llm_extraction.timeout: %w", o.Timeout, ErrInvalidOptions)
 	}
@@ -164,6 +171,7 @@ type chunkOutcome struct {
 	items    []ChunkItem
 	rejected map[string]int
 	calls    int
+	retries  int // calls re-sent after a timeout, of calls
 	observed []Call
 }
 
@@ -177,8 +185,11 @@ type chunkOutcome struct {
 // (ErrNoContent) or the document needs more than o.MaxChunks chunks
 // (*TooManyChunksError, matching ErrTooManyChunks). A chunk whose response is
 // malformed is asked once more; a second malformed response fails the
-// extraction with ErrMalformedResponse, an LLM error fails it with that error
-// wrapped, and o.Timeout elapsing fails it wrapping context.DeadlineExceeded.
+// extraction with ErrMalformedResponse. A call that fails with
+// llmclient.ErrTimeout while ctx and o.Timeout still allow is sent again, up
+// to o.TimeoutRetries times per chunk; past that, or for any other LLM error,
+// the extraction fails with that error wrapped. o.Timeout elapsing fails it
+// wrapping context.DeadlineExceeded.
 // Extraction is all-or-nothing: no failure returns partial items.
 //
 // A model id that repeats an earlier item's, or has the form of a generated
@@ -242,12 +253,13 @@ func (e *Extractor) Extract(ctx context.Context, elements []Element, o Options) 
 	result := assemble(chunks, outcomes)
 	span.SetAttributes(
 		attribute.Int("llm_extraction.calls", result.Report.Calls),
+		attribute.Int("llm_extraction.timeout_retries", result.Report.TimeoutRetries),
 		attribute.Int("llm_extraction.controls", result.Report.Controls),
 		attribute.Int("llm_extraction.unassigned_elements", result.Report.UnassignedElements),
 	)
 	span.SetStatus(codes.Ok, "")
 	slog.InfoContext(ctx, "LLM extraction finished", "tenant_id", tenantID, "chunks", result.Report.Chunks,
-		"calls", result.Report.Calls, "controls", result.Report.Controls,
+		"calls", result.Report.Calls, "timeout_retries", result.Report.TimeoutRetries, "controls", result.Report.Controls,
 		"unassigned_elements", result.Report.UnassignedElements, "rejected", result.Report.Rejected)
 	return result, nil
 }
@@ -277,7 +289,9 @@ func CheckItem(item Item, position int, firstContent string) error {
 }
 
 // extractChunk asks the model about chunks[i] and parses the answer, asking
-// once more when the answer is malformed.
+// once more when the answer is malformed, and re-sending a call that timed
+// out up to o.TimeoutRetries times while ctx allows. A re-send does not use
+// up the malformed-answer retry.
 func (e *Extractor) extractChunk(ctx context.Context, tenantID string, o Options, i int, chunks [][]Element) (chunkOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return chunkOutcome{}, err
@@ -294,7 +308,7 @@ func (e *Extractor) extractChunk(ctx context.Context, tenantID string, o Options
 
 	var out chunkOutcome
 	var parseErr error
-	for range attempts {
+	for attempt := 0; attempt < attempts; {
 		temperature := o.Temperature
 		req := &llmclient.CompletionRequest{
 			Model: o.Model, Messages: messages, MaxTokens: o.MaxTokens, Temperature: &temperature,
@@ -302,9 +316,19 @@ func (e *Extractor) extractChunk(ctx context.Context, tenantID string, o Options
 		}
 		resp, err := e.complete(ctx, req)
 		out.calls++
+		if errors.Is(err, llmclient.ErrTimeout) && ctx.Err() == nil && out.retries < o.TimeoutRetries {
+			out.retries++
+			if e.retries != nil {
+				e.retries.Add(ctx, 1)
+			}
+			slog.WarnContext(ctx, "LLM extraction call timed out; sending it again (catalog.llm_extraction.timeout_retries)",
+				"tenant_id", tenantID, "chunk", i+1, "chunks", len(chunks), "retry", out.retries, "timeout_retries", o.TimeoutRetries)
+			continue
+		}
 		if err != nil {
 			return chunkOutcome{}, fmt.Errorf("LLM call for chunk %d of %d: %w", i+1, len(chunks), err)
 		}
+		attempt++
 		if observed := (Call{Model: resp.Model, Deployment: resp.Deployment}); observed != (Call{}) {
 			out.observed = append(out.observed, observed)
 		}
@@ -378,6 +402,7 @@ func assemble(chunks [][]Element, outcomes []chunkOutcome) Result {
 		chunk := chunks[i]
 		total += len(chunk)
 		report.Calls += out.calls
+		report.TimeoutRetries += out.retries
 		for reason, n := range out.rejected {
 			report.Rejected[reason] += n
 		}

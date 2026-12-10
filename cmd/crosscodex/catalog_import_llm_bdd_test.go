@@ -71,6 +71,11 @@ var _ = Describe("catalog import with LLM extraction", func() {
 			r.Calls, r.Reused = 0, true
 			return r
 		}(), "LLM calls 0, reused from an earlier import;"),
+		Entry("calls re-sent after a timeout", func() *pb.LlmExtractionReport {
+			r := extraction()
+			r.Calls, r.TimeoutRetries = 5, 1
+			return r
+		}(), "LLM calls 5 (1 re-sent after a timeout);"),
 		Entry("rejected model answers, by reason", func() *pb.LlmExtractionReport {
 			r := extraction()
 			r.Rejected = map[string]int32{"overlap": 2, "duplicate_id": 1}
@@ -82,6 +87,12 @@ var _ = Describe("catalog import with LLM extraction", func() {
 			return r
 		}(), `(model ext\x1b[31mract,`),
 	)
+
+	It("does not mention timeouts when no call was re-sent", func() {
+		out, err := serveCatalogCmdFile(&importGateway{resp: extracted(extraction(), nil)}, "policy.pdf", document)("import", "--plain")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).NotTo(ContainSubstring("re-sent"))
+	})
 
 	It("prints no rejection line when the model's answers were all kept", func() {
 		out, err := serveCatalogCmdFile(&importGateway{resp: extracted(extraction(), nil)}, "policy.pdf", document)("import", "--plain")
@@ -118,7 +129,7 @@ var _ = Describe("catalog import with LLM extraction", func() {
 		Expect(json.Unmarshal([]byte(out), &got)).To(Succeed())
 		Expect(got.Method).To(Equal("none"))
 		Expect(got.LLM).To(And(HaveKeyWithValue("recipe_hash", "r1"), HaveKeyWithValue("ingestion_content_hash", "h1"),
-			HaveKeyWithValue("calls", BeNumerically("==", 4)), HaveKeyWithValue("reused", false),
+			HaveKeyWithValue("calls", BeNumerically("==", 4)), HaveKeyWithValue("timeout_retries", BeNumerically("==", 0)), HaveKeyWithValue("reused", false),
 			HaveKeyWithValue("observed_deployments", BeEmpty()), HaveKeyWithValue("rejected", BeEmpty())))
 	})
 

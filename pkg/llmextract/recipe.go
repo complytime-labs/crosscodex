@@ -17,8 +17,8 @@ const recipeDomain = "crosscodex.llm-extraction.v1\n"
 // hash), the prompt (p, from Extractor.Prompt), the model and its revision
 // (modelRevision, as the gateway reports it; "" when unknown), and the
 // Options that change the output: Model, Temperature, MaxTokens, ChunkChars
-// and MaxControlsPerChunk. Concurrency, Timeout and MaxChunks do not change
-// the result and are left out. Equal recipes call for equal results; a
+// and MaxControlsPerChunk. Concurrency, Timeout, TimeoutRetries and MaxChunks
+// do not change the result and are left out. Equal recipes call for equal results; a
 // different hash means a different recipe, so an auditor can tell a re-run
 // that should match from one that need not.
 //

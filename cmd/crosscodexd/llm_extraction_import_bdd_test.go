@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -292,6 +293,25 @@ var _ = Describe("catalog import of a document with no structure, gateway to sto
 
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
 		Expect(llm.CompleteRequests()).To(HaveLen(2))
+		Expect(keys("tenant-a", "llm-extractions/")).To(BeEmpty())
+	})
+
+	// The catalog service is in-process, as buildIngestGateway wires it, so its
+	// vouched advice crosses to publicError intact.
+	It("tells the import user what to do when an LLM call times out, without the cause or the storage key", func() {
+		llm.CompleteFunc = func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+			return nil, fmt.Errorf(`LLM gateway request timed out: %w: Post "https://litellm:4443/v1/chat/completions": context deadline exceeded`, llmclient.ErrTimeout)
+		}
+		gw := newGateway()
+
+		_, err := submit(gw, "tenant-a", policyDocument, unspecified)
+
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnavailable))
+		var ce *connect.Error
+		Expect(errors.As(err, &ce)).To(BeTrue())
+		Expect(ce.Message()).To(MatchRegexp(`^LLM extraction failed: the model server did not answer .* within llm\.timeout.* Nothing was stored\. .* Error reference [0-9a-f]{32}: give it to an operator`))
+		Expect(ce.Message()).NotTo(ContainSubstring("litellm"))
+		Expect(ce.Message()).NotTo(ContainSubstring("documents/"))
 		Expect(keys("tenant-a", "llm-extractions/")).To(BeEmpty())
 	})
 

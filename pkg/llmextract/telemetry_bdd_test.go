@@ -94,4 +94,27 @@ var _ = Describe("Extractor telemetry", func() {
 		Expect(counted("crosscodex.catalog.llm_extraction.calls.total")).To(Equal(int64(1)))
 		Expect(counted("crosscodex.catalog.llm_extraction.inflight")).To(BeZero())
 	})
+
+	It("counts a call re-sent after a timeout, and the timed-out call as an error", func() {
+		answered := 0
+		llm.CompleteFunc = func(context.Context, *llmclient.CompletionRequest) (*llmclient.CompletionResponse, error) {
+			answered++
+			if answered == 1 {
+				return nil, fmt.Errorf("slow: %w", llmclient.ErrTimeout)
+			}
+			return reply(`[{"elements":["e1","e2"]}]`), nil
+		}
+		opts := testOptions()
+		opts.TimeoutRetries = 1
+
+		_, err := ext.Extract(ctx, docElements(1), opts)
+		Expect(err).NotTo(HaveOccurred())
+
+		span := telemetrytest.FindSpan(tp.GetSpans(), "llmextract.Extract")
+		got, ok := telemetrytest.SpanAttribute(span, "llm_extraction.timeout_retries")
+		Expect(ok).To(BeTrue())
+		Expect(got).To(Equal(attribute.IntValue(1)))
+		Expect(counted("crosscodex.catalog.llm_extraction.timeout_retries.total")).To(Equal(int64(1)))
+		Expect(counted("crosscodex.catalog.llm_extraction.calls.total")).To(Equal(int64(2)))
+	})
 })
