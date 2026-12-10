@@ -882,7 +882,11 @@ func newResultsQueryCmd(state *cliState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "query <cypher>",
 		Short: "Execute a Cypher query against the graph",
-		Long:  `Execute a Cypher query against the graph database.`,
+		Long: `Execute a read-only Cypher query against the graph database.
+
+A query that writes (CREATE, MERGE, SET, REMOVE, DELETE) is refused with
+permission_denied and changes nothing; a syntax error is refused with
+invalid_argument.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cypher := args[0]
 

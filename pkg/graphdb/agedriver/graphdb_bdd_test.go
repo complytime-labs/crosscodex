@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -1237,6 +1238,96 @@ var _ = Describe("GraphDB System", Ordered, func() {
 
 		It("returns nil for nil", func() {
 			Expect(agedriver.ClassifyErr(context.Background(), "tenant-x", nil)).To(BeNil())
+		})
+	})
+
+	Describe("classifyQueryErr", func() {
+		// pgErr is the error pgx returns, wrapped the way ExecuteQuery wraps an
+		// error from reading rows. Its message names the internal graph, which
+		// must not reach the caller.
+		pgErr := func(code string) error {
+			return fmt.Errorf("iterate: %w", &pgconn.PgError{Severity: "ERROR", Code: code, Message: `bad query on graph "crosscodex_tenant-x"`})
+		}
+
+		DescribeTable("maps a caller-fault SQLSTATE to a sentinel with a fixed, actionable message and keeps PostgreSQL's text only on the span",
+			func(code string, sentinel error, want string) {
+				tp, tpErr := telemetrytest.NewTestProvider()
+				Expect(tpErr).NotTo(HaveOccurred())
+				DeferCleanup(func() { _ = tp.Shutdown(context.Background()) })
+				ctx, span := tp.TracerProvider().Tracer("test").Start(context.Background(), "op")
+				cause := pgErr(code)
+
+				err := agedriver.ClassifyQueryErr(ctx, "tenant-x", cause)
+				span.End()
+
+				Expect(err).To(MatchError(sentinel))
+				Expect(err.Error()).To(Equal(want))
+				Expect(spanExceptionMessages(tp, "op")).To(ConsistOf(cause.Error()), "operators find PostgreSQL's text on the span")
+			},
+			Entry("a syntax error (42601) as ErrInvalidCypher", "42601", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query has a syntax error and was not run. Check it against the openCypher that Apache AGE supports, correct it, and send it again"),
+			Entry("a write refused by the read-only transaction (25006) as ErrReadOnlyViolation", "25006", graphdb.ErrReadOnlyViolation,
+				"read-only transaction violation: the query writes to the graph, but ExecuteQuery is read-only; write with CreateNode, CreateEdge, BulkCreateEdges or SupersedeFact instead"),
+			Entry("an unknown function (42883) as ErrInvalidCypher", "42883", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query calls a function that Apache AGE does not have and was not run. Check the function's name and spelling against the functions AGE supports, correct it, and send it again"),
+			Entry("an undefined variable or property (42703) as ErrInvalidCypher", "42703", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query uses a variable, property or field that is not defined where it is used and was not run. Introduce the variable in a MATCH or WITH clause before using it, correct the query, and send it again"),
+			Entry("a repeated variable (42712) as ErrInvalidCypher", "42712", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query declares the same variable more than once and was not run. Give each variable its own name, correct the query, and send it again"),
+			Entry("a variable or clause used where AGE does not allow it (42P10) as ErrInvalidCypher", "42P10", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query uses a variable or clause in a position Apache AGE does not allow and was not run. Check where each variable is used, correct the query, and send it again"),
+			Entry("an aggregate mixed with ungrouped values (42803) as ErrInvalidCypher", "42803", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query mixes aggregated and non-aggregated values and was not run. Return only aggregates, or group by the other values with WITH, correct the query, and send it again"),
+			Entry("an unsupported openCypher feature (0A000) as ErrInvalidCypher", "0A000", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query uses an openCypher feature that Apache AGE does not support. Rewrite it without that feature and send it again"),
+			Entry("an argument a function cannot use (22023) as ErrInvalidCypher", "22023", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query failed because a function was given an argument it cannot use. Check the argument values and types, correct the query, and send it again"),
+			Entry("text that is not valid for its type (22P02) as ErrInvalidCypher", "22P02", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query failed because a value is not valid for the type it was used as. Check the value, correct the query, and send it again"),
+			Entry("a number out of range (22003) as ErrInvalidCypher", "22003", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query failed because a number is out of range. Use values that fit, correct the query, and send it again"),
+			Entry("a division by zero (22012) as ErrInvalidCypher", "22012", graphdb.ErrInvalidCypher,
+				"invalid openCypher query: the query failed because it divides by zero. Guard the divisor, correct the query, and send it again"),
+		)
+
+		// None of these can be told apart from a driver or infrastructure fault
+		// by SQLSTATE alone, so the caller must not be told to fix their query.
+		DescribeTable("leaves a SQLSTATE the driver or the infrastructure can cause unclassified",
+			func(code string) {
+				cause := pgErr(code)
+				err := agedriver.ClassifyQueryErr(context.Background(), "tenant-x", cause)
+				Expect(err).To(BeIdenticalTo(cause))
+				Expect(err).NotTo(MatchError(graphdb.ErrInvalidCypher))
+				Expect(err).NotTo(MatchError(graphdb.ErrReadOnlyViolation))
+			},
+			Entry("a datatype mismatch (42804): the driver's own column count can cause it", "42804"),
+			Entry("a failed cast to the column type (42846)", "42846"),
+			Entry("an undefined table (42P01)", "42P01"),
+			Entry("insufficient privilege (42501)", "42501"),
+			Entry("a program limit exceeded (54000)", "54000"),
+			Entry("out of memory (53200)", "53200"),
+			Entry("too many connections (53300)", "53300"),
+			Entry("a canceled query (57014)", "57014"),
+			Entry("a serialization failure (40001)", "40001"),
+			Entry("a lost connection (08006)", "08006"),
+			Entry("an aborted transaction (25P02)", "25P02"),
+			Entry("corrupted data (XX001)", "XX001"),
+			Entry("an internal error (XX000)", "XX000"),
+		)
+
+		It("classifies by SQLSTATE, not by message text", func() {
+			cause := errors.New(`ERROR: syntax error at or near "RETURN" (SQLSTATE 42601)`)
+			Expect(agedriver.ClassifyQueryErr(context.Background(), "tenant-x", cause)).To(BeIdenticalTo(cause))
+		})
+
+		It("reports a missing graph as ErrGraphNotFound, like classifyErr", func() {
+			cause := errors.New(`ERROR: graph "crosscodex_tenant-x" does not exist (SQLSTATE 3F000)`)
+			Expect(agedriver.ClassifyQueryErr(context.Background(), "tenant-x", cause)).To(MatchError(graphdb.ErrGraphNotFound))
+		})
+
+		It("passes other errors through unchanged", func() {
+			cause := pgErr("42P01")
+			Expect(agedriver.ClassifyQueryErr(context.Background(), "tenant-x", cause)).To(BeIdenticalTo(cause))
 		})
 	})
 

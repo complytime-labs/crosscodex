@@ -909,6 +909,11 @@ func parseQueryValue(raw string) graphdb.QueryValue {
 // tokens like $1 and non-ASCII names are left as-is. Each row holds one
 // value per item of the query's last top-level RETURN (see returnColumns);
 // RETURN * is refused with graphdb.ErrInvalidCypher.
+//
+// The transaction is never committed, so no query persists a change. A query
+// that wrote (the transaction was assigned a transaction ID, or PostgreSQL
+// refused the write) returns graphdb.ErrReadOnlyViolation instead of rows,
+// and a syntax error returns graphdb.ErrInvalidCypher.
 func (c *ageClient) ExecuteQuery(ctx context.Context, tenant, cypher string, params map[string]string) (_ []graphdb.QueryRow, err error) {
 	if cypher == "" {
 		return nil, fmt.Errorf("execute query: cypher is required")
@@ -946,35 +951,82 @@ func (c *ageClient) ExecuteQuery(ctx context.Context, tenant, cypher string, par
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// READ ONLY makes PostgreSQL refuse what it can see as a write (AGE's
+	// CREATE and MERGE fail with SQLSTATE 25006), but AGE's SET, REMOVE and
+	// DELETE change heap tuples directly and pass it. The guarantee therefore
+	// rests on what follows: the query runs inside a savepoint, the
+	// transaction is never committed, and a query that wrote is refused.
 	if _, err := tx.ExecContext(ctx, "SET TRANSACTION READ ONLY"); err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return nil, fmt.Errorf("execute query: set read-only: %w", err)
 	}
-
-	gn := graphName(tenant)
-	sqlQuery := cypherSQL(gn, resolved, strings.Join(colDefs, ", "))
-
-	rows, err := tx.QueryContext(ctx, sqlQuery)
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT execute_query"); err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		if strings.Contains(err.Error(), "cannot execute") && strings.Contains(err.Error(), "read-only") {
-			// err is PostgreSQL's text (SQLSTATE 25006): it goes on the
-			// span for operators and stays out of the returned error, which
-			// reaches RPC clients through the PERMISSION_DENIED message.
-			span.RecordError(err)
-			return nil, fmt.Errorf("execute query: %w: the query writes to the graph, but ExecuteQuery is read-only; write with CreateNode, CreateEdge, BulkCreateEdges or SupersedeFact instead", graphdb.ErrReadOnlyViolation)
+		return nil, fmt.Errorf("execute query: savepoint: %w", err)
+	}
+
+	result, queryErr := readQueryRows(ctx, tx, cypherSQL(graphName(tenant), resolved, strings.Join(colDefs, ", ")))
+
+	// The first statement after the query releases its portal, which ends
+	// the query's executor. AGE checks a DELETE for vertices left with edges
+	// only then, so that error surfaces here rather than while reading rows;
+	// it aborts the savepoint before the rollback runs, so a second rollback
+	// is needed. Rolling back to the savepoint also leaves the transaction
+	// usable after a query that failed, for the check below.
+	if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT execute_query"); err != nil {
+		if queryErr == nil {
+			queryErr = err
 		}
-		return nil, fmt.Errorf("execute query: %w", classifyErr(ctx, tenant, err))
+		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT execute_query"); err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return nil, fmt.Errorf("execute query: roll back to savepoint: %w", err)
+		}
+	}
+
+	// PostgreSQL assigns a transaction ID on a transaction's first write,
+	// and on a subtransaction's first write to its parent too, so rolling
+	// back to the savepoint keeps it. Nothing before the query writes:
+	// beginTx only sets search_path and calls enter_tenant (a SELECT and a
+	// set_config), and SAVEPOINT assigns no ID. So an assigned ID means the
+	// caller's query wrote, whatever Cypher clause did it; no lexical filter
+	// is involved.
+	var wrote bool
+	if err := tx.QueryRowContext(ctx, "SELECT pg_catalog.pg_current_xact_id_if_assigned() IS NOT NULL").Scan(&wrote); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, fmt.Errorf("execute query: check for writes: %w", err)
+	}
+	if wrote {
+		if queryErr != nil {
+			span.RecordError(queryErr)
+		}
+		span.SetStatus(codes.Error, graphdb.ErrReadOnlyViolation.Error())
+		return nil, fmt.Errorf("execute query: %w", errQueryWrites)
+	}
+	if queryErr != nil {
+		span.SetStatus(codes.Error, queryErr.Error())
+		return nil, fmt.Errorf("execute query: %w", classifyQueryErr(ctx, tenant, queryErr))
+	}
+
+	// A read has nothing to commit; the deferred rollback ends tx.
+	span.SetStatus(codes.Ok, "")
+	return result, nil
+}
+
+// readQueryRows runs query in tx and reads every row, one QueryValue per
+// column. The rows are closed before it returns, so tx is free for the next
+// statement.
+func readQueryRows(ctx context.Context, tx *sql.Tx, query string) ([]graphdb.QueryRow, error) {
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 
-	var result []graphdb.QueryRow
 	cols, err := rows.Columns()
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("execute query: columns: %w", err)
+		return nil, fmt.Errorf("columns: %w", err)
 	}
-
+	var result []graphdb.QueryRow
 	for rows.Next() {
 		values := make([]string, len(cols))
 		ptrs := make([]any, len(cols))
@@ -982,8 +1034,7 @@ func (c *ageClient) ExecuteQuery(ctx context.Context, tenant, cypher string, par
 			ptrs[i] = &values[i]
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			span.SetStatus(codes.Error, err.Error())
-			return nil, fmt.Errorf("execute query: scan: %w", err)
+			return nil, fmt.Errorf("scan: %w", err)
 		}
 
 		row := graphdb.QueryRow{Values: make([]graphdb.QueryValue, len(cols))}
@@ -993,12 +1044,7 @@ func (c *ageClient) ExecuteQuery(ctx context.Context, tenant, cypher string, par
 		result = append(result, row)
 	}
 	if err := rows.Err(); err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("execute query: iterate: %w", classifyErr(ctx, tenant, err))
-	}
-
-	if err := c.commit(span, tx, "execute query"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("iterate: %w", err)
 	}
 	return result, nil
 }

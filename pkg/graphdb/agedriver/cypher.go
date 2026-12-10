@@ -10,6 +10,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/complytime-labs/crosscodex/pkg/db"
 	"github.com/complytime-labs/crosscodex/pkg/graphdb"
 )
 
@@ -371,4 +372,60 @@ func classifyErr(ctx context.Context, tenant string, err error) error {
 		return fmt.Errorf("graph for tenant %q does not exist; create the tenant (or call CreateGraph) before using its graph: %w", tenant, graphdb.ErrGraphNotFound)
 	}
 	return err
+}
+
+// sqlstateReadOnlyTransaction is the SQLSTATE of a write PostgreSQL's
+// read-only transaction refused. pkg/db.IsPgErrorCode reads SQLSTATEs through
+// the SQLState() method, so this package still depends only on database/sql.
+const sqlstateReadOnlyTransaction = "25006"
+
+// callerQueryFaults lists the SQLSTATEs that, on ExecuteQuery's path, only the
+// caller's query text can cause, with the fixed message each gets. The wrapping
+// SQL is built from constants (the graph name, the AS list of agtype columns)
+// and contains no column or function references, so the driver cannot
+// trigger an undefined function or column, a repeated variable, a grouping
+// error or an unsupported feature; Apache AGE raises the data exceptions (22xxx)
+// while evaluating the query's own expressions and parsing its own text.
+// 42804 stays out on purpose: AGE raises it when the AS list's column count
+// differs from the RETURN items, and the driver computes that count itself.
+// Connection, resource, privilege, undefined-table and transaction-state
+// classes stay out too: they say the infrastructure failed, not the query.
+var callerQueryFaults = []struct{ sqlstate, message string }{
+	{"42601", "the query has a syntax error and was not run. Check it against the openCypher that Apache AGE supports, correct it, and send it again"},
+	{"42883", "the query calls a function that Apache AGE does not have and was not run. Check the function's name and spelling against the functions AGE supports, correct it, and send it again"},
+	{"42703", "the query uses a variable, property or field that is not defined where it is used and was not run. Introduce the variable in a MATCH or WITH clause before using it, correct the query, and send it again"},
+	{"42712", "the query declares the same variable more than once and was not run. Give each variable its own name, correct the query, and send it again"},
+	{"42P10", "the query uses a variable or clause in a position Apache AGE does not allow and was not run. Check where each variable is used, correct the query, and send it again"},
+	{"42803", "the query mixes aggregated and non-aggregated values and was not run. Return only aggregates, or group by the other values with WITH, correct the query, and send it again"},
+	{"0A000", "the query uses an openCypher feature that Apache AGE does not support. Rewrite it without that feature and send it again"},
+	{"22023", "the query failed because a function was given an argument it cannot use. Check the argument values and types, correct the query, and send it again"},
+	{"22P02", "the query failed because a value is not valid for the type it was used as. Check the value, correct the query, and send it again"},
+	{"22003", "the query failed because a number is out of range. Use values that fit, correct the query, and send it again"},
+	{"22012", "the query failed because it divides by zero. Guard the divisor, correct the query, and send it again"},
+}
+
+// errQueryWrites is ExecuteQuery's refusal of a query that writes, whether
+// PostgreSQL refused the write (25006) or the transaction-ID check caught it.
+var errQueryWrites = fmt.Errorf("%w: the query writes to the graph, but ExecuteQuery is read-only; write with CreateNode, CreateEdge, BulkCreateEdges or SupersedeFact instead",
+	graphdb.ErrReadOnlyViolation)
+
+// classifyQueryErr maps an error from running a caller's ExecuteQuery query
+// to the sentinel the caller can act on, by SQLSTATE: 25006 (a write the
+// read-only transaction refused) to graphdb.ErrReadOnlyViolation, and each
+// SQLSTATE in callerQueryFaults to graphdb.ErrInvalidCypher. All get a fixed
+// message: PostgreSQL's text can name the internal graph and reaches RPC
+// clients verbatim through those codes, so it is recorded on the span in ctx
+// instead, for operators. Any other error goes through classifyErr.
+func classifyQueryErr(ctx context.Context, tenant string, err error) error {
+	if db.IsPgErrorCode(err, sqlstateReadOnlyTransaction) {
+		trace.SpanFromContext(ctx).RecordError(err)
+		return errQueryWrites
+	}
+	for _, fault := range callerQueryFaults {
+		if db.IsPgErrorCode(err, fault.sqlstate) {
+			trace.SpanFromContext(ctx).RecordError(err)
+			return fmt.Errorf("%w: %s", graphdb.ErrInvalidCypher, fault.message)
+		}
+	}
+	return classifyErr(ctx, tenant, err)
 }
