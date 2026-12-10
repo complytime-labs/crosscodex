@@ -1,0 +1,19 @@
+deploy/README.md
+  s_1a8f4c32b15576::t_1902820c0eefc9 323
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e98cd0b725d06e1c87689b170ab6ee419f44b398",
+  "prompts": {},
+  "sessions": {
+    "s_1a8f4c32b15576": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "816c4d46-1777-4284-8b22-ee9a45bea90c",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
