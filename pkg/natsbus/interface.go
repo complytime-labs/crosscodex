@@ -37,6 +37,18 @@ type Client interface {
 	// the provided headers. Provenance headers take precedence on conflict.
 	PublishWithHeaders(ctx context.Context, subject string, data []byte, headers map[string][]string) error
 
+	// PublishConfirmed is PublishWithHeaders followed by a round trip to the
+	// server, so a nil error means the server received the message, not only
+	// that it was buffered in this process. PublishWithHeaders returns once
+	// the message is buffered, and a message buffered or in flight when the
+	// connection breaks is lost without an error. It does not confirm that
+	// any subscriber received the message: core NATS still delivers at most
+	// once. The wait is bounded by nats.publish_ack_timeout. An unconfirmed
+	// publish returns an error wrapping ErrNotConfirmed; the message may
+	// still arrive, so a caller that publishes again must tolerate a
+	// duplicate. Use it for results a waiting collector cannot do without.
+	PublishConfirmed(ctx context.Context, subject string, data []byte, headers map[string][]string) error
+
 	// Subscribe creates a subscription to the specified subject.
 	// The handler is called for each received message.
 	Subscribe(ctx context.Context, subject string, handler MessageHandler) (Subscription, error)

@@ -81,6 +81,8 @@ var _ = Describe("bootstrap telemetry wiring", func() {
 		cfg.Worker.MaxInFlight = 1
 		cfg.Worker.MaxQueuedBytes = 1 << 20
 		cfg.Worker.TasksPerTurn = 8
+		// The worker waits this long for the server to confirm each result.
+		cfg.NATS.PublishAckTimeout = 10 * time.Second
 
 		rt, err := bootstrap(ctx, cfg, WithLLMClient(fixedEmbeddingLLMClient{}))
 		Expect(err).NotTo(HaveOccurred())

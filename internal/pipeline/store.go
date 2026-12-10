@@ -826,12 +826,22 @@ func (s *PGStore) ResetStagesFrom(ctx context.Context, jobID, fromStage string, 
 		WHERE job_id = $2 AND stage_name = $3 AND tenant_id = $4
 	`
 
+	// A reset stage runs again from scratch, so the progress of its earlier
+	// run goes with its status and run status shows no stale counts while the
+	// stage waits to start (docs/dev/stage-progress.md, "A stage that runs again").
+	clearProgress := `DELETE FROM job_stage_progress WHERE job_id = $1 AND stage_name = $2 AND tenant_id = $3`
+
 	// Reset fromStage and all stages after it
 	for i := fromIndex; i < len(allStages); i++ {
 		if err := tx.Exec(ctx, query, StageStatusPending, jobID, allStages[i], tenantID); err != nil {
 			span.RecordError(err)
 			span.SetStatus(codes.Error, err.Error())
 			return fmt.Errorf("PGStore.ResetStagesFrom: reset stage %s failed: %w", allStages[i], err)
+		}
+		if err := tx.Exec(ctx, clearProgress, jobID, allStages[i], tenantID); err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+			return fmt.Errorf("PGStore.ResetStagesFrom: clearing the progress of stage %s failed: %w", allStages[i], err)
 		}
 	}
 
@@ -1171,7 +1181,10 @@ var _ analysis.ProgressStore = (*PGStore)(nil)
 // AddStageProgress adds d to the ctx tenant's progress row for the job's
 // stage, creating it on the first write: Total replaces the stored total,
 // every count is added (tasks_done by Succeeded+Failed), and last_success_at
-// and last_waiting_at keep the later of the stored and the delta's time. A job the ctx tenant
+// and last_waiting_at keep the later of the stored and the delta's time. A
+// Replace delta (the first write of a run of the stage) adds to zero and
+// compares against no stored time instead, so the row then holds that run's
+// counts alone, in one statement that no concurrent delta can interleave. A job the ctx tenant
 // does not have is ErrNotFound and writes nothing, so no row ever names
 // another tenant's job.
 func (s *PGStore) AddStageProgress(ctx context.Context, jobID, stageName string, d analysis.ProgressDelta) error {
@@ -1213,19 +1226,19 @@ func (s *PGStore) AddStageProgress(ctx context.Context, jobID, stageName string,
 		WHERE EXISTS (SELECT 1 FROM jobs WHERE job_id = $2 AND tenant_id = $1)
 		ON CONFLICT (tenant_id, job_id, stage_name) DO UPDATE SET
 			tasks_total = EXCLUDED.tasks_total,
-			tasks_done = job_stage_progress.tasks_done + EXCLUDED.tasks_done,
-			tasks_succeeded = job_stage_progress.tasks_succeeded + EXCLUDED.tasks_succeeded,
-			tasks_failed = job_stage_progress.tasks_failed + EXCLUDED.tasks_failed,
-			tasks_retried = job_stage_progress.tasks_retried + EXCLUDED.tasks_retried,
-			tasks_cache_hits = job_stage_progress.tasks_cache_hits + EXCLUDED.tasks_cache_hits,
-			last_success_at = GREATEST(job_stage_progress.last_success_at, EXCLUDED.last_success_at),
-			last_waiting_at = GREATEST(job_stage_progress.last_waiting_at, EXCLUDED.last_waiting_at),
+			tasks_done = CASE WHEN $12::boolean THEN 0 ELSE job_stage_progress.tasks_done END + EXCLUDED.tasks_done,
+			tasks_succeeded = CASE WHEN $12::boolean THEN 0 ELSE job_stage_progress.tasks_succeeded END + EXCLUDED.tasks_succeeded,
+			tasks_failed = CASE WHEN $12::boolean THEN 0 ELSE job_stage_progress.tasks_failed END + EXCLUDED.tasks_failed,
+			tasks_retried = CASE WHEN $12::boolean THEN 0 ELSE job_stage_progress.tasks_retried END + EXCLUDED.tasks_retried,
+			tasks_cache_hits = CASE WHEN $12::boolean THEN 0 ELSE job_stage_progress.tasks_cache_hits END + EXCLUDED.tasks_cache_hits,
+			last_success_at = GREATEST(CASE WHEN $12::boolean THEN NULL ELSE job_stage_progress.last_success_at END, EXCLUDED.last_success_at),
+			last_waiting_at = GREATEST(CASE WHEN $12::boolean THEN NULL ELSE job_stage_progress.last_waiting_at END, EXCLUDED.last_waiting_at),
 			updated_at = now()
 		RETURNING tenant_id
 	`
 	var written string
 	err = tx.QueryRow(ctx, query, tenantID, jobID, stageName, d.Total, d.Succeeded+d.Failed,
-		d.Succeeded, d.Failed, d.Retried, d.CacheHits, d.LastSuccessAt, d.LastWaitingAt).Scan(&written)
+		d.Succeeded, d.Failed, d.Retried, d.CacheHits, d.LastSuccessAt, d.LastWaitingAt, d.Replace).Scan(&written)
 	if errors.Is(err, sql.ErrNoRows) {
 		span.SetStatus(codes.Error, "job not found")
 		return fmt.Errorf("PGStore.AddStageProgress: job %q: %w", jobID, ErrNotFound)

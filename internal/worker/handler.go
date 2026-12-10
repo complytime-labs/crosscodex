@@ -81,7 +81,7 @@ func (w *Worker) handleMessage(ctx context.Context, msg *natsbus.Message) error 
 		return nil
 	}
 	if subjectParts.TenantID != tenantID {
-		w.rejectTenantMismatch(ctx, subjectParts, tenantID, taskID)
+		w.rejectTenantMismatch(ctx, subjectParts, tenantID, taskID, retryCount)
 		return nil
 	}
 
@@ -101,7 +101,7 @@ func (w *Worker) handleMessage(ctx context.Context, msg *natsbus.Message) error 
 		span.RecordError(ErrInvalidMessage)
 		span.SetStatus(codes.Error, "missing required headers")
 		if jobID != "" && tenantID != "" {
-			w.publishErrorResult(ctx, tenantID, natsbus.TaskType(taskType), jobID, taskID, "invalid_message")
+			w.publishErrorResult(ctx, tenantID, natsbus.TaskType(taskType), jobID, taskID, retryCount, "invalid_message")
 		}
 		return nil
 	}
@@ -123,7 +123,7 @@ func (w *Worker) handleMessage(ctx context.Context, msg *natsbus.Message) error 
 			slog.String("task_id", taskID),
 			slog.String("error", unmarshalErr.Error()),
 		)
-		w.handleTaskError(ctx, span, tenantID, natsbus.TaskType(taskType), jobID, taskID,
+		w.handleTaskError(ctx, span, tenantID, natsbus.TaskType(taskType), jobID, taskID, retryCount,
 			ErrInvalidPayload, "invalid_payload")
 		return nil
 	}
@@ -143,13 +143,13 @@ func (w *Worker) handleMessage(ctx context.Context, msg *natsbus.Message) error 
 		if len(runes) > 64 {
 			truncated = string(runes[:64])
 		}
-		w.handleTaskError(ctx, span, tenantID, natsbus.TaskType(taskType), jobID, taskID,
+		w.handleTaskError(ctx, span, tenantID, natsbus.TaskType(taskType), jobID, taskID, retryCount,
 			fmt.Errorf("%w: %s", ErrUnsupportedTaskType, truncated), "unsupported_task_type")
 		return nil
 	}
 
 	if taskErr != nil {
-		w.handleTaskError(ctx, span, tenantID, natsbus.TaskType(taskType), jobID, taskID, taskErr, errorCategory(taskErr))
+		w.handleTaskError(ctx, span, tenantID, natsbus.TaskType(taskType), jobID, taskID, retryCount, taskErr, errorCategory(taskErr))
 		return nil
 	}
 
@@ -163,8 +163,8 @@ func (w *Worker) handleMessage(ctx context.Context, msg *natsbus.Message) error 
 	w.recordSuccess(ctx, taskType, duration)
 	span.End()
 
-	if err := w.publishResult(ctx, tenantID, natsbus.TaskType(taskType), jobID, taskID, resultPayload); err != nil {
-		w.logger.Error("failed to publish result",
+	if err := w.publishResult(ctx, tenantID, natsbus.TaskType(taskType), jobID, taskID, retryCount, resultPayload); err != nil {
+		w.logger.Error("failed to publish result; its stage re-sends the task once the worker pool has been silent for analysis.engine.task_timeout",
 			"task_id", taskID,
 			"error", err,
 		)
@@ -249,7 +249,7 @@ func (w *Worker) handleEmbedding(ctx context.Context, payload *structpb.Struct, 
 	return buildEmbeddingResult(resp)
 }
 
-func (w *Worker) publishResult(ctx context.Context, tenantID string, taskType natsbus.TaskType, jobID, taskID string, payload *structpb.Struct) error {
+func (w *Worker) publishResult(ctx context.Context, tenantID string, taskType natsbus.TaskType, jobID, taskID string, retryCount int, payload *structpb.Struct) error {
 	subject, err := natsbus.ResultSubject(tenantID, taskType, jobID)
 	if err != nil {
 		return fmt.Errorf("building result subject: %w", err)
@@ -261,13 +261,34 @@ func (w *Worker) publishResult(ctx context.Context, tenantID string, taskType na
 	}
 
 	headers := map[string][]string{
-		headerTaskID: {taskID},
+		headerTaskID:     {taskID},
+		headerRetryCount: {strconv.Itoa(retryCount)},
 	}
 
-	return w.bus.PublishWithHeaders(ctx, subject, data, headers)
+	return w.deliverResult(ctx, subject, data, headers, taskID)
 }
 
-func (w *Worker) publishErrorResult(ctx context.Context, tenantID string, taskType natsbus.TaskType, jobID, taskID, errorMsg string) {
+// deliverResult publishes a task's result and waits for the NATS server to
+// confirm it received it (nats.publish_ack_timeout). A result that went out
+// but was not confirmed (the connection broke, or the server stalled) is
+// published once more: the collector ignores a duplicate, while a lost
+// result leaves its stage waiting until analysis.engine.task_timeout before
+// it re-sends the task. The headers echo the task's attempt
+// (headerRetryCount), so the collector can tell this answer from one to a
+// later attempt. It returns the last publish's error.
+func (w *Worker) deliverResult(ctx context.Context, subject string, data []byte, headers map[string][]string, taskID string) error {
+	err := w.bus.PublishConfirmed(ctx, subject, data, headers)
+	// ErrPublishFailed with ErrNotConfirmed means nothing was sent (a
+	// misconfigured timeout); publishing again would fail the same way.
+	if !errors.Is(err, natsbus.ErrNotConfirmed) || errors.Is(err, natsbus.ErrPublishFailed) {
+		return err
+	}
+	w.logger.Warn("the NATS server did not confirm a task result; publishing it again",
+		"task_id", taskID, "subject", subject, "error", err)
+	return w.bus.PublishConfirmed(ctx, subject, data, headers)
+}
+
+func (w *Worker) publishErrorResult(ctx context.Context, tenantID string, taskType natsbus.TaskType, jobID, taskID string, retryCount int, errorMsg string) {
 	subject, err := natsbus.ResultSubject(tenantID, taskType, jobID)
 	if err != nil {
 		w.logger.Error("failed to build error result subject",
@@ -278,15 +299,17 @@ func (w *Worker) publishErrorResult(ctx context.Context, tenantID string, taskTy
 	}
 
 	headers := map[string][]string{
-		headerTaskID: {taskID},
-		headerError:  {errorMsg},
+		headerTaskID:     {taskID},
+		headerRetryCount: {strconv.Itoa(retryCount)},
+		headerError:      {errorMsg},
 	}
 
-	if err := w.bus.PublishWithHeaders(ctx, subject, nil, headers); err != nil {
-		w.logger.Error("failed to publish error result",
+	if err := w.deliverResult(ctx, subject, nil, headers, taskID); err != nil {
+		w.logger.Error("failed to publish error result; its stage re-sends the task once the worker pool has been silent for analysis.engine.task_timeout",
 			"task_id", taskID,
 			"error", err,
 		)
+		w.recordError(ctx, string(taskType), "publish_error")
 		return
 	}
 	w.publishProgress(ctx, string(taskType))
@@ -298,7 +321,7 @@ func (w *Worker) publishErrorResult(ctx context.Context, tenantID string, taskTy
 // that dispatched the task listens on. The header tenant is never used to
 // route the result and is not echoed in it, so a forged header cannot
 // address another tenant. The logs are operator-only, so both IDs are logged.
-func (w *Worker) rejectTenantMismatch(ctx context.Context, subject natsbus.WorkSubjectParts, headerTenantID, taskID string) {
+func (w *Worker) rejectTenantMismatch(ctx context.Context, subject natsbus.WorkSubjectParts, headerTenantID, taskID string, retryCount int) {
 	w.logger.Error("task rejected: the "+natsbus.HeaderTenantID+" header tenant differs from the work subject's tenant. "+
 		"Publish each task with an "+natsbus.HeaderTenantID+" header equal to the tenant in its subject",
 		"task_id", taskID,
@@ -315,11 +338,11 @@ func (w *Worker) rejectTenantMismatch(ctx context.Context, subject natsbus.WorkS
 		w.logger.Error("subject tenant rejected after parsing", "error", err)
 		return
 	}
-	w.publishErrorResult(subjectCtx, subject.TenantID, natsbus.TaskType(subject.TaskType), subject.JobID, taskID,
+	w.publishErrorResult(subjectCtx, subject.TenantID, natsbus.TaskType(subject.TaskType), subject.JobID, taskID, retryCount,
 		natsbus.ResultErrorTenantMismatch)
 }
 
-func (w *Worker) handleTaskError(ctx context.Context, span trace.Span, tenantID string, taskType natsbus.TaskType, jobID, taskID string, err error, category string) {
+func (w *Worker) handleTaskError(ctx context.Context, span trace.Span, tenantID string, taskType natsbus.TaskType, jobID, taskID string, retryCount int, err error, category string) {
 	// Log only the sanitized category — not err.Error() — to prevent upstream
 	// LLM API responses (which may include credentials or prompt fragments)
 	// from leaking into structured logs shipped to SIEMs.
@@ -335,7 +358,7 @@ func (w *Worker) handleTaskError(ctx context.Context, span trace.Span, tenantID 
 	// (Jaeger, OTLP) do not receive raw upstream error messages.
 	span.SetStatus(codes.Error, category)
 	w.recordError(ctx, string(taskType), category)
-	w.publishErrorResult(ctx, tenantID, taskType, jobID, taskID, category)
+	w.publishErrorResult(ctx, tenantID, taskType, jobID, taskID, retryCount, category)
 }
 
 func (w *Worker) recordSuccess(ctx context.Context, taskType string, durationMS float64) {

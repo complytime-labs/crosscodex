@@ -276,9 +276,9 @@ message JobStage {
   StageProgress progress = 10;
 }
 
-// StageProgress counts an analyzer stage's tasks. A resumed stage adds its
-// counts onto the earlier run's, so tasks_done can exceed tasks_total, which
-// is the resumed run's task count.
+// StageProgress counts an analyzer stage's tasks. A stage that runs again in
+// the same job (a retry from failure, a resumed job) starts its counts over:
+// they describe its latest run alone, so tasks_done never exceeds tasks_total.
 message StageProgress {
   // Tasks the stage dispatched (set by the latest run of the stage).
   int32 tasks_total = 1;

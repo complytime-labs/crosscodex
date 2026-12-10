@@ -17,9 +17,12 @@ import (
 )
 
 // ProgressDelta is the change in one stage's task progress since the last
-// write. Total is the stage's task count and replaces the stored one; every
-// other count is added to the stored count, so a resumed stage accumulates
-// onto its earlier run. Done is not carried: the store derives it as
+// write. Total is the stage's task count and replaces the stored one. Every
+// other count is added to the stored count, except in a Replace delta, which
+// replaces the stored row outright (counts and times, not only Total). The
+// first write of each run of a stage is a Replace delta, so a stage that runs
+// again in the same job (a resume from failure, a restart that resumes the
+// job) shows its current run's counts alone, never the sum of two runs. Done is not carried: the store derives it as
 // Succeeded+Failed. Succeeded includes CacheHits and other pre-built
 // results. LastSuccessAt is the latest worker success in the delta, nil when
 // there was none; results served without a worker never set it.
@@ -29,13 +32,14 @@ import (
 // when the delta saw none.
 type ProgressDelta struct {
 	Total, Succeeded, Failed, Retried, CacheHits int
+	Replace                                      bool
 	LastSuccessAt                                *time.Time
 	LastWaitingAt                                *time.Time
 }
 
 // ProgressStore persists stage progress deltas. The tenant comes from ctx.
 // Implementations add each delta to the (tenant, job, stage) row, creating
-// it on the first write.
+// it on the first write, and replace the row with a Replace delta.
 type ProgressStore interface {
 	AddStageProgress(ctx context.Context, jobID, stageName string, d ProgressDelta) error
 }
@@ -144,11 +148,13 @@ func newStageProgress(store ProgressStore, jobID, stage string, interval time.Du
 
 // Start records the stage's task count and its pre-built results, preBuilt
 // of which cacheHits came from the result cache, and starts the ticker. The
+// first write replaces the stored row: this run is the stage's current one. The
 // pre-built results count as succeeded but not as worker successes, so they
 // leave LastSuccessAt unset. Call it once, before any observer event.
 func (p *stageProgress) Start(ctx context.Context, total, preBuilt, cacheHits int) {
 	p.mu.Lock()
 	p.pending.Total = total
+	p.pending.Replace = true
 	p.pending.Succeeded += preBuilt
 	p.pending.CacheHits += cacheHits
 	p.dirty = true
@@ -286,6 +292,7 @@ func (p *stageProgress) flush(ctx context.Context) error {
 	// (e.g. the connection dropped after COMMIT) is re-queued here and its
 	// counts are added twice by the next write.
 	p.mu.Lock()
+	p.pending.Replace = p.pending.Replace || d.Replace
 	p.pending.Succeeded += d.Succeeded
 	p.pending.Failed += d.Failed
 	p.pending.Retried += d.Retried

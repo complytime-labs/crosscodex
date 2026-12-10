@@ -50,6 +50,24 @@ func connectOptions(cfg config.NATSConfig, o clientOptions) []nats.Option {
 		nats.ReconnectWait(o.reconnectWait),
 		nats.MaxReconnects(o.maxReconnects),
 		nats.Name("crosscodex"),
+		// Core NATS loses messages silently around these events, so they
+		// are logged: they tell an operator why a task result went missing.
+		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
+			o.logger.Warn("lost the connection to the NATS server; reconnecting (nats.reconnect_wait, nats.max_reconnects). "+
+				"Core NATS messages in flight, such as task results, may be lost; an analysis stage re-sends a task whose result never arrives",
+				"error", err)
+		}),
+		nats.ReconnectHandler(func(nc *nats.Conn) {
+			o.logger.Info("reconnected to the NATS server", "url", nc.ConnectedUrlRedacted())
+		}),
+		nats.ErrorHandler(func(_ *nats.Conn, sub *nats.Subscription, err error) {
+			attrs := []any{"error", err}
+			if sub != nil {
+				attrs = append(attrs, "subject", sub.Subject)
+			}
+			o.logger.Error("NATS client error; when it is a slow consumer, messages for the subscription were dropped "+
+				"because its handler fell behind", attrs...)
+		}),
 	}
 	if o.tlsConfig != nil {
 		natsOpts = append(natsOpts, nats.Secure(o.tlsConfig))
@@ -217,6 +235,28 @@ func (c *client) PublishWithHeaders(ctx context.Context, subject string, data []
 	}
 	c.recordPublish(ctx, start)
 	span.SetStatus(codes.Ok, "")
+	return nil
+}
+
+// PublishConfirmed publishes like PublishWithHeaders, then flushes: the
+// server answers the flush's PING only after it has processed every message
+// before it on this connection.
+func (c *client) PublishConfirmed(ctx context.Context, subject string, data []byte, headers map[string][]string) error {
+	if c.ackTimeout <= 0 {
+		// Programmatic configs bypass pkg/config validation; fail closed
+		// rather than wait under an already-expired deadline.
+		return fmt.Errorf("publish to %s: %w: %w: nats.publish_ack_timeout is %s; set it to a positive duration such as 10s",
+			subject, ErrPublishFailed, ErrNotConfirmed, c.ackTimeout)
+	}
+	if err := c.PublishWithHeaders(ctx, subject, data, headers); err != nil {
+		return err
+	}
+	flushCtx, cancel := context.WithTimeout(ctx, c.ackTimeout)
+	defer cancel()
+	if err := c.conn.FlushWithContext(flushCtx); err != nil {
+		return fmt.Errorf("publish to %s: %w: the NATS server did not confirm receipt within nats.publish_ack_timeout (%s), "+
+			"so the message may be lost or may still arrive: %w", subject, ErrNotConfirmed, c.ackTimeout, err)
+	}
 	return nil
 }
 

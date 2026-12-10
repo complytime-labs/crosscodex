@@ -207,6 +207,19 @@ type CollectionHandle struct {
 	redispatchMu *sync.Mutex
 	releaseOnce  sync.Once
 
+	// retryCounts is each task's current attempt (0 for the first send),
+	// which every redispatch raises by one, and taskMap the tasks by ID to
+	// redispatch; both guarded by mu. redispatchFailed ends a task whose
+	// redispatch could not be published. All three are nil on a handle built
+	// by a test Collector, which then re-sends no lost task.
+	retryCounts      map[string]int
+	taskMap          map[string]*analyzer.Task
+	redispatchFailed func(t *analyzer.Task, err error)
+	// resent is set when AwaitResults re-sent a task as lost: a copy may
+	// still wait in a worker queue after the collection completes, so the
+	// collection is abandoned even then. Only AwaitResults reads and writes it.
+	resent bool
+
 	// publishAbandon announces this collection as abandoned; abandon calls
 	// it at most once. It is nil on a handle built by a test Collector.
 	publishAbandon func(ctx context.Context)

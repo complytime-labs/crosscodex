@@ -489,7 +489,7 @@ var _ = Describe("Handler worker progress", func() {
 	})
 
 	It("publishes no tick when the result could not be published", func() {
-		bus.PublishWithHeadersFunc = func(context.Context, string, []byte, map[string][]string) error {
+		bus.PublishConfirmedFunc = func(context.Context, string, []byte, map[string][]string) error {
 			return natsbus.ErrPublishFailed
 		}
 		Expect(worker.ExportHandleMessage(w, context.Background(), classifyTask())).To(Succeed())

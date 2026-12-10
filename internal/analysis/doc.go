@@ -43,8 +43,9 @@
 // model. Workers start one job's tasks in the order they were published
 // (other jobs' tasks take turns between them; see internal/worker, Sharing
 // the Worker Between Jobs), and a model server that loads models on demand
-// pays a model swap whenever consecutive tasks name different models; analyzers generate a panel's tasks per pair or control,
-// every model in turn, so the generated order swaps on nearly every task.
+// pays a model swap whenever consecutive tasks name different models;
+// analyzers generate a panel's tasks per pair or control, every model in
+// turn, so the generated order swaps on nearly every task.
 // Only the queue order changes: the collection expects the same tasks, and
 // results are collected in arrival order as before.
 //
@@ -83,13 +84,25 @@
 // or error (including an error that will be retried); it sends no tick when
 // the result publish fails or the task is dropped before any result (a
 // message without a valid tenant, say). The Collector resets the idle timer
-// on any task result or worker progress, so a stage fails with
-// ErrTaskTimeout only once the pool has been silent for Timeout. Ticks never
-// count as results.
+// on any task result or worker progress. Ticks never count as results.
+//
+// When the pool has been silent for Timeout, nothing is running or queueing
+// this collection's pending tasks (a task's LLM call must end within
+// Timeout), so their results or work messages were lost: core NATS delivers
+// at most once. The Collector re-sends each pending task (resendLost) as its
+// next attempt from the CollectRequest.MaxRetries budget, counted in
+// analysis.tasks.retried with cause lost_result, and keeps waiting; it fails
+// the stage with ErrTaskTimeout only when a pending task has used its
+// budget. Workers echo a task's X-Retry-Count on its result, and the
+// Collector ignores an error result of an attempt older than the current one
+// (a late answer to a lost attempt), while a success of any attempt
+// completes the task once. A busy pool never triggers a re-send, because a
+// pending task may only be queued behind other work.
 //
 // Because any busy pool resets the idle timer, it cannot catch a lost task
-// (work runs on core NATS: no redelivery after a worker crash or a dropped
-// message). CollectRequest.StageTimeout (pipeline.stage_timeout, set with
+// while other work keeps the pool busy (work runs on core NATS: no
+// redelivery after a worker crash or a dropped message).
+// CollectRequest.StageTimeout (pipeline.stage_timeout, set with
 // WithStageTimeout) does: it caps the whole collection, nothing resets it,
 // and past it the stage fails with ErrStageTimeout, keeping the results
 // received so far. A tick, forged or legitimate, can delay a stage's failure
@@ -135,7 +148,9 @@
 // pool whose results nobody will read, and each one is a billed LLM call.
 // The collection then publishes exactly one tenant-scoped control message on
 // natsbus.AbandonedSubject and stops its pending retries, and every worker
-// drops the collection's tasks before calling the LLM.
+// drops the collection's tasks before calling the LLM. A collection that
+// completes after re-sending a lost task publishes it too: a copy of that
+// task may still be queued.
 //
 // The abandon is keyed by CollectionHandle.CollectionID, a random UUID that
 // PrepareCollect creates for each collection and the Dispatcher sends with

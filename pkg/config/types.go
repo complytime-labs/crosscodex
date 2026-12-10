@@ -643,7 +643,10 @@ func (c *ResultCacheConfig) ForTenant(tenantID string) ResultCacheTenantConfig {
 // except retry_on_timeout is global-only.
 type EngineConfig struct {
 	// TaskTimeout is how long an analyzer stage waits while the whole LLM
-	// worker pool is silent before it fails. Any task result of the stage,
+	// worker pool is silent before it re-sends its unanswered tasks, whose
+	// results were lost (each re-send uses one of the task's max_retries
+	// attempts), or fails when an unanswered task has none left. A single
+	// task's LLM call must end within it. Any task result of the stage,
 	// or any worker progress tick, resets the timer. A worker ticks after
 	// any task result it publishes, success or error (including an error
 	// that will be retried), for any stage, job, tenant or daemon; it sends

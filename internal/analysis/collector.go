@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -92,7 +93,7 @@ func WithCollectorTelemetry(tp trace.TracerProvider, mp metric.MeterProvider) Co
 			)
 			c.abandonCounter, _ = meter.Int64Counter(
 				"analysis.collections.abandoned",
-				metric.WithDescription("Collections that ended without all results, by task_type and outcome of the abandon publish"),
+				metric.WithDescription("Collections that ended without all results, or completed after re-sending a lost task, by task_type and outcome of the abandon publish"),
 			)
 			c.noSuccessCounter, _ = meter.Int64Counter(
 				"analysis.collections.no_success",
@@ -188,11 +189,35 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 	}
 
 	var mu sync.Mutex
+	// redispatchFailed ends a task whose redispatch could not be published.
+	// Every redispatch failure ends its task this way: a retry after an error
+	// result and a re-send of a task whose result was lost.
+	var resultChan chan analyzer.TaskResult
+	redispatchFailed := func(t *analyzer.Task, err error) {
+		c.logger.Error("redispatch failed", "task_id", t.TaskID, "error", err)
+		mu.Lock()
+		if !pending[t.TaskID] {
+			// An earlier attempt's answer ended the task meanwhile; it
+			// already has its one result.
+			mu.Unlock()
+			return
+		}
+		delete(pending, t.TaskID)
+		mu.Unlock()
+		if req.Progress != nil {
+			req.Progress.TaskFailed()
+		}
+		resultChan <- analyzer.TaskResult{
+			TaskID:   t.TaskID,
+			TaskType: t.TaskType,
+			Error:    fmt.Errorf("%w: redispatch failed: %w", ErrRetryExhausted, err),
+		}
+	}
 	watch := &successWatch{}
 	// failed wakes AwaitResults to check the no-success window on a
 	// failure; one pending wake-up is enough.
 	failed := make(chan struct{}, 1)
-	resultChan := make(chan analyzer.TaskResult, len(req.ExpectedIDs))
+	resultChan = make(chan analyzer.TaskResult, len(req.ExpectedIDs))
 	doneChan := make(chan struct{})
 
 	// Subscribe to result subject with handler
@@ -243,6 +268,17 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 
 		// Handle error results with retry
 		if taskErr != nil {
+			// An error from an attempt older than the one in flight (a late
+			// answer to an attempt re-sent as lost) says nothing about the
+			// current attempt, which may still succeed: ignore it. A success
+			// of any attempt completes the task. The attempt is the task's
+			// X-Retry-Count, which the worker echoes; a result without it (or
+			// not a number) counts as current.
+			if attempt, err := strconv.Atoi(getHeader(msg.Headers, headerRetryCount)); err == nil && attempt < retryCounts[taskID] {
+				c.logger.Debug("ignoring error result of an earlier attempt", "task_id", taskID,
+					"attempt", attempt, "current_attempt", retryCounts[taskID])
+				return nil
+			}
 			now := time.Now()
 			// A failure more than the idle Timeout after the previous one
 			// ends a starvation: the run before it no longer counts, and
@@ -316,19 +352,7 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 						default:
 						}
 						if err := req.Dispatcher.Redispatch(redispatchCtx, *t, req.TaskType, req.JobID, collectionID, retry+1); err != nil {
-							c.logger.Error("redispatch failed", "task_id", t.TaskID, "error", err)
-							// On redispatch failure, mark as failed
-							mu.Lock()
-							delete(pending, t.TaskID)
-							mu.Unlock()
-							if req.Progress != nil {
-								req.Progress.TaskFailed()
-							}
-							resultChan <- analyzer.TaskResult{
-								TaskID:   t.TaskID,
-								TaskType: t.TaskType,
-								Error:    fmt.Errorf("%w: redispatch failed: %w", ErrRetryExhausted, err),
-							}
+							redispatchFailed(t, err)
 						}
 					case <-ctx.Done():
 						return
@@ -432,6 +456,10 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 		CollectionID: collectionID,
 		released:     released,
 		redispatchMu: redispatchMu,
+		retryCounts:  retryCounts,
+		taskMap:      taskMap,
+
+		redispatchFailed: redispatchFailed,
 		publishAbandon: func(ctx context.Context) {
 			c.publishAbandon(ctx, tenantID, abandonSubject, req)
 		},
@@ -488,7 +516,9 @@ func (c *NATSCollector) AwaitResults(ctx context.Context, handle *CollectionHand
 	)
 
 	// complete is set only when every expected result arrived; any other
-	// return leaves tasks the workers would still run for nobody.
+	// return leaves tasks the workers would still run for nobody, and so does
+	// a completion after a re-send of a lost task, whose other copy may still
+	// be queued.
 	complete := false
 	// Release before abandon: release stops every retry, so no task of
 	// this collection is published after its abandon.
@@ -496,7 +526,7 @@ func (c *NATSCollector) AwaitResults(ctx context.Context, handle *CollectionHand
 		if err := handle.release(); err != nil {
 			c.logger.Warn("failed to release collection subscriptions", "job_id", handle.Req.JobID, "error", err)
 		}
-		if !complete {
+		if !complete || handle.resent {
 			handle.abandon(ctx)
 		}
 	}()
@@ -569,6 +599,11 @@ func (c *NATSCollector) AwaitResults(ctx context.Context, handle *CollectionHand
 			return results, fmt.Errorf("await results: %w", ctx.Err())
 
 		case <-idle.C:
+			resent, exhausted := c.resendLost(ctx, handle)
+			if resent {
+				idle.Reset(handle.Req.Timeout)
+				continue
+			}
 			span.RecordError(ErrTaskTimeout)
 			span.SetStatus(codes.Error, "timeout")
 
@@ -581,8 +616,12 @@ func (c *NATSCollector) AwaitResults(ctx context.Context, handle *CollectionHand
 				c.collectLatency.Record(ctx, float64(time.Since(start).Milliseconds()))
 			}
 
-			return results, fmt.Errorf("await results for job %s: no task result or worker progress for %s, %d of %d tasks complete; check that LLM workers are running, or raise analysis.engine.task_timeout if a single task takes longer than this: %w",
-				handle.Req.JobID, handle.Req.Timeout, len(results), len(handle.Req.ExpectedIDs), ErrTaskTimeout)
+			spent := ""
+			if exhausted {
+				spent = fmt.Sprintf(", and a task still unanswered has used all analysis.engine.max_retries (%d) re-sends", handle.Req.MaxRetries)
+			}
+			return results, fmt.Errorf("await results for job %s: no task result or worker progress for %s, %d of %d tasks complete%s; check that LLM workers are running, or raise analysis.engine.task_timeout if a single task takes longer than this: %w",
+				handle.Req.JobID, handle.Req.Timeout, len(results), len(handle.Req.ExpectedIDs), spent, ErrTaskTimeout)
 
 		case <-stageCap.C:
 			span.RecordError(ErrStageTimeout)
@@ -705,6 +744,77 @@ func checkNoSuccess(handle *CollectionHandle, timer *time.Timer) *NoSuccessError
 	}
 }
 
+// resendLost runs when the idle timer fires: for Timeout
+// (analysis.engine.task_timeout) the collection got no result and the whole
+// worker pool sent no progress tick, so no worker is running or queueing a
+// task (a task's LLM call, llm.timeout × (llm.max_retries + 1), must finish
+// within task_timeout). Every task still pending then had its result lost,
+// most likely a core NATS message dropped in transit, or its work message
+// lost before a worker took it. resendLost re-sends each of them as one more
+// attempt from the per-task retry budget (analysis.engine.max_retries),
+// counted as a retry with cause lost_result, and reports resent true so the
+// collection keeps waiting. It re-sends nothing and reports exhausted true
+// when any pending task has used its budget, so the collection fails with
+// the idle-timeout error; with a budget of 0, or on a handle built by a test
+// Collector, it re-sends nothing and reports neither. A re-sent task whose
+// redispatch cannot be published fails like any failed redispatch.
+//
+// A lost result's LLM call was made, but its answer never reached the
+// collector, so it is not in the result cache: each re-send costs one more
+// LLM call. When the pool was only silent (a single task running longer than
+// task_timeout), the original may still answer; the first answer counts and
+// the other is ignored, and handle.resent makes AwaitResults abandon the
+// collection so a copy still queued is dropped instead of run.
+func (c *NATSCollector) resendLost(ctx context.Context, handle *CollectionHandle) (resent, exhausted bool) {
+	if handle.retryCounts == nil || handle.Req.MaxRetries <= 0 {
+		return false, false
+	}
+	handle.mu.Lock()
+	lost := make([]*analyzer.Task, 0, len(handle.pending))
+	for id := range handle.pending {
+		task := handle.taskMap[id]
+		if task == nil {
+			handle.mu.Unlock()
+			return false, false
+		}
+		if handle.retryCounts[id] >= handle.Req.MaxRetries {
+			handle.mu.Unlock()
+			return false, true
+		}
+		lost = append(lost, task)
+	}
+	// Raise the attempt before the re-send goes out, so a late error of
+	// the lost attempt is recognised as stale.
+	attempts := make([]int, len(lost))
+	for i, t := range lost {
+		handle.retryCounts[t.TaskID]++
+		attempts[i] = handle.retryCounts[t.TaskID]
+	}
+	handle.mu.Unlock()
+	if len(lost) == 0 {
+		// Every result arrived as the timer fired; doneChan ends the wait.
+		return true, false
+	}
+
+	handle.resent = true
+	for i, t := range lost {
+		if c.retriedCounter != nil {
+			c.retriedCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("cause", causeLostResult)))
+		}
+		if handle.Req.Progress != nil {
+			handle.Req.Progress.TaskRetried()
+		}
+		c.logger.Warn("re-sending a task whose result never arrived: the whole worker pool was silent for analysis.engine.task_timeout, "+
+			"so its result or work message was lost in transit; the re-send uses one of the task's analysis.engine.max_retries attempts and one more LLM call",
+			"task_id", t.TaskID, "task_type", string(handle.Req.TaskType), "job_id", handle.Req.JobID,
+			"attempt", attempts[i], "max_retries", handle.Req.MaxRetries)
+		if err := handle.Req.Dispatcher.Redispatch(ctx, *t, handle.Req.TaskType, handle.Req.JobID, handle.CollectionID, attempts[i]); err != nil {
+			handle.redispatchFailed(t, err)
+		}
+	}
+	return true, false
+}
+
 // successWatch is a collection's run of failed task results since its last
 // success, which the no-success window measures. CollectionHandle.mu guards
 // it.
@@ -769,6 +879,9 @@ const (
 	causeTimeout   = "timeout"
 	causeRateLimit = "rate_limit"
 	causeOther     = "other"
+	// causeLostResult is a re-send of a task whose result never arrived
+	// (see resendLost).
+	causeLostResult = "lost_result"
 )
 
 // retryCause names why a task failed and whether it may be re-sent. A new

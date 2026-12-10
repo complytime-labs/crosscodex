@@ -99,6 +99,14 @@
 // error and moves on. See ErrInvalidMessage, ErrUnsupportedTaskType,
 // ErrInvalidPayload, ErrLLMCall, ErrTenantConfig.
 //
+// Every result, success or error, echoes the task's X-Retry-Count (the
+// attempt it answers) and is published with natsbus.Client.PublishConfirmed,
+// so the NATS server confirms it received it within nats.publish_ack_timeout.
+// An unconfirmed result is published once more (deliverResult); the
+// collector ignores the duplicate. A result that still fails is logged and
+// counted as publish_error, and the collector re-sends the task once the
+// pool is silent for analysis.engine.task_timeout.
+//
 // # Audit Emission
 //
 // LLM audit events are published via NATSAuditEmitter, which implements

@@ -158,8 +158,9 @@ total is the tasks the stage dispatched. done is ok plus failed: the tasks
 that finished. ok includes the cached tasks, answered from the result cache
 instead of the model. retried counts retry attempts, not tasks: a task
 retried twice counts 2. last success is the time since a worker last
-completed a task (cache hits do not move it), or never. A resumed stage
-adds to its earlier counts, so done can exceed total. A stage without
+completed a task (cache hits do not move it), or never. A stage that runs
+again in the same job (a retry from failure, a resumed job) shows its
+latest run only; done never exceeds total. A stage without
 recorded progress (not started, or a job from before progress was recorded)
 has no row, and no "progress" object in --json.
 
