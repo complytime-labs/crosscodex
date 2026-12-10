@@ -1,0 +1,53 @@
+internal/pipeline/service_bdd_test.go
+  s_1a8f4c32b15576::t_1dd7eba899be73 1120-1141
+internal/analysis/lost_result_bdd_test.go
+  s_1a8f4c32b15576::t_d97326d9c98c99 222-224,242-244
+  s_1a8f4c32b15576::t_dd8b057910e32a 216,236,252
+  s_1a8f4c32b15576::t_25b516edfb51e7 217-221,225-235,237-241,245-251,253-264
+  s_1a8f4c32b15576::t_c7d4282f92d5d2 265
+cmd/crosscodex/connect_bdd_test.go
+  s_1a8f4c32b15576::t_8cc427cd8512be 298-302,304,310-312,315-323
+  s_1a8f4c32b15576::t_7b1bdce8b981ad 10
+internal/analysis/export_test.go
+  s_1a8f4c32b15576::t_25b516edfb51e7 44-49
+test/tooling/deploy-config-copies.venom.yml
+  s_1a8f4c32b15576::t_a7b0c06b988394 15
+  s_1a8f4c32b15576::t_536766e83c938e 1-14,16-50
+internal/analysis/doc.go
+  s_1a8f4c32b15576::t_1dd7eba899be73 104-105
+  s_1a8f4c32b15576::t_25b516edfb51e7 46-48,103
+internal/worker/fairshare_bdd_test.go
+  s_1a8f4c32b15576::t_7766c98d78be6d 288
+  s_1a8f4c32b15576::t_a6cb7d4347ed2f 264,284-287,289-308
+internal/testcerts/client_bdd_test.go
+  s_1a8f4c32b15576::t_d69280dd04a497 4-6,8-10,21-56,129-148,189-210
+deploy/README.md
+  s_1a8f4c32b15576::t_1902820c0eefc9 352-360,362-365
+  s_1a8f4c32b15576::t_d69280dd04a497 361
+.taskfiles/test.yml
+  s_1a8f4c32b15576::t_ac1e5d09988407 74
+deploy/config.yaml
+  s_1a8f4c32b15576::t_62053b8dfbd2a5 75-77
+internal/worker/export_test.go
+  s_1a8f4c32b15576::t_aa7809e15bfa79 16-19
+internal/worker/fairqueue_property_test.go
+  s_1a8f4c32b15576::t_8df1e59071c925 13-14,17-19,22-28,45,67-73
+internal/worker/result_delivery_bdd_test.go
+  s_1a8f4c32b15576::t_7e2232d622372b 139-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "046f1f1f2f762ff48a66f7caa8f555b7ce7ece74",
+  "prompts": {},
+  "sessions": {
+    "s_1a8f4c32b15576": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "816c4d46-1777-4284-8b22-ee9a45bea90c",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
