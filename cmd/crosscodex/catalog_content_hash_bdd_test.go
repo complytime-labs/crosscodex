@@ -71,6 +71,35 @@ var _ = Describe("catalog content-hash", func() {
 		}))
 	})
 
+	It("prints no note for an OSCAL catalog, whose byte hash is the catalog's content_hash", func() {
+		stdout, _, err := execute(newRootCmd(), "catalog", "content-hash", writeTemp([]byte(`{"catalog":{"uuid":"u","metadata":{"title":"t"}}}`)))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stdout).To(ContainSubstring("(bytes)"))
+		Expect(stdout).NotTo(ContainSubstring("Note:"))
+	})
+
+	DescribeTable("warns that the byte hash of a converted-document source is not the imported catalog's",
+		func(content string) {
+			stdout, _, err := execute(newRootCmd(), "catalog", "content-hash", writeTemp([]byte(content)))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stdout).To(ContainSubstring("(bytes)"))
+			Expect(stdout).To(ContainSubstring("Note:"))
+			Expect(stdout).To(ContainSubstring("not the content hash 'catalog inspect' shows"))
+			Expect(stdout).To(ContainSubstring("converted output (structured.json)"))
+		},
+		Entry("a PDF", "%PDF-1.7\n1 0 obj\n"),
+		Entry("plain text", "1. Use MFA\n2. Patch weekly\n"),
+		Entry("JSON that is not OSCAL", `{"elements":[]}`),
+	)
+
+	It("keeps the JSON for a source file free of the note", func() {
+		stdout, _, err := execute(newRootCmd(), "catalog", "content-hash", "--json", writeTemp([]byte("plain text")))
+		Expect(err).NotTo(HaveOccurred())
+		var got map[string]string
+		Expect(json.Unmarshal([]byte(stdout), &got)).To(Succeed())
+		Expect(got).To(HaveLen(3))
+	})
+
 	It("hashes the bytes when an OSCAL catalog also looks like ingestion output", func() {
 		content := []byte(`{"catalog":{"uuid":"u","metadata":{"title":"t"}},"schema_version":"1","elements":[]}`)
 		path := writeTemp(content)

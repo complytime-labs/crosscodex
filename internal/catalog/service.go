@@ -971,12 +971,13 @@ func (s *Service) SearchControls(ctx context.Context, req *connect.Request[cross
 // Helper functions
 
 // UnsupportedFormatError explains why a document that failed OSCAL detection
-// cannot be imported. Only OSCAL JSON is supported, so the advice depends on
+// cannot be imported. Only OSCAL JSON is read directly (other documents need
+// ingestion, which converts them before this point), so the advice depends on
 // what was sent: a declared Gemara catalog, OSCAL in XML or YAML, bytes that
 // are not valid JSON (including a damaged OSCAL file), another OSCAL model
 // (a profile is the common mistake), or other JSON without the OSCAL root key.
 func UnsupportedFormatError(format crosscodexv1.CatalogFormat, data []byte) error {
-	const supported = "Only OSCAL JSON catalogs can be imported"
+	const supported = "Without ingestion configured on the server (ingestion.address), only OSCAL JSON catalogs can be imported"
 	if format == crosscodexv1.CatalogFormat_CATALOG_FORMAT_GEMARA {
 		return fmt.Errorf("unsupported catalog format: Gemara catalogs cannot be imported yet. "+
 			"%s; convert the document to an OSCAL catalog and import it with format OSCAL", supported)

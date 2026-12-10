@@ -250,11 +250,11 @@ func (g *generator) Verify(ctx context.Context, data []byte) (*VerifiedLink, err
 		// key rather than tampered with (see ErrUntrustedKey for why an
 		// unsigned keyid is safe to rely on here).
 		sigs := env.Sigs()
-		if !slices.ContainsFunc(sigs, func(s in_toto.Signature) bool { return s.KeyID == keyID }) {
-			keyIDs := make([]string, len(sigs))
-			for i, s := range sigs {
-				keyIDs[i] = s.KeyID
-			}
+		keyIDs := make([]string, len(sigs))
+		for i, s := range sigs {
+			keyIDs[i] = s.KeyID
+		}
+		if !slices.Contains(keyIDs, keyID) {
 			return nil, newUntrustedKeyError(keyIDs, err)
 		}
 		return nil, fmt.Errorf("verify signature: %w: %w", ErrVerificationFailed, err)
@@ -336,6 +336,15 @@ func (g *generator) VerifyLayout(ctx context.Context, data []byte) (*VerifiedLay
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
 		g.recordMetrics(ctx, operation, "failure", start)
+		// As for a link: no signature naming the trusted key means another
+		// key signed the layout (see ErrUntrustedKey), not that it was altered.
+		sigKeyIDs := make([]string, len(dsseEnv.Signatures))
+		for i, s := range dsseEnv.Signatures {
+			sigKeyIDs[i] = s.KeyID
+		}
+		if !slices.Contains(sigKeyIDs, keyID) {
+			return nil, newUntrustedKeyError(sigKeyIDs, err)
+		}
 		return nil, fmt.Errorf("verify layout signature: %w: %w", ErrVerificationFailed, err)
 	}
 

@@ -47,6 +47,7 @@ var (
 // naming the setting it concerns.
 func validate(cfg *Config, tracker *sourceTracker) error {
 	err := errors.Join(
+		validateCLI(&cfg.CLI, tracker),
 		validateTLS(&cfg.TLS, tracker),
 		validateStorage(&cfg.Storage, tracker),
 		validateLogging(&cfg.Logging, tracker),
@@ -95,6 +96,14 @@ func (p *problems) addFrom(source, path, format string, args ...any) {
 }
 
 func (p problems) err() error { return errors.Join(p...) }
+
+func validateCLI(cli *CLISettings, tracker *sourceTracker) error {
+	if cli.HealthTimeout <= 0 {
+		return fieldErrorf("cli.health_timeout", "cli.health_timeout %s%s must be positive: it bounds how long the CLI waits for the daemon's health check, so set a positive duration such as 5s: %w",
+			cli.HealthTimeout, formatSource(tracker, "cli.health_timeout"), ErrInvalidConfig)
+	}
+	return nil
+}
 
 func validateNATS(nats *NATSConfig, tracker *sourceTracker) error {
 	var p problems

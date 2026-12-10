@@ -23,6 +23,7 @@ func expectOnlyFieldError(err error, path string) {
 // reach that field's validation. Each call returns an independent value.
 func validConfig() *config.Config {
 	return &config.Config{
+		CLI:     config.CLISettings{HealthTimeout: 5 * time.Second},
 		TLS:     config.TLSConfig{Mode: "off"},
 		Storage: config.StorageConfig{Objects: config.ObjectStorageConfig{Backend: "local"}},
 		Logging: config.LoggingConfig{Level: "info", Format: "text"},

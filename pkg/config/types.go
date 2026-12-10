@@ -346,7 +346,16 @@ type CLISettings struct {
 	NoColor         bool   `yaml:"no_color" json:"no_color"`
 	Endpoint        string `yaml:"endpoint" json:"endpoint"`
 	UploadChunkSize int    `yaml:"upload_chunk_size" json:"upload_chunk_size"`
+	// HealthTimeout bounds how long the CLI waits for the daemon's answer to
+	// the health check it makes before a command. A daemon busy with a job
+	// can answer slowly; raise it when commands fail with "did not answer its
+	// health check". Must be positive.
+	HealthTimeout time.Duration `yaml:"health_timeout" json:"health_timeout"`
 }
+
+// DefaultCLIHealthTimeout is the compiled default for cli.health_timeout,
+// also used by a CLI built without a loaded configuration.
+const DefaultCLIHealthTimeout = 5 * time.Second
 
 // LoggingConfig configures structured logging.
 type LoggingConfig struct {
@@ -1564,6 +1573,7 @@ type ClientConfig struct {
 	NoColor         bool          `json:"nocolor"`
 	Endpoint        string        `json:"endpoint"`
 	UploadChunkSize int           `json:"upload_chunk_size"`
+	HealthTimeout   time.Duration `json:"health_timeout"`
 	LLM             LLMConfig     `json:"llm"`
 	TLS             TLSConfig     `json:"tls"`
 	Logging         LoggingConfig `json:"logging"`
@@ -1605,6 +1615,7 @@ func (c *Config) CLIConfig() ClientConfig {
 		NoColor:         c.CLI.NoColor,
 		Endpoint:        c.CLI.Endpoint,
 		UploadChunkSize: c.CLI.UploadChunkSize,
+		HealthTimeout:   c.CLI.HealthTimeout,
 		LLM:             c.LLM,
 		TLS:             c.TLS,
 		Logging:         c.Logging,

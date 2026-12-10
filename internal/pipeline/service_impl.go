@@ -219,7 +219,7 @@ func (s *Service) GetJob(ctx context.Context, req *connect.Request[pb.GetJobRequ
 	job, err := s.store.GetJob(ctx, req.Msg.JobId)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, errors.New("job not found"))
+			return nil, connect.NewError(connect.CodeNotFound, JobNotFoundError(req.Msg.JobId))
 		}
 		span.RecordError(err)
 		span.SetStatus(otelcodes.Error, err.Error())
@@ -346,9 +346,10 @@ func (s *Service) CancelJob(ctx context.Context, req *connect.Request[pb.CancelJ
 		attribute.String("job.id", req.Msg.JobId),
 	)
 
-	if _, err := s.store.GetJob(ctx, req.Msg.JobId); err != nil {
+	job, err := s.store.GetJob(ctx, req.Msg.JobId)
+	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, errors.New("job not found"))
+			return nil, connect.NewError(connect.CodeNotFound, JobNotFoundError(req.Msg.JobId))
 		}
 		span.RecordError(err)
 		span.SetStatus(otelcodes.Error, err.Error())
@@ -359,7 +360,7 @@ func (s *Service) CancelJob(ctx context.Context, req *connect.Request[pb.CancelJ
 	rj, ok := s.running[req.Msg.JobId]
 	if !ok {
 		s.mu.Unlock()
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("job is not running"))
+		return nil, connect.NewError(connect.CodeFailedPrecondition, notRunningError(job))
 	}
 	if rj.completing {
 		s.mu.Unlock()
@@ -369,7 +370,10 @@ func (s *Service) CancelJob(ctx context.Context, req *connect.Request[pb.CancelJ
 	}
 	if rj.cancelled {
 		s.mu.Unlock()
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("job is not running"))
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"cannot cancel job %s: it was already cancelled and is still stopping. "+
+				"Check \"crosscodex run status %s\"; once it has stopped it can be retried with \"crosscodex run retry %s\"",
+			job.JobID, job.JobID, job.JobID))
 	}
 	rj.cancel(ErrJobCancelled)
 	rj.cancelled = true
@@ -382,6 +386,23 @@ func (s *Service) CancelJob(ctx context.Context, req *connect.Request[pb.CancelJ
 	return connect.NewResponse(&pb.CancelJobResponse{
 		Cancelled: true,
 	}), nil
+}
+
+// JobNotFoundError is the NotFound error for a job the tenant cannot see. It
+// is the same for a missing job and another tenant's, so it reveals neither.
+func JobNotFoundError(jobID string) error {
+	return fmt.Errorf("job %q not found for this tenant. Check the job ID that \"crosscodex run start\" printed when the job was submitted", jobID)
+}
+
+// notRunningError explains why a stored job that is not running cannot be
+// cancelled: there is nothing to cancel, and a failed or cancelled job can be
+// retried.
+func notRunningError(job *Job) error {
+	if job.Status == JobStatusFailed || job.Status == JobStatusCancelled {
+		return fmt.Errorf("cannot cancel job %s: its status is %q, so there is nothing to cancel. To run it again, use \"crosscodex run retry %s\"",
+			job.JobID, job.Status, job.JobID)
+	}
+	return fmt.Errorf("cannot cancel job %s: its status is %q, so there is nothing to cancel", job.JobID, job.Status)
 }
 
 func (s *Service) RetryJob(ctx context.Context, req *connect.Request[pb.RetryJobRequest]) (*connect.Response[pb.RetryJobResponse], error) {
@@ -403,7 +424,7 @@ func (s *Service) RetryJob(ctx context.Context, req *connect.Request[pb.RetryJob
 	job, err := s.store.GetJob(ctx, req.Msg.JobId)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, errors.New("job not found"))
+			return nil, connect.NewError(connect.CodeNotFound, JobNotFoundError(req.Msg.JobId))
 		}
 		span.RecordError(err)
 		span.SetStatus(otelcodes.Error, err.Error())

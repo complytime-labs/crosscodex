@@ -110,6 +110,9 @@ type tenantScopedRequest interface {
 // return, the caller's own tenant's data as if it were the one asked for. An
 // empty tenant_context means "my tenant" and passes. The message echoes only
 // the requested ID and the caller's own tenant, never another tenant's data.
+// The advice fits both kinds of request, because the message cannot tell them
+// apart: the --tenant flag is optional on most commands but required on
+// "crosscodex admin retention|hold|cleaning".
 func checkRequestedTenant(msg any, authenticated string) error {
 	scoped, ok := msg.(tenantScopedRequest)
 	if !ok {
@@ -121,8 +124,8 @@ func checkRequestedTenant(msg any, authenticated string) error {
 	}
 	return connect.NewError(connect.CodePermissionDenied, fmt.Errorf(
 		"request names tenant %q, but your client certificate authenticates tenant %q, and a request acts only on its "+
-			"certificate's tenant. Drop the tenant from the request (the --tenant flag), or connect with a certificate "+
-			"issued for tenant %q", requested, authenticated, requested))
+			"certificate's tenant. Name your certificate's tenant in the request (--tenant %q), or omit the tenant where it "+
+			"is optional, or connect with a certificate issued for tenant %q", requested, authenticated, authenticated, requested))
 }
 
 func (i *connectAuthInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {

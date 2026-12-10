@@ -591,6 +591,19 @@ var _ = Describe("Root Command", func() {
 				Expect(stdout).To(ContainSubstring("valid"))
 			})
 
+			DescribeTable("says validate checks only OSCAL JSON and that import checks other documents",
+				func(content string) {
+					Expect(os.WriteFile(tmpFile, []byte(content), 0o644)).To(Succeed())
+					_, _, err := execute(newRootCmd(), "catalog", "validate", tmpFile)
+					Expect(err).To(HaveOccurred())
+					Expect(err.Error()).To(ContainSubstring("'catalog validate' checks only OSCAL JSON, locally"))
+					Expect(err.Error()).To(ContainSubstring("PDF, DOCX, HTML and text documents are checked by the server on 'catalog import' when the deployment has ingestion"))
+					Expect(err.Error()).NotTo(ContainSubstring("Only OSCAL JSON catalogs can be imported"))
+				},
+				Entry("a PDF", "%PDF-1.7\n1 0 obj"),
+				Entry("JSON without the catalog key", `{"foo": "bar"}`),
+			)
+
 			DescribeTable("explains what the document is and how to fix it, as import does",
 				func(content, advice string) {
 					Expect(os.WriteFile(tmpFile, []byte(content), 0o644)).To(Succeed())

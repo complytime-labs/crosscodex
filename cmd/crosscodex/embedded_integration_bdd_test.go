@@ -46,7 +46,7 @@ var _ = Describe("Embedded daemon startup (S1/S3)", func() {
 	})
 
 	It("is healthy over mTLS", func() {
-		Expect(healthCheck(ctx, sharedState.client)).To(Succeed())
+		Expect(healthCheck(ctx, sharedState.client, healthTimeout(sharedState.cfg))).To(Succeed())
 	})
 
 	It("has RLS enabled with policies on the tenant-scoped catalog tables", func() {
@@ -294,13 +294,13 @@ var _ = Describe("Graceful shutdown (S4)", func() {
 		pidFile := state.daemon.pidFile
 		client := state.client
 
-		Expect(healthCheck(ctx, client)).To(Succeed())
+		Expect(healthCheck(ctx, client, config.DefaultCLIHealthTimeout)).To(Succeed())
 
 		state.daemon.stop()
 		state.daemon = nil // prevent double-stop in cleanup
 
 		Expect(pidFile).NotTo(BeAnExistingFile())
-		Expect(healthCheck(ctx, client)).NotTo(Succeed(), "old client should fail after shutdown")
+		Expect(healthCheck(ctx, client, config.DefaultCLIHealthTimeout)).NotTo(Succeed(), "old client should fail after shutdown")
 
 		var one int
 		err := pool.QueryRow(ctx, "SELECT 1").Scan(&one)
@@ -559,7 +559,7 @@ var _ = Describe("Bug records", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(connectrpc.CodeOf(err)).To(Equal(connectrpc.CodeInvalidArgument))
 		Expect(err.Error()).To(ContainSubstring("unsupported catalog format"))
-		Expect(err.Error()).To(ContainSubstring("Only OSCAL JSON catalogs can be imported"))
+		Expect(err.Error()).To(ContainSubstring("only OSCAL JSON catalogs can be imported"))
 		Expect(err.Error()).NotTo(ContainSubstring("structurer"))
 		cats, err := listCatalogs(ctx, sharedState.client)
 		Expect(err).NotTo(HaveOccurred())
@@ -615,7 +615,7 @@ var _ = Describe("Bug record #4 — startup health vs DB reachability", func() {
 		state, cleanup := startTestDaemon()
 		defer cleanup()
 		state.daemon.resources.dbPool.Close()
-		Expect(healthCheck(ctx, state.client)).To(MatchError(ContainSubstring("database: database unreachable")))
+		Expect(healthCheck(ctx, state.client, healthTimeout(state.cfg))).To(MatchError(ContainSubstring("database: database unreachable")))
 	})
 })
 

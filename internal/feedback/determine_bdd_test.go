@@ -305,7 +305,7 @@ var _ = Describe("Service.RecordDetermination", func() {
 			r := determineReq(svcTenant, mA1B1, true)
 			r.FinalType = pb.RelationshipType_RELATIONSHIP_TYPE_SUBSET_OF
 			return r
-		}(), connect.CodeInvalidArgument, "cannot change a mapping's type", "Record is_valid=false and re-run the analysis"),
+		}(), connect.CodeInvalidArgument, "cannot change a mapping's type", "Record is_valid=false", "--invalid --rationale", "and re-run the analysis"),
 		Entry("when edge cleaning already retired the mapping", reviewerCtx(), determineReq(svcTenant, mA2B1, false),
 			connect.CodeFailedPrecondition, "has no live edge in the graph", "edge cleaning retired it", "crosscodex results export j1"),
 		Entry("for an unknown job", reviewerCtx(), func() *pb.RecordDeterminationRequest {
@@ -330,7 +330,8 @@ var _ = Describe("Service.RecordDetermination", func() {
 		Expect(err).NotTo(HaveOccurred())
 		before := snapshot(store, g)
 		_, err = determine(mA1B1, false)
-		expectConnectError(err, connect.CodeFailedPrecondition, "already invalid by determination "+first.GetDeterminationId(), "is_valid=true")
+		expectConnectError(err, connect.CodeFailedPrecondition, "already invalid by determination "+first.GetDeterminationId(), "is_valid=true",
+			"crosscodex results determine "+svcJob+" "+mA1B1+" --valid --rationale")
 		Expect(snapshot(store, g)).To(Equal(before))
 	})
 

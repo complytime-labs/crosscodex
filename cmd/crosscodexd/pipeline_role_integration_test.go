@@ -176,13 +176,13 @@ var _ = Describe("crosscodexd role=pipeline as a standalone, network-addressable
 				"with pipeline running as a standalone process (error: %s)", getResp.Msg.GetJob().GetError().GetMessage()))
 
 		// The job already completed above, so CancelJob is expected to
-		// report "not running" rather than succeed -- this still proves
+		// refuse a job with nothing to cancel rather than succeed -- this still proves
 		// CancelJob round-trips over the network to a real pipeline process.
 		cancelResp, err := backend.CancelJob(ctxTenant, connect.NewRequest(&pb.CancelJobRequest{JobId: jobID}))
 		if err == nil {
 			Expect(cancelResp.Msg.Cancelled).To(BeFalse())
 		} else {
-			Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
 		}
 
 		// RetryJob round-trips too: a completed job has nothing to resume

@@ -68,6 +68,7 @@ cli:
   no_color: false
   endpoint: ""
   upload_chunk_size: 1048576
+  health_timeout: 5s
 logging:
   level: warn
   format: text

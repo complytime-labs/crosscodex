@@ -70,7 +70,7 @@ for this to show. The thresholds are `feedback.min_agreement` and
 reviewer (the same sentinels as cleaning decisions: `ErrReviewerNotRegistered`,
 `ErrReviewerDeleted`). `final_type` may be unset or the mapping's own type;
 anything else is refused with an instruction to record `is_valid=false` and
-re-run the analysis. Transitions on the mapping's review:
+re-run the analysis. Server messages that tell the caller to record a verdict name both the API field and the CLI command (`is_valid=true ('crosscodex results determine <job> <mapping> --valid --rationale <why>')`), because API and CLI users read the same text. Transitions on the mapping's review:
 
 | Review now | `is_valid=false` | `is_valid=true` |
 |---|---|---|
