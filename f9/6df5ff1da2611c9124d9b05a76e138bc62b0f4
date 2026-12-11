@@ -1,0 +1,25 @@
+go.sum
+  s_1c7f7628bcbec3::t_d6b25cb0aa4fa6 1318-1319,1349-1350
+deploy/Dockerfile
+  s_1c7f7628bcbec3::t_7e04399f832111 3
+.taskfiles/dev.yml
+  s_1c7f7628bcbec3::t_7e04399f832111 7,9
+go.mod
+  s_1c7f7628bcbec3::t_7e04399f832111 3,386,391
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f96df5ff1da2611c9124d9b05a76e138bc62b0f4",
+  "prompts": {},
+  "sessions": {
+    "s_1c7f7628bcbec3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "aedf4d7f-0caf-4bb6-881f-5d72305bb0f2",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
