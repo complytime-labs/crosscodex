@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Builder: matches go.mod (go 1.26.11).
+# Builder: matches go.mod (go 1.26.12).
 FROM golang:1.26 AS builder
 WORKDIR /src
 
