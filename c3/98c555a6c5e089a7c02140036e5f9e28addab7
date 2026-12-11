@@ -1,0 +1,23 @@
+README.md
+  s_f81416f9e7e4f6::t_65aa9d2aaa12de 47
+test/ingestion/testdata/README.md
+  s_f81416f9e7e4f6::t_c4c4a3fb7175db 82
+deploy/compose.ingestion.yaml
+  s_f81416f9e7e4f6::t_65aa9d2aaa12de 33,35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c398c555a6c5e089a7c02140036e5f9e28addab7",
+  "prompts": {},
+  "sessions": {
+    "s_f81416f9e7e4f6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "586f7104-d70d-4a4e-b0e0-4b9f2fa05a69",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
