@@ -1,0 +1,33 @@
+deploy/.env.example
+  s_51c93b33bd13e5::t_d7486a741ca041 90-97
+.github/workflows/ingestion-integration.yml
+  s_51c93b33bd13e5::t_1a53c206d0541b 7-15,62-76,80,105-106
+.taskfiles/deploy.yml
+  s_51c93b33bd13e5::t_4b560a8083c25d 169-173,715-716,752-754
+.taskfiles/test/integration.yml
+  s_51c93b33bd13e5::t_e493654b2818b6 421-423
+deploy/compose.ingestion-source.yaml
+  s_51c93b33bd13e5::t_0a8d17e736ed66 1-15
+deploy/compose.ingestion.yaml
+  s_51c93b33bd13e5::t_f2ab6636432afc 9-18,37-38
+deploy/local_up.sh
+  s_51c93b33bd13e5::t_a1987a14e5b45d 26-29,40-43,210-212
+test/tooling/deploy-ingestion.venom.yml
+  s_51c93b33bd13e5::t_da302e00a6bb5f 29-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7901457e9a97ab5d496a66b1b43195c8a9c2de47",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
