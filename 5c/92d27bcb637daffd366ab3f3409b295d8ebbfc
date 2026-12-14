@@ -1,0 +1,22 @@
+.taskfiles/dev.yml
+  s_51c93b33bd13e5::t_63623a592de92e 124-189,192
+  s_51c93b33bd13e5::t_4167c74a9f049e 190-191,193
+.github/workflows/ci.yml
+  s_51c93b33bd13e5::t_fea785dd3bf85f 57-74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5c92d27bcb637daffd366ab3f3409b295d8ebbfc",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
