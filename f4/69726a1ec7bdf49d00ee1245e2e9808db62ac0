@@ -1,0 +1,25 @@
+README.md
+  s_51c93b33bd13e5::t_2ab854f2a745be 15,17,19-21,23,25-27,29,253,413-418,1262,1290,1352
+docs/dev/feedback-cleaning-results-spec.md
+  s_51c93b33bd13e5::t_4db78e275d5707 15,140-141,181
+docs/oscal-mapping-export.md
+  s_51c93b33bd13e5::t_2851cc46df0a37 9
+docs/pre-0.0.1-history.md
+  s_51c93b33bd13e5::t_bf54dae7739c40 1-463
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f469726a1ec7bdf49d00ee1245e2e9808db62ac0",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
