@@ -1,0 +1,24 @@
+.taskfiles/deploy.yml
+  s_51c93b33bd13e5::t_57950f23e59247 437
+  s_51c93b33bd13e5::t_ffd6cfd58507a8 375-404,430-436,442-443
+test/tooling/deploy-preconditions.venom.yml
+  s_51c93b33bd13e5::t_6081faf1a34e55 1,44-88
+test/tooling/lib/deploy-ingestion.sh
+  s_51c93b33bd13e5::t_1709f8460137f9 8-9,11-14,27-33,44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5cc55be85f072608a664fc8effabf7de0e7855ca",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
