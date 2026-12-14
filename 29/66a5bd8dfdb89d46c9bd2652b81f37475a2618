@@ -1,0 +1,21 @@
+api/proto/crosscodex/v1/common.proto
+  s_51c93b33bd13e5::t_24078acee875a8 28
+api/proto/crosscodex/v1/ingestion.proto
+  s_51c93b33bd13e5::t_db6cd9da46d6f9 10-11,70-73,75-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2966a5bd8dfdb89d46c9bd2652b81f37475a2618",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
