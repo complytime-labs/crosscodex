@@ -1,0 +1,39 @@
+README.md
+  s_51c93b33bd13e5::t_6534521bbe5736 413,1175,1262,1264,1266-1269,1271
+deploy/README.md
+  s_51c93b33bd13e5::t_92f8d9530df6f8 671,705
+docs/README.md
+  s_51c93b33bd13e5::t_87e7f56f0001cb 1-42
+docs/daemon-administration.md
+  s_51c93b33bd13e5::t_b7b9d1c7bdc0c5 1-485
+docs/dev/cleaning.md
+  s_51c93b33bd13e5::t_6b5329157d3513 6
+docs/dev/feedback.md
+  s_51c93b33bd13e5::t_ea74b9ed14508b 7,65,149
+docs/dev/retention.md
+  s_51c93b33bd13e5::t_befd871cab8b10 6
+docs/edge-cleaning.md
+  s_51c93b33bd13e5::t_17e5331f7489be 1-87
+docs/mapping-feedback.md
+  s_51c93b33bd13e5::t_875b35a516db56 1-49
+docs/pre-0.0.1-history.md
+  s_51c93b33bd13e5::t_ec585fb966440a 170,175,247,418
+docs/retention-and-legal-holds.md
+  s_51c93b33bd13e5::t_c9741fd5f8a6d4 1-131
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "51685292cefbce218ce1087898da536a55b6adef",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
