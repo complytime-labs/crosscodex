@@ -1,0 +1,21 @@
+.grype.yaml
+  s_51c93b33bd13e5::t_24bb335c360916 22-24,26-36,39,41,44,46,49,51,54,56,59,61,63-64
+.trivyignore
+  s_51c93b33bd13e5::t_e5887e1b306376 3-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d47e79314bfe5dce2e9fed88c82944aed59dcaa7",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
