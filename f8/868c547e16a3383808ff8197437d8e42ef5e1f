@@ -1,0 +1,21 @@
+cmd/crosscodexd/main.go
+  s_51c93b33bd13e5::t_b6f3378843d0ed 26,61-66,70,72,74,76-81,87,89,91-92,94,97,101,105
+cmd/crosscodexd/main_bdd_test.go
+  s_51c93b33bd13e5::t_f545e65cbf1f83 232-250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f8868c547e16a3383808ff8197437d8e42ef5e1f",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
