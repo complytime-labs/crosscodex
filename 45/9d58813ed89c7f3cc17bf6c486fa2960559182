@@ -1,0 +1,35 @@
+test/tooling/deploy-images.venom.yml
+  s_51c93b33bd13e5::t_0e455437a9ea56 1-73
+  s_51c93b33bd13e5::t_aebeeabf60e48a 74
+deploy/.env.example
+  s_51c93b33bd13e5::t_414e21bda23791 31-37
+deploy/compose.yaml
+  s_51c93b33bd13e5::t_5081f31303b407 31-36
+  s_51c93b33bd13e5::t_760d990242a195 67,144,166
+.taskfiles/deploy.yml
+  s_51c93b33bd13e5::t_c73e10da2a13bc 6-33,203-209,212-222,283-294,392,407,427-429,478-480,629-631
+deploy/compose.backup.yaml
+  s_51c93b33bd13e5::t_093388e21a57fd 23,80
+deploy/compose.gateway-litellm.yaml
+  s_51c93b33bd13e5::t_b6de9993704bae 43-45
+test/deploy/smoke_up.sh
+  s_51c93b33bd13e5::t_fd2f11e1ea777f 180
+test/tooling/lib/deploy-ingestion.sh
+  s_51c93b33bd13e5::t_0241f8a23d887c 5-9,38-39,43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "459d58813ed89c7f3cc17bf6c486fa2960559182",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
