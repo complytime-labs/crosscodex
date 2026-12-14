@@ -1,0 +1,41 @@
+.github/dependabot.yml
+  s_51c93b33bd13e5::t_ed30e993057f83 7-9,14-45
+deploy/Dockerfile
+  s_51c93b33bd13e5::t_558fd0b9cc01a4 4,36,44
+deploy/Dockerfile.local
+  s_51c93b33bd13e5::t_efb0bb4d532f19 18,26,32
+deploy/compose.gateway-litellm.yaml
+  s_51c93b33bd13e5::t_b76f5491a59df7 7
+deploy/compose.yaml
+  s_51c93b33bd13e5::t_929ecfb3516c39 97
+deploy/db/Containerfile
+  s_51c93b33bd13e5::t_622cfcabc86a9e 9
+deploy/litellm/Containerfile
+  s_51c93b33bd13e5::t_ad630bb6865c42 3
+test/compose.backup.yaml
+  s_51c93b33bd13e5::t_e08b52f7d25eaa 60,72
+test/compose.yaml
+  s_51c93b33bd13e5::t_fc2552c830fb74 39,56,77,145,182
+test/grpc/Containerfile
+  s_51c93b33bd13e5::t_ff724eae45cd00 4,33
+test/ollama/Containerfile
+  s_51c93b33bd13e5::t_f4b042a1a73a4d 11
+test/tooling/deploy-config-copies.venom.yml
+  s_51c93b33bd13e5::t_766cedc64c48f4 53-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6ed6b2ae6281c0fed147a4b268ac6c860495d246",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
