@@ -1,0 +1,28 @@
+CONTRIBUTING.md
+  s_51c93b33bd13e5::t_ef542e602ea3f1 74,79-81
+  s_51c93b33bd13e5::t_1b5d98345902e2 82
+docs/dev/service-runtime.md
+  s_51c93b33bd13e5::t_ef542e602ea3f1 255
+  s_51c93b33bd13e5::t_a7b534a3a932f4 249-254,256-257
+AGENTS.md
+  s_51c93b33bd13e5::t_1ec7369c0f4c6e 18,22,44-47
+  s_51c93b33bd13e5::t_f4fc8f1f2bf5fc 48
+api/proto/crosscodex/v1/ingestion.proto
+  s_51c93b33bd13e5::t_1ec7369c0f4c6e 10-13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "df827398035f0efbf1ed13057cd75627dc557604",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
