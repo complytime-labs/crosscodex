@@ -1,0 +1,29 @@
+scripts/generate-llm-gateway-config.sh
+  s_51c93b33bd13e5::t_27ca6ff89434a2 17,30-31,58-59,65,120-128
+  s_51c93b33bd13e5::t_5cf1bc9cdd9953 129
+deploy/README.md
+  s_51c93b33bd13e5::t_40b2ca22c8cc2a 456,459,468,486,491
+test/tooling/openai-compat-provider.venom.yml
+  s_51c93b33bd13e5::t_40b2ca22c8cc2a 423
+  s_51c93b33bd13e5::t_31bc14244e7beb 136-137,263-299
+deploy/litellm/config.openai-compat.yaml.tmpl
+  s_51c93b33bd13e5::t_27ca6ff89434a2 14,30-31
+deploy/local_up.sh
+  s_51c93b33bd13e5::t_27ca6ff89434a2 96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "055d914171a39a170c3b5f78f9776fb9d4992031",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
