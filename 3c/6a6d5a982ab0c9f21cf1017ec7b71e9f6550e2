@@ -1,0 +1,19 @@
+.taskfiles/deploy.yml
+  s_51c93b33bd13e5::t_1a3805f74545ed 784-791
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3c6a6d5a982ab0c9f21cf1017ec7b71e9f6550e2",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
