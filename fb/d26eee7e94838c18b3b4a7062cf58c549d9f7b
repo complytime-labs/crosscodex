@@ -1,0 +1,53 @@
+deploy/README.md
+  s_51c93b33bd13e5::t_067ae761c7d15b 786,789
+internal/pipeline/errors.go
+  s_51c93b33bd13e5::t_f1bb1110b59025 78-82
+cmd/crosscodex/stageprogress.go
+  s_51c93b33bd13e5::t_1e65bbe2c2346c 13,26-27,38-40,52,67-72,121-128,131-132,134-135,138,141-151,153,155,160-161,167-198,200
+  s_51c93b33bd13e5::t_5d296abe25254e 199
+api/proto/crosscodex/v1/pipeline.proto
+  s_51c93b33bd13e5::t_e7854fd62a8437 313-316,318-322,326-331
+  s_51c93b33bd13e5::t_ed0effae50ef3f 332-334
+internal/pipeline/types.go
+  s_51c93b33bd13e5::t_f1bb1110b59025 104-106,112
+internal/pipeline/store.go
+  s_51c93b33bd13e5::t_f1bb1110b59025 8,83-84,111,1234-1235,1253,1294-1298,1351-1356
+internal/pipeline/store_integration_test.go
+  s_51c93b33bd13e5::t_7fa658b35696f6 10,789,803-813,815-866
+README.md
+  s_51c93b33bd13e5::t_067ae761c7d15b 372,374-377,381
+internal/pipeline/service_bdd_test.go
+  s_51c93b33bd13e5::t_567c6402e8fe0d 722-730
+cmd/crosscodex/embedded_bdd_test.go
+  s_51c93b33bd13e5::t_567c6402e8fe0d 1002,1008,1023-1024,1032-1033
+cmd/crosscodex/run_bdd_test.go
+  s_51c93b33bd13e5::t_e45aac66aab278 428,482,487,490-492,504-519,521-524,527-528,531,533-559,562-568,573,578-579,582-587,590-591,594,599-607,615,618
+internal/pipeline/export_test.go
+  s_51c93b33bd13e5::t_f1bb1110b59025 6,106-109
+internal/pipeline/store_bdd_test.go
+  s_51c93b33bd13e5::t_edd51fd5c3047f 7,15,1196,1198-1199,1203-1206,1210-1219,1233
+  s_51c93b33bd13e5::t_f60554114eb169 1063,1075
+  s_51c93b33bd13e5::t_f8f370d2fd54ae 1116
+cmd/crosscodex/run.go
+  s_51c93b33bd13e5::t_2f48a5a3bdca2f 173-183,186-189
+internal/pipeline/service_impl.go
+  s_51c93b33bd13e5::t_e7854fd62a8437 864
+docs/dev/stage-progress.md
+  s_51c93b33bd13e5::t_067ae761c7d15b 50,52-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fbd26eee7e94838c18b3b4a7062cf58c549d9f7b",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
