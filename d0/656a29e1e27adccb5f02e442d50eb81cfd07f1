@@ -1,0 +1,50 @@
+internal/pipeline/store_bdd_test.go
+  s_51c93b33bd13e5::t_4a7e225ea7d3bb 1090-1092
+docs/dev/telemetry.md
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 213
+internal/worker/handler.go
+  s_51c93b33bd13e5::t_9fee159d4c1a32 401
+internal/worker/doc.go
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 99-101
+internal/analysis/collector_fuzz_test.go
+  s_51c93b33bd13e5::t_408671650a8a76 19,40
+internal/analysis/failure.go
+  s_51c93b33bd13e5::t_9fee159d4c1a32 40-43,52,60
+cmd/crosscodex/run_bdd_test.go
+  s_51c93b33bd13e5::t_4a7e225ea7d3bb 561
+api/proto/crosscodex/v1/pipeline.proto
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 338-340
+README.md
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 378
+cmd/crosscodex/run.go
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 176-178
+deploy/README.md
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 791
+pkg/natsbus/types.go
+  s_51c93b33bd13e5::t_9fee159d4c1a32 59-63
+docs/pre-0.0.1-history.md
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 7
+docs/dev/stage-progress.md
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 48
+internal/analysis/collector.go
+  s_51c93b33bd13e5::t_408671650a8a76 866-869
+internal/analysis/collector_bdd_test.go
+  s_51c93b33bd13e5::t_d9c3cd6029cf15 958-959
+  s_51c93b33bd13e5::t_9fee159d4c1a32 333-339
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d0656a29e1e27adccb5f02e442d50eb81cfd07f1",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
