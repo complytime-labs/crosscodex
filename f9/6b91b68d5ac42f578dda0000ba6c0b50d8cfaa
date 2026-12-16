@@ -1,0 +1,53 @@
+internal/analysis/collector_bdd_test.go
+  s_51c93b33bd13e5::t_daf5fbccaf15b5 7-8,860,862,864,1058-1063,1076-1084,1088-1092
+  s_51c93b33bd13e5::t_27861e46438e76 975-977
+  s_51c93b33bd13e5::t_bd67f47b9e5d31 11,867-974,978-1024
+  s_51c93b33bd13e5::t_87ed453a462b59 1025
+internal/analysis/progress_bdd_test.go
+  s_51c93b33bd13e5::t_8ba7a84fe0e3fb 160,177,196,231,245,395,421
+  s_51c93b33bd13e5::t_e1cfe661c72999 68-70,85-90,99-103,167,237,258-342,550,575
+  s_51c93b33bd13e5::t_42661098049419 343-344
+internal/analysis/collector_fuzz_test.go
+  s_51c93b33bd13e5::t_010b68f5c636f6 1-25,27-38,41-43
+  s_51c93b33bd13e5::t_73f8e290f2c4ef 26
+  s_51c93b33bd13e5::t_eade0231ff01a2 39-40
+internal/analysis/progress.go
+  s_51c93b33bd13e5::t_278be7ad2ab97d 32-35,41,57-60,202,206-209,310-315
+internal/analysis/lost_result_bdd_test.go
+  s_51c93b33bd13e5::t_20082a23d623ee 280-281,355-356
+internal/analysis/export_test.go
+  s_51c93b33bd13e5::t_010b68f5c636f6 14-16
+internal/analysis/collector.go
+  s_51c93b33bd13e5::t_deb4426ed556a1 84,196,207,247,326,352,366,804,846,849-851,868-883
+  s_51c93b33bd13e5::t_73f8e290f2c4ef 253,262,847-848,852,855,857,859,861,863,865,867
+internal/analysis/progress_property_test.go
+  s_51c93b33bd13e5::t_d03dddae1371a8 8,36,49-50,58-63,85,98-108,114-115
+  s_51c93b33bd13e5::t_adfa9c54807149 116
+internal/worker/doc.go
+  s_51c93b33bd13e5::t_f5979698c3f2f2 96-104
+internal/analysis/doc.go
+  s_51c93b33bd13e5::t_8708eea7e151f5 122-129
+internal/analysis/types.go
+  s_51c93b33bd13e5::t_deb4426ed556a1 217
+internal/analysis/failure.go
+  s_51c93b33bd13e5::t_386ee598495830 1-6,9-97,99-101,103-111
+  s_51c93b33bd13e5::t_355ab6cf268351 7-8,98,102
+internal/analysis/lost_result_property_test.go
+  s_51c93b33bd13e5::t_20082a23d623ee 6,105-112,115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f96b91b68d5ac42f578dda0000ba6c0b50d8cfaa",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
