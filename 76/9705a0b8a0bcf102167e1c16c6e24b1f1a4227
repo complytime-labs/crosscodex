@@ -1,0 +1,23 @@
+deploy/README.md
+  s_51c93b33bd13e5::t_a3a7905e527c71 460,470,504-505,508,777
+deploy/config.yaml
+  s_51c93b33bd13e5::t_d552c838029238 102-112,146,150-153,165,175,191
+pkg/config/config_requires_bdd_test.go
+  s_51c93b33bd13e5::t_b4d3cd8dd3d0da 222-224,231-247
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "769705a0b8a0bcf102167e1c16c6e24b1f1a4227",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
