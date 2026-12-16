@@ -1,0 +1,26 @@
+internal/pipeline/service_bdd_test.go
+  s_51c93b33bd13e5::t_7a03893c2d01f3 703-710,720-721
+  s_51c93b33bd13e5::t_51d41d859654b7 701-702,711-719
+internal/pipeline/service_impl.go
+  s_51c93b33bd13e5::t_2be377545c16d2 847-848,864-865
+  s_51c93b33bd13e5::t_962c5627029dcf 866
+api/proto/crosscodex/v1/pipeline.proto
+  s_51c93b33bd13e5::t_2be377545c16d2 329-330
+  s_51c93b33bd13e5::t_498978677bd510 312-328,331-351
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "65ac4a59586012a5acba35a57d446a6569d48125",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
