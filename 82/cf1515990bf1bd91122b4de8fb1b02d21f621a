@@ -1,0 +1,29 @@
+docs/dev/stage-progress.md
+  s_51c93b33bd13e5::t_4ecc3ee3f8d1be 15,44-54,74
+docs/dev/migrations.md
+  s_51c93b33bd13e5::t_22f818b7543317 18
+docs/dev/telemetry.md
+  s_51c93b33bd13e5::t_a9c674f7dc060e 213
+README.md
+  s_51c93b33bd13e5::t_8a35ba6c1aa998 367-378
+deploy/README.md
+  s_51c93b33bd13e5::t_53ae72581617e2 784-794,803
+docs/pre-0.0.1-history.md
+  s_51c93b33bd13e5::t_2edf3e349417a1 7-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "82cf1515990bf1bd91122b4de8fb1b02d21f621a",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

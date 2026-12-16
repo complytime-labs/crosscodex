@@ -1,0 +1,46 @@
+internal/pipeline/stage_failures_fuzz_test.go
+  s_51c93b33bd13e5::t_45fa5f80ebfbe4 1-48
+internal/pipeline/errors.go
+  s_51c93b33bd13e5::t_0a2247c0425c3b 73-81
+internal/pipeline/stage_failures.go
+  s_51c93b33bd13e5::t_b8412ca15b6905 45-48
+  s_51c93b33bd13e5::t_0a2247c0425c3b 1-44,49-118
+internal/pipeline/store_integration_test.go
+  s_51c93b33bd13e5::t_b1eefb62243106 795,802
+  s_51c93b33bd13e5::t_d6c83e2705d94f 673,679-682,684-685,700-705,718,733,759-760,771-772,780,783-794,796-801,803-807
+internal/pipeline/store.go
+  s_51c93b33bd13e5::t_657874babb368d 1187-1191,1198-1201,1228-1230,1233,1235,1246-1254,1260,1289-1291,1322,1337-1338,1343-1348
+  s_51c93b33bd13e5::t_b8aadfb24b413b 1349
+pkg/db/db_integration_bdd_test.go
+  s_51c93b33bd13e5::t_a78fa77dbc952d 1406-1413
+internal/pipeline/types.go
+  s_51c93b33bd13e5::t_657874babb368d 102-103,108
+  s_51c93b33bd13e5::t_45fa5f80ebfbe4 7
+internal/pipeline/export_test.go
+  s_51c93b33bd13e5::t_45fa5f80ebfbe4 99-104
+pkg/db/role_check.go
+  s_51c93b33bd13e5::t_56faa47e9d7301 173
+pkg/db/role_check_integration_bdd_test.go
+  s_51c93b33bd13e5::t_cea5487aa9021c 171-181
+internal/pipeline/store_bdd_test.go
+  s_51c93b33bd13e5::t_e7c786b800171b 1030,1039-1040,1057,1061-1128,1173-1174,1183-1184,1189-1217
+  s_51c93b33bd13e5::t_f1f8557816fb17 1218
+pkg/db/migrations/001_initial_schema.up.sql
+  s_51c93b33bd13e5::t_3faa0064779776 390-397,401
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6c2ec5e1f793454331478cd0da8d778023476f6b",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
