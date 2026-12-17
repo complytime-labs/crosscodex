@@ -1,0 +1,41 @@
+internal/analysis/doc.go
+  s_51c93b33bd13e5::t_71fd8c510ae70a 76-86,150-152
+internal/analysis/engine.go
+  s_51c93b33bd13e5::t_bcb1d1b63686aa 617,638-643
+  s_51c93b33bd13e5::t_8c91f094e83b48 791-792
+  s_51c93b33bd13e5::t_7312961db2e0ff 589-593,595,612-613,754-763,774-776,784-788,794
+  s_51c93b33bd13e5::t_cc935019fc0449 644-645
+pkg/config/nan_bdd_test.go
+  s_51c93b33bd13e5::t_c7819b53a5d180 43
+pkg/config/engine_bdd_test.go
+  s_51c93b33bd13e5::t_c7819b53a5d180 64-102
+pkg/config/defaults.go
+  s_51c93b33bd13e5::t_fbdf01b4e7aee0 129
+internal/pipeline/errors.go
+  s_51c93b33bd13e5::t_71fd8c510ae70a 117-118
+pkg/config/types.go
+  s_51c93b33bd13e5::t_fbdf01b4e7aee0 663-664,704-713,787-791
+  s_51c93b33bd13e5::t_41ab97b9db1976 792
+internal/analysis/engine_property_test.go
+  s_51c93b33bd13e5::t_7c189b26babeb7 4-5,11,17-18,153-200
+  s_51c93b33bd13e5::t_bfc26b114888d4 201-203
+internal/analysis/engine_bdd_test.go
+  s_51c93b33bd13e5::t_b24ff51fac3a3f 7,15,387,401-403,427-501,647-649,661-689
+  s_51c93b33bd13e5::t_edcf4b349bf168 690-691
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3eda0dab422e7f1f60f16d2aaef59b64df238f4f",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
