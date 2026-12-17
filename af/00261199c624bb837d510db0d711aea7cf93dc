@@ -1,0 +1,26 @@
+test/eval/crosswalk/labelinput.go
+  s_51c93b33bd13e5::t_6350dcbdafe4ef 147-148,153-154,157
+  s_51c93b33bd13e5::t_3168be178a72d8 149-152
+test/eval/crosswalk/labelinput_bdd_test.go
+  s_51c93b33bd13e5::t_b95897ad02341d 33-34,38,132-135
+test/tooling/lib/fake-crosscodex.sh
+  s_51c93b33bd13e5::t_b95897ad02341d 34
+test/eval/crosswalk/cmd/crosswalk-eval/main_bdd_test.go
+  s_51c93b33bd13e5::t_b95897ad02341d 133,140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "af00261199c624bb837d510db0d711aea7cf93dc",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
