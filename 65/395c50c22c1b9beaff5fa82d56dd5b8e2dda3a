@@ -1,0 +1,44 @@
+deploy/litellm/config.yaml
+  s_51c93b33bd13e5::t_e321fb5fc550ee 9,34-38
+  s_51c93b33bd13e5::t_ecf2da70f04b4c 39-41
+.taskfiles/test/litellm_config.yaml.tmpl
+  s_51c93b33bd13e5::t_e321fb5fc550ee 66-73
+test/tooling/openai-compat-provider.venom.yml
+  s_51c93b33bd13e5::t_ffe165480c569b 506,508,512
+  s_51c93b33bd13e5::t_0aeb873c989734 386,390-394,430-505,507,509-511,513-547
+deploy/praxis/config.models.yaml
+  s_51c93b33bd13e5::t_e321fb5fc550ee 152-157
+deploy/praxis/config.yaml
+  s_51c93b33bd13e5::t_e321fb5fc550ee 107-112
+deploy/local_up.sh
+  s_51c93b33bd13e5::t_cbe10d2d764148 21-22,75-76
+deploy/litellm/config.openai-compat.yaml.tmpl
+  s_51c93b33bd13e5::t_e321fb5fc550ee 11-13,16-17,29-33,81-85
+.taskfiles/deploy.yml
+  s_51c93b33bd13e5::t_cbe10d2d764148 669-671,678,779-781,788
+deploy/litellm/config.offline.yaml.tmpl
+  s_51c93b33bd13e5::t_e321fb5fc550ee 10,14-15,44-46
+  s_51c93b33bd13e5::t_1d802d76c1123c 47-48
+scripts/generate-llm-gateway-config.sh
+  s_51c93b33bd13e5::t_3af2468ef7cf1c 24-30,36-40,70-71,78-79,90-95,199
+  s_51c93b33bd13e5::t_d0bfadfb58a0a5 96,135,179,197
+deploy/praxis/config.offline.yaml.tmpl
+  s_51c93b33bd13e5::t_e321fb5fc550ee 14-15,88-90
+  s_51c93b33bd13e5::t_43700783ed7924 91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "65395c50c22c1b9beaff5fa82d56dd5b8e2dda3a",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
