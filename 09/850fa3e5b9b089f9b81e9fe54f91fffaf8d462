@@ -1,0 +1,32 @@
+pkg/config/critique.go
+  s_51c93b33bd13e5::t_312b33037c46c8 3-7,20-24,28-34
+pkg/config/defaults.go
+  s_51c93b33bd13e5::t_312b33037c46c8 177,186-189
+deploy/config.yaml
+  s_51c93b33bd13e5::t_dc4e4d6ba69777 104-110,116-122,155-156,188-197,201,203-209
+pkg/config/config_critique_bdd_test.go
+  s_51c93b33bd13e5::t_5164b3f5299e64 130,136-138,141,145-146,149-150,154-160,185-186
+pkg/config/config_requires_bdd_test.go
+  s_51c93b33bd13e5::t_e20efde0f28e86 8
+  s_51c93b33bd13e5::t_5164b3f5299e64 202-205,215,220-223,230-231,240,244-248,255,257-258
+test/tooling/openai-compat-provider.venom.yml
+  s_51c93b33bd13e5::t_e070c2ac54a267 548-556
+deploy/compose.offline-remote.yaml
+  s_51c93b33bd13e5::t_3a8ac3e6c01810 13-15,19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "09850fa3e5b9b089f9b81e9fe54f91fffaf8d462",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
