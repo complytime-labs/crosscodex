@@ -1,0 +1,33 @@
+pkg/prompt/prompt_bdd_test.go
+  s_51c93b33bd13e5::t_aaa6a5762bd51a 1216
+pkg/prompt/defaults/critique.yaml
+  s_51c93b33bd13e5::t_d1f7c09c9fcdc3 2,7-10,12-15,18-23,25-30,32-48,75,77-78
+internal/testspecs/deterministic_llm.go
+  s_51c93b33bd13e5::t_6b2579ff188c14 81-85
+cmd/crosscodex/prompt.go
+  s_51c93b33bd13e5::t_6b2579ff188c14 188-190,274
+internal/analyzer/critique/critique_bdd_test.go
+  s_51c93b33bd13e5::t_936fcbfa913fde 84-99,297,299,304,308-326,337,346,375,387,394,400
+  s_51c93b33bd13e5::t_6c18ad2fe7e666 307
+internal/analyzer/critique/parser_bdd_test.go
+  s_51c93b33bd13e5::t_aaa6a5762bd51a 26-28
+internal/analyzer/critique/critique.go
+  s_51c93b33bd13e5::t_6c18ad2fe7e666 117-120,300-310
+  s_51c93b33bd13e5::t_32b12115cfd0a8 258-261
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f183e44a2ee0c6151a0dc5cd34ba6d5acb6b3c25",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
