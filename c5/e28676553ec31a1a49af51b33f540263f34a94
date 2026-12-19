@@ -1,0 +1,32 @@
+internal/pipeline/render_prompt_bdd_test.go
+  s_51c93b33bd13e5::t_37df4b8b77807e 235
+internal/analyzer/critique/critique_bdd_test.go
+  s_51c93b33bd13e5::t_edd0be80192389 306
+  s_51c93b33bd13e5::t_4e5d8ebc8d4ac8 85-88,96,298,304-305,311,319,322,328,336,372
+internal/analyzer/critique/critique.go
+  s_51c93b33bd13e5::t_4e5d8ebc8d4ac8 118-119,258-262,264,295,297
+internal/analyzer/critique/doc.go
+  s_51c93b33bd13e5::t_4e5d8ebc8d4ac8 5-6
+README.md
+  s_51c93b33bd13e5::t_17e6f84ae3f165 406,533
+pkg/prompt/defaults/critique.yaml
+  s_51c93b33bd13e5::t_dbbc89138ea2ca 7-10,12-17,20-23,25-27,40-43,45-51,73
+docs/pre-0.0.1-history.md
+  s_51c93b33bd13e5::t_17e6f84ae3f165 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c5e28676553ec31a1a49af51b33f540263f34a94",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
