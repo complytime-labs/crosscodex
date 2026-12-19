@@ -1,0 +1,19 @@
+test/eval/crosswalk/results/2026-12-19-blind-reasoning-critic.md
+  s_51c93b33bd13e5::t_a258099bd5dc1d 1-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f351eaabae8bff67a6fcd2cd934ad2825bfcebae",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
