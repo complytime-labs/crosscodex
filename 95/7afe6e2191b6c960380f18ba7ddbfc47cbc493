@@ -1,0 +1,20 @@
+README.md
+  s_51c93b33bd13e5::t_b9ea6bcc14a378 16,46-62
+  s_51c93b33bd13e5::t_3291d054737fb4 63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "957afe6e2191b6c960380f18ba7ddbfc47cbc493",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
