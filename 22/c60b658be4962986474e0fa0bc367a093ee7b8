@@ -1,0 +1,23 @@
+docs/dev/adr/0003-go-core-python-behind-wire-contracts.md
+  s_b63fe740a3314b::t_dccecf02128bbc 11,13,40
+  s_b63fe740a3314b::t_2734319f03ad62 1-10,12,14-39,41-114
+docs/dev/adr/index.md
+  s_b63fe740a3314b::t_dccecf02128bbc 11
+  s_b63fe740a3314b::t_5070b7662f5acf 7-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "22c60b658be4962986474e0fa0bc367a093ee7b8",
+  "prompts": {},
+  "sessions": {
+    "s_b63fe740a3314b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8515e8b0-3094-4652-850c-e35b35ebf6f8",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
