@@ -1,0 +1,24 @@
+AGENTS.md
+  s_51c93b33bd13e5::t_2d74c9461972b4 5-8
+README.md
+  s_51c93b33bd13e5::t_2d74c9461972b4 7-8,52-53,82-87
+  s_51c93b33bd13e5::t_933097c9c6a8ec 88
+docs/dev/design-principles.md
+  s_51c93b33bd13e5::t_2d74c9461972b4 5-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3467f24c23bd6fd17040fe25b885a2a9aea8133b",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
