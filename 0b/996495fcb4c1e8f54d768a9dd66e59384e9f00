@@ -1,0 +1,28 @@
+internal/analysis/engine_bdd_test.go
+  s_a164c3468b64fd::t_8f885b64b3b950 479-501
+pkg/config/types.go
+  s_a164c3468b64fd::t_b3496f62331a0f 704-707
+internal/analysis/cache_bdd_test.go
+  s_a164c3468b64fd::t_8f885b64b3b950 26,679-721
+  s_a164c3468b64fd::t_6c632cb687cf67 722
+deploy/README.md
+  s_a164c3468b64fd::t_b3496f62331a0f 802
+internal/analysis/engine.go
+  s_a164c3468b64fd::t_b3496f62331a0f 616,633,638,663,776-782,788,800-801,810,820
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0b996495fcb4c1e8f54d768a9dd66e59384e9f00",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
