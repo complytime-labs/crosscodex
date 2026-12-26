@@ -1,0 +1,21 @@
+test/tooling/deploy-preconditions.venom.yml
+  s_a164c3468b64fd::t_e6da0a29c11378 45-63
+.taskfiles/deploy.yml
+  s_a164c3468b64fd::t_4fcc07ac37bf8f 435-437
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8e50bfb6f60d83a93cdf94b0e5ccb7a3796b0aa4",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
