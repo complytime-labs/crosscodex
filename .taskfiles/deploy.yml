@@ -666,12 +666,16 @@ tasks:
       # renderer's default: three distinct models for OPENAI_COMPAT_HOST, the
       # chat model three times for Ollama.
       OPENAI_COMPAT_PANEL_MODELS: '{{.OPENAI_COMPAT_PANEL_MODELS | default ""}}'
+      # One model name for the critic alias (the critique stage), sent no
+      # thinking kwargs so it reasons. Empty selects the third panel model.
+      OPENAI_COMPAT_CRITIC_MODEL: '{{.OPENAI_COMPAT_CRITIC_MODEL | default ""}}'
       # Per-model thinking kwargs for the OPENAI_COMPAT_HOST gateway config:
       # comma-separated <model>=<kwargs> (enable_thinking, reasoning_effort, both
       # or none) for models whose chat template rejects the default pair. Empty
       # sends both to every model (scripts/generate-llm-gateway-config.sh).
       OPENAI_COMPAT_THINKING_KWARGS: '{{.OPENAI_COMPAT_THINKING_KWARGS | default ""}}'
       OLLAMA_PANEL_MODELS: '{{.OLLAMA_PANEL_MODELS | default ""}}'
+      OLLAMA_CRITIC_MODEL: '{{.OLLAMA_CRITIC_MODEL | default ""}}'
       # smoke_up.sh builds the baked-model Ollama image directly (the equivalent
       # integration task is internal / not CLI-callable); it needs the engine.
       CONTAINER_ENGINE: "{{.CONTAINER_ENGINE}}"
@@ -772,12 +776,16 @@ tasks:
       OPENAI_COMPAT_CHAT_MODEL: '{{.OPENAI_COMPAT_CHAT_MODEL | default ""}}'
       OPENAI_COMPAT_EMBED_MODEL: '{{.OPENAI_COMPAT_EMBED_MODEL | default ""}}'
       OPENAI_COMPAT_PANEL_MODELS: '{{.OPENAI_COMPAT_PANEL_MODELS | default ""}}'
+      # One model name for the critic alias (the critique stage), sent no
+      # thinking kwargs so it reasons. Empty selects the third panel model.
+      OPENAI_COMPAT_CRITIC_MODEL: '{{.OPENAI_COMPAT_CRITIC_MODEL | default ""}}'
       # Per-model thinking kwargs for the OPENAI_COMPAT_HOST gateway config:
       # comma-separated <model>=<kwargs> (enable_thinking, reasoning_effort, both
       # or none) for models whose chat template rejects the default pair. Empty
       # sends both to every model (scripts/generate-llm-gateway-config.sh).
       OPENAI_COMPAT_THINKING_KWARGS: '{{.OPENAI_COMPAT_THINKING_KWARGS | default ""}}'
       OLLAMA_PANEL_MODELS: '{{.OLLAMA_PANEL_MODELS | default ""}}'
+      OLLAMA_CRITIC_MODEL: '{{.OLLAMA_CRITIC_MODEL | default ""}}'
       CONTAINER_ENGINE: "{{.CONTAINER_ENGINE}}"
     cmds:
       # local_roles.sh prints the tenant_admin DSN (and, with RETENTION=1, the

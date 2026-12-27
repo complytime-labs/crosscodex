@@ -46,26 +46,6 @@ const MaxJustificationChars = 600
 // relationship or requires result is corrupt.
 var ErrInvalidVerdict = errors.New("invalid proposed verdict")
 
-// critiqueGuidance is the static guidance in the system prompt. It keeps the
-// critic sceptical: the burden is on the verdict, not on the critic.
-const critiqueGuidance = `Your job is to catch verdicts that are wrong. Uphold a verdict only when
-the requirements themselves support it; a confident justification is not
-evidence.
-
-Sharing a topic, keywords or a control family is not a relationship and not a
-dependency. Before answering, name the specific obligation the verdict rests
-on:
-- For a relationship verdict: what implementing the target does toward the
-  source's obligation, and whether the stated relationship type fits it.
-- For a prerequisite (requires) verdict: what the source cannot do without the
-  target already in place.
-
-Sanity-check it: would an auditor accept evidence of the target as evidence
-toward the source (relationship), or agree the source is impaired without the
-target (requires)? If you cannot name the obligation, the justifications only
-cite shared vocabulary, or the check fails, answer REJECT. Otherwise answer
-UPHOLD.`
-
 // CritiqueAnalyzer reviews the verdicts the relationship and requires panels
 // accepted, with an independent panel that answers UPHOLD or REJECT.
 type CritiqueAnalyzer struct {
@@ -134,8 +114,10 @@ func (a *CritiqueAnalyzer) CacheModels() []analyzer.ModelUse {
 }
 
 // CacheIdentity implements analyzer.Cacheable from the task's payload. The
-// verdict kind, the proposed verdict and the justifications are in the
-// rendered messages, so they are part of the content hash.
+// content hash covers the rendered messages: the prompt's wording and every
+// input its templates use (the verdict kind and, in an override that shows
+// them, the proposed verdict and the justifications), so a changed prompt never
+// reuses a result cached under another.
 func (a *CritiqueAnalyzer) CacheIdentity(task analyzer.Task) (analyzer.CacheRequest, bool) {
 	return intanalyzer.PayloadCacheRequest(task, "source_control_id", "target_control_id")
 }
@@ -273,8 +255,13 @@ func (a *CritiqueAnalyzer) GenerateWork(ctx context.Context, _ *pb.Control, cfg 
 // GenerateWork is given. Every value from a catalog or a model is hardened:
 // statements and justifications with PromptText, short values with
 // PromptValue, contexts with PromptContext. Each stays inside its data tag.
+// The proposing panel's verdict is provided as ${proposed_verdict} and its
+// justifications as ${justifications} (each in a <justification> data tag, or
+// "(none recorded)"). The default template uses neither, only the kind of
+// link claimed (${verdict_kind}), so the critic judges the pair blind; a
+// prompt layer override can show them.
 // v.Kind is not checked here (GenerateWork refuses an unknown kind first): a
-// kind other than KindRequires is labelled a relationship type. A verdict
+// kind other than KindRequires is labelled a relationship. A verdict
 // whose source or target text is missing or empty returns an error wrapping
 // intanalyzer.ErrMissingControlText.
 func (a *CritiqueAnalyzer) Render(spec *prompt.PromptSpec, v ProposedVerdict, params map[string]string) ([]llmclient.ChatMessage, error) {
@@ -305,24 +292,23 @@ func (a *CritiqueAnalyzer) Render(spec *prompt.PromptSpec, v ProposedVerdict, pa
 	if len(blocks) > 0 {
 		justifications = strings.Join(blocks, "\n")
 	}
-	kindLabel := "relationship type"
+	kindLabel := "a relationship between the two requirements"
 	if v.Kind == KindRequires {
-		kindLabel = "prerequisite: the source requires the target"
+		kindLabel = "a prerequisite: the source requires the target"
 	}
 
 	vars := map[string]string{
-		"critique_guidance": critiqueGuidance,
-		"source_id":         short(v.SourceControlID),
-		"target_id":         short(v.TargetControlID),
-		"source_text":       sourceText,
-		"target_text":       targetText,
-		"source_context":    intanalyzer.PromptContext(params["source_context_"+v.SourceControlID], intanalyzer.MaxPromptContextBytes),
-		"source_title":      short(params["source_title_"+v.SourceControlID]),
-		"target_context":    intanalyzer.PromptContext(params["target_context_"+v.TargetControlID], intanalyzer.MaxPromptContextBytes),
-		"target_title":      short(params["target_title_"+v.TargetControlID]),
-		"verdict_kind":      kindLabel,
-		"proposed_verdict":  short(v.Verdict),
-		"justifications":    justifications,
+		"source_id":        short(v.SourceControlID),
+		"target_id":        short(v.TargetControlID),
+		"source_text":      sourceText,
+		"target_text":      targetText,
+		"source_context":   intanalyzer.PromptContext(params["source_context_"+v.SourceControlID], intanalyzer.MaxPromptContextBytes),
+		"source_title":     short(params["source_title_"+v.SourceControlID]),
+		"target_context":   intanalyzer.PromptContext(params["target_context_"+v.TargetControlID], intanalyzer.MaxPromptContextBytes),
+		"target_title":     short(params["target_title_"+v.TargetControlID]),
+		"verdict_kind":     kindLabel,
+		"proposed_verdict": short(v.Verdict),
+		"justifications":   justifications,
 	}
 	system, err := prompt.SubstitutePlaceholders(spec.Templates.System, vars)
 	if err != nil {

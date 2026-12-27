@@ -127,29 +127,37 @@ var _ = Describe("panel and critique defaults", func() {
 		return cfg
 	}
 
-	It("shares no panel model by default", func() {
+	It("shares no relationship or requires panel model by default", func() {
 		cfg := loadDefaults()
 		Expect(cfg.Analysis.Relationship.AllowSharedPanelModels).To(BeFalse())
 		Expect(cfg.Analysis.Requires.AllowSharedPanelModels).To(BeFalse())
-		Expect(cfg.Analysis.Critique.AllowSharedPanelModels).To(BeFalse())
 	})
 
-	It("enables critique over the three panel aliases", func() {
+	// The critique is a single-critic second pass, not a voting panel, so the
+	// single-alias panel the diversity check would refuse is deliberate.
+	It("enables critique with the single critic alias, allowed as a one-model panel", func() {
 		c := loadDefaults().Analysis.Critique
 		Expect(c.Enabled).To(BeTrue())
-		Expect(c.Models).To(Equal([]string{"panel-1", "panel-2", "panel-3"}))
+		Expect(c.Models).To(Equal([]string{"critic"}))
 		Expect(c.SamplesPerModel).To(Equal(1))
 		Expect(c.AllowEvenSamples).To(BeFalse())
 		Expect(c.ConsensusThreshold).To(Equal(0.66))
+		Expect(c.AllowSharedPanelModels).To(BeTrue())
+		Expect(c.MaxTokens).To(Equal(300))
 	})
 
-	It("keeps rejected verdicts by default instead of vetoing them", func() {
-		Expect(loadDefaults().Analysis.Critique.Veto).To(BeFalse())
+	It("vetoes rejected verdicts by default", func() {
+		Expect(loadDefaults().Analysis.Critique.Veto).To(BeTrue())
 	})
 
 	It("binds the veto env var", func() {
-		GinkgoT().Setenv("CROSSCODEX_ANALYSIS_CRITIQUE_VETO", "true")
-		Expect(loadDefaults().Analysis.Critique.Veto).To(BeTrue())
+		GinkgoT().Setenv("CROSSCODEX_ANALYSIS_CRITIQUE_VETO", "false")
+		Expect(loadDefaults().Analysis.Critique.Veto).To(BeFalse())
+	})
+
+	It("binds the critique allow_shared_panel_models env var", func() {
+		GinkgoT().Setenv("CROSSCODEX_ANALYSIS_CRITIQUE_ALLOW_SHARED_PANEL_MODELS", "false")
+		Expect(loadDefaults().Analysis.Critique.AllowSharedPanelModels).To(BeFalse())
 	})
 
 	DescribeTable("loads a valid override of each critique field from the user config",
@@ -174,8 +182,8 @@ var _ = Describe("panel and critique defaults", func() {
 		Entry("max_error_rate", "max_error_rate: 0.1", func(c config.CritiqueConfig) any { return c.MaxErrorRate }, 0.1),
 		Entry("max_source_chars", "max_source_chars: 900", func(c config.CritiqueConfig) any { return c.MaxSourceChars }, 900),
 		Entry("max_target_chars", "max_target_chars: 400", func(c config.CritiqueConfig) any { return c.MaxTargetChars }, 400),
-		Entry("allow_shared_panel_models", "allow_shared_panel_models: true", func(c config.CritiqueConfig) any { return c.AllowSharedPanelModels }, true),
-		Entry("veto", "veto: true", func(c config.CritiqueConfig) any { return c.Veto }, true),
+		Entry("allow_shared_panel_models", "allow_shared_panel_models: false", func(c config.CritiqueConfig) any { return c.AllowSharedPanelModels }, false),
+		Entry("veto", "veto: false", func(c config.CritiqueConfig) any { return c.Veto }, false),
 	)
 
 	DescribeTable("binds the allow_shared_panel_models env var",
@@ -185,6 +193,5 @@ var _ = Describe("panel and critique defaults", func() {
 		},
 		Entry("relationship", "CROSSCODEX_ANALYSIS_RELATIONSHIP_ALLOW_SHARED_PANEL_MODELS", func(c *config.Config) bool { return c.Analysis.Relationship.AllowSharedPanelModels }),
 		Entry("requires", "CROSSCODEX_ANALYSIS_REQUIRES_ALLOW_SHARED_PANEL_MODELS", func(c *config.Config) bool { return c.Analysis.Requires.AllowSharedPanelModels }),
-		Entry("critique", "CROSSCODEX_ANALYSIS_CRITIQUE_ALLOW_SHARED_PANEL_MODELS", func(c *config.Config) bool { return c.Analysis.Critique.AllowSharedPanelModels }),
 	)
 })

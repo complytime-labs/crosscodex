@@ -8,11 +8,13 @@
 # becomes OPENAI_COMPAT_HOST + /v1, and the model names become
 # OPENAI_COMPAT_CHAT_MODEL and OPENAI_COMPAT_EMBED_MODEL.
 #
-# Same aliases as deploy/litellm/config.yaml (default, panel-1..3 + embed), so
-# the daemon requests the same model names as in production. panel-1..3 take
-# the three names of OPENAI_COMPAT_PANEL_MODELS (default
+# Same aliases as deploy/litellm/config.yaml (default, panel-1..3, critic +
+# embed), so the daemon requests the same model names as in production.
+# panel-1..3 take the three names of OPENAI_COMPAT_PANEL_MODELS (default
 # qwen4-35b-a3b,inkling-2-mini,qwen3.8-27b), which the renderer validates;
 # they should be different model families, which the daemon checks at run time.
+# critic (the critique stage) takes OPENAI_COMPAT_CRITIC_MODEL, default
+# panel-3's model.
 #
 # extra_body limits the chat model's reasoning. Analyzers give the model a
 # small answer budget (max_tokens in deploy/config.yaml); a reasoning model
@@ -23,6 +25,11 @@
 # and reasons at its template's reasoning_effort (default medium), so
 # reasoning_effort: "low" caps it. gpt-oss still reasons a little at low:
 # deploy/config.yaml sizes the panel analyzers' max_tokens for that.
+#
+# critic sends no chat_template_kwargs, so its model reasons at its chat
+# template's default: the critique reasons before its verdict and gets a large
+# max_tokens for that (deploy/config.yaml). Keep it without extra_body; the
+# renderer only removes kwargs, never adds them.
 #
 # Not every template tolerates both: some reject the pair as conflicting and
 # the server answers HTTP 500 for every call to that model. The renderer
@@ -71,6 +78,11 @@ model_list:
         chat_template_kwargs:
           enable_thinking: false
           reasoning_effort: "low"
+  - model_name: critic
+    litellm_params:
+      model: openai/OLLAMA_CRITIC_ALIAS_MODEL
+      api_base: OLLAMA_API_BASE
+      api_key: "sk-unused"
   - model_name: embed
     litellm_params:
       model: openai/OLLAMA_EMBED_MODEL

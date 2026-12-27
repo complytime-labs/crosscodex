@@ -185,7 +185,9 @@ What the prompt is built from:
 
 Critique reviews one proposed verdict: give --job to use the verdict that
 job accepted for the pair, or --verdict (a relationship type such as
-EQUIVALENT, or REQUIRES) with any --justification, not both.
+EQUIVALENT, or REQUIRES) with any --justification, not both. The default
+critique prompt judges the pair blind and does not show the justifications;
+a prompt override that uses ${justifications} does.
 
 The messages are untrusted text: the text output prints them verbatim
 between "--- <role> ---" fences, and --json gives them JSON-escaped. Never
@@ -269,7 +271,7 @@ render either as markup.`,
 	cmd.Flags().String("target-catalog", "", "Catalog of the target control (default with --job: the job's target catalog)")
 	cmd.Flags().String("job", "", "Job whose catalogs, recorded names, classifications and, for critique, accepted verdict to render with")
 	cmd.Flags().String("verdict", "", "Critique only, without --job: the proposed verdict to review (a relationship type, or REQUIRES)")
-	cmd.Flags().StringArray("justification", nil, "Critique only, with --verdict: a proposing panel justification (repeatable)")
+	cmd.Flags().StringArray("justification", nil, "Critique only, with --verdict: a proposing panel justification (repeatable; shown only by a prompt that uses ${justifications})")
 	cmd.Flags().String("tenant", "", "Tenant to act on; must be the tenant your client certificate authenticates (default: that tenant)")
 	for _, name := range []string{"analyzer", "source", "target"} {
 		if err := cmd.MarkFlagRequired(name); err != nil {

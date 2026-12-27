@@ -18,8 +18,8 @@
 #                               child `task deploy:up` and compose.yaml; unset,
 #                               they are the production stack's.
 # Provider knobs: LLM_GATEWAY, PRAXIS_MODELS_ENDPOINT, OLLAMA_HOST,
-# OLLAMA_{CHAT,EMBED,PANEL}_MODEL(S), OPENAI_COMPAT_HOST,
-# OPENAI_COMPAT_{CHAT,EMBED}_MODEL, OPENAI_COMPAT_PANEL_MODELS,
+# OLLAMA_{CHAT,EMBED,PANEL,CRITIC}_MODEL(S), OPENAI_COMPAT_HOST,
+# OPENAI_COMPAT_{CHAT,EMBED,CRITIC}_MODEL, OPENAI_COMPAT_PANEL_MODELS,
 # OPENAI_COMPAT_THINKING_KWARGS, CONTAINER_ENGINE.
 # LLM_GATEWAY=praxis also needs SMOKE_PRAXIS_PORT (compose.offline-praxis.yaml).
 # INGESTION_OVERLAYS (optional): space-separated compose files appended after
@@ -72,7 +72,8 @@ export LLM_GATEWAY PRAXIS_MODELS_ENDPOINT
 #   - Any other OpenAI-compatible server (llama.cpp, vLLM, ...): OPENAI_COMPAT_HOST,
 #     OPENAI_COMPAT_CHAT_MODEL, OPENAI_COMPAT_EMBED_MODEL.
 # The panel-1..3 aliases take OPENAI_COMPAT_PANEL_MODELS or OLLAMA_PANEL_MODELS
-# (three comma-separated names), and OPENAI_COMPAT_THINKING_KWARGS adjusts the
+# (three comma-separated names), the critic alias OPENAI_COMPAT_CRITIC_MODEL
+# or OLLAMA_CRITIC_MODEL (one name), and OPENAI_COMPAT_THINKING_KWARGS adjusts the
 # thinking kwargs per model. generate-llm-gateway-config.sh reads them from
 # the environment, validates them and applies the defaults.
 # The deploy:local and deploy:smoke:up tasks export these; the defaults below

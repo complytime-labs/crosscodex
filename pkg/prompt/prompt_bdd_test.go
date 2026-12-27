@@ -1213,7 +1213,7 @@ var _ = Describe("Embedded Defaults (extended)", func() {
 		specs, err := prompt.ExportLoadEmbeddedDefaults()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(specs).To(HaveLen(8))
-		Expect(specs).To(HaveKeyWithValue("critique", HaveField("Version", "1.0.0")))
+		Expect(specs).To(HaveKeyWithValue("critique", HaveField("Version", "2.0.0")))
 		Expect(specs).To(HaveKeyWithValue("structured-extract", HaveField("Version", "2.0.0")))
 		Expect(specs).To(HaveKey("artifacts"))
 		Expect(specs).To(HaveKey("requires"))
