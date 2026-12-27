@@ -19,7 +19,8 @@
 #                               they are the production stack's.
 # Provider knobs: LLM_GATEWAY, PRAXIS_MODELS_ENDPOINT, OLLAMA_HOST,
 # OLLAMA_{CHAT,EMBED,PANEL}_MODEL(S), OPENAI_COMPAT_HOST,
-# OPENAI_COMPAT_{CHAT,EMBED}_MODEL, OPENAI_COMPAT_PANEL_MODELS, CONTAINER_ENGINE.
+# OPENAI_COMPAT_{CHAT,EMBED}_MODEL, OPENAI_COMPAT_PANEL_MODELS,
+# OPENAI_COMPAT_THINKING_KWARGS, CONTAINER_ENGINE.
 # LLM_GATEWAY=praxis also needs SMOKE_PRAXIS_PORT (compose.offline-praxis.yaml).
 # INGESTION_OVERLAYS (optional): space-separated compose files appended after
 # the offline overlay; the deploy:local task sets it from INGESTION.
@@ -71,7 +72,8 @@ export LLM_GATEWAY PRAXIS_MODELS_ENDPOINT
 #   - Any other OpenAI-compatible server (llama.cpp, vLLM, ...): OPENAI_COMPAT_HOST,
 #     OPENAI_COMPAT_CHAT_MODEL, OPENAI_COMPAT_EMBED_MODEL.
 # The panel-1..3 aliases take OPENAI_COMPAT_PANEL_MODELS or OLLAMA_PANEL_MODELS
-# (three comma-separated names). generate-llm-gateway-config.sh reads them from
+# (three comma-separated names), and OPENAI_COMPAT_THINKING_KWARGS adjusts the
+# thinking kwargs per model. generate-llm-gateway-config.sh reads them from
 # the environment, validates them and applies the defaults.
 # The deploy:local and deploy:smoke:up tasks export these; the defaults below
 # keep a direct run offline too. Reuses the integration stack's rendered-config,
@@ -91,7 +93,7 @@ if [ -n "${OPENAI_COMPAT_HOST:-}" ]; then
 	fi
 	provider="openai-compat"
 	provider_host="${OPENAI_COMPAT_HOST}"
-	provider_chat_model="${OPENAI_COMPAT_CHAT_MODEL:-qwen3.8-flash-next}"
+	provider_chat_model="${OPENAI_COMPAT_CHAT_MODEL:-qwen4-35b-a3b}"
 	provider_embed_model="${OPENAI_COMPAT_EMBED_MODEL:-qwen3-embedding-8b}"
 	litellm_template="${ROOT_DIR}/deploy/litellm/config.openai-compat.yaml.tmpl"
 else

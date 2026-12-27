@@ -219,17 +219,32 @@ var _ = Describe("deploy/config.yaml pair analyzers", func() {
 
 	// Reasoning models (gpt-oss at reasoning_effort low) spend completion
 	// tokens before answering; the compiled 300 truncated a third of them,
-	// and one requires call in the #260 crosswalk eval used all of 1024.
-	It("gives the relationship, requires and critique panels a 2048-token answer budget", func() {
+	// and one requires call in the #260 crosswalk eval used all of 1024. A
+	// model whose reasoning cannot be turned off used all of 2048 on one.
+	It("gives the relationship, requires and critique panels a 4096-token answer budget", func() {
 		GinkgoT().Setenv("CROSSCODEX_LLM_DEFAULT_MODEL", "default")
 		GinkgoT().Setenv("CROSSCODEX_LLM_EMBEDDING_MODEL", "embed")
 
 		cfg, err := config.NewLoader().Load(context.Background(),
 			config.WithConfigPath(filepath.Join(repoRoot, "deploy", "config.yaml")))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(cfg.Analysis.Relationship.MaxTokens).To(Equal(2048))
-		Expect(cfg.Analysis.Requires.MaxTokens).To(Equal(2048))
-		Expect(cfg.Analysis.Critique.MaxTokens).To(Equal(2048))
+		Expect(cfg.Analysis.Relationship.MaxTokens).To(Equal(4096))
+		Expect(cfg.Analysis.Requires.MaxTokens).To(Equal(4096))
+		Expect(cfg.Analysis.Critique.MaxTokens).To(Equal(4096))
+	})
+
+	// gateway_mode turns the client's retries off, so a call that outlasts
+	// llm.timeout fails its task: the timeout has to cover a model using the
+	// whole panel budget, and the probe timeout a cold model load.
+	It("gives one LLM call and the model probe 180 seconds", func() {
+		GinkgoT().Setenv("CROSSCODEX_LLM_DEFAULT_MODEL", "default")
+		GinkgoT().Setenv("CROSSCODEX_LLM_EMBEDDING_MODEL", "embed")
+
+		cfg, err := config.NewLoader().Load(context.Background(),
+			config.WithConfigPath(filepath.Join(repoRoot, "deploy", "config.yaml")))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.LLM.Timeout).To(Equal(180))
+		Expect(cfg.LLM.ProbeTimeout).To(Equal(180))
 	})
 })
 

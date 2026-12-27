@@ -133,8 +133,8 @@ testcases:
           grep -A2 'model_name: panel-' "$d/litellm.yaml"
         assertions:
           - result.code ShouldEqual 0
-          - 'result.systemout ShouldContainSubstring "model: openai/qwen3.8-flash-next"'
-          - 'result.systemout ShouldContainSubstring "model: openai/gpt-oss-120b"'
+          - 'result.systemout ShouldContainSubstring "model: openai/qwen4-35b-a3b"'
+          - 'result.systemout ShouldContainSubstring "model: openai/inkling-2-mini"'
           - 'result.systemout ShouldContainSubstring "model: openai/qwen3.8-27b"'
   - name: the openai-compat template treats an empty panel list as unset
     steps:
@@ -215,6 +215,156 @@ testcases:
           - result.systemout ShouldNotContainSubstring "BAD MESSAGE"
           - 'result.systemout ShouldContainSubstring "REJECTED: a,b c,d"'
           - 'result.systemout ShouldContainSubstring "REJECTED: a,,b"'
+  - name: OPENAI_COMPAT_THINKING_KWARGS selects per model which thinking kwargs each of its aliases sends
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          OPENAI_COMPAT_PANEL_MODELS=alpha-1,beta_2:x,gamma/3.0 \
+            OPENAI_COMPAT_THINKING_KWARGS=alpha-1=enable_thinking,gamma/3.0=none \
+            bash {{.root}}/scripts/generate-llm-gateway-config.sh all \
+            {{.root}}/deploy/litellm/config.openai-compat.yaml.tmpl "$d/litellm.yaml" \
+            http://host.containers.internal:18080 alpha-1 qwen3-embedding-8b >/dev/null
+          # One line per chat_template_kwargs entry and per extra_body key, prefixed with its alias.
+          awk '/^  - model_name: /{a=$3} /^ +(enable_thinking|reasoning_effort|extra_body|chat_template_kwargs):/{sub(/^ +/,""); gsub(/"/,""); print "kwarg " a " " $0}' "$d/litellm.yaml"
+          python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1])); print("yaml-ok")' "$d/litellm.yaml"
+        assertions:
+          - result.code ShouldEqual 0
+          - result.systemout ShouldContainSubstring yaml-ok
+          - 'result.systemout ShouldContainSubstring "kwarg default enable_thinking: false"'
+          - 'result.systemout ShouldNotContainSubstring "kwarg default reasoning_effort"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-1 enable_thinking: false"'
+          - 'result.systemout ShouldNotContainSubstring "kwarg panel-1 reasoning_effort"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-2 enable_thinking: false"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-2 reasoning_effort: low"'
+          - result.systemout ShouldNotContainSubstring "kwarg panel-3"
+          - result.systemout ShouldNotContainSubstring "kwarg embed"
+  - name: OPENAI_COMPAT_THINKING_KWARGS reasoning_effort sends only the effort cap, and both is the unlisted default
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          OPENAI_COMPAT_PANEL_MODELS=alpha-1,beta_2:x,gamma/3.0 \
+            OPENAI_COMPAT_THINKING_KWARGS=beta_2:x=reasoning_effort,gamma/3.0=both \
+            bash {{.root}}/scripts/generate-llm-gateway-config.sh all \
+            {{.root}}/deploy/litellm/config.openai-compat.yaml.tmpl "$d/litellm.yaml" \
+            http://host.containers.internal:18080 alpha-1 qwen3-embedding-8b >/dev/null
+          awk '/^  - model_name: /{a=$3} /^ +(enable_thinking|reasoning_effort):/{sub(/^ +/,""); gsub(/"/,""); print "kwarg " a " " $0}' "$d/litellm.yaml"
+        assertions:
+          - result.code ShouldEqual 0
+          - 'result.systemout ShouldNotContainSubstring "kwarg panel-2 enable_thinking"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-2 reasoning_effort: low"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-3 enable_thinking: false"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-3 reasoning_effort: low"'
+          - 'result.systemout ShouldContainSubstring "kwarg default enable_thinking: false"'
+          - 'result.systemout ShouldContainSubstring "kwarg default reasoning_effort: low"'
+  - name: with no OPENAI_COMPAT_THINKING_KWARGS the default panel's models get the default thinking kwargs
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          env -u OPENAI_COMPAT_PANEL_MODELS -u OPENAI_COMPAT_THINKING_KWARGS bash {{.root}}/scripts/generate-llm-gateway-config.sh all \
+            {{.root}}/deploy/litellm/config.openai-compat.yaml.tmpl "$d/litellm.yaml" \
+            http://host.containers.internal:18080 qwen4-35b-a3b qwen3-embedding-8b >/dev/null
+          awk '/^  - model_name: /{a=$3} /^ +model: /{print "model " a " " $2} /^ +(enable_thinking|reasoning_effort):/{sub(/^ +/,""); gsub(/"/,""); print "kwarg " a " " $0}' "$d/litellm.yaml"
+        assertions:
+          - result.code ShouldEqual 0
+          - 'result.systemout ShouldContainSubstring "model default openai/qwen4-35b-a3b"'
+          - 'result.systemout ShouldContainSubstring "model panel-1 openai/qwen4-35b-a3b"'
+          - 'result.systemout ShouldContainSubstring "kwarg default enable_thinking: false"'
+          - 'result.systemout ShouldNotContainSubstring "kwarg default reasoning_effort"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-1 enable_thinking: false"'
+          - 'result.systemout ShouldNotContainSubstring "kwarg panel-1 reasoning_effort"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-2 enable_thinking: false"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-2 reasoning_effort: low"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-3 enable_thinking: false"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-3 reasoning_effort: low"'
+  - name: an explicit OPENAI_COMPAT_THINKING_KWARGS entry replaces the default for that model
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          env -u OPENAI_COMPAT_PANEL_MODELS OPENAI_COMPAT_THINKING_KWARGS=qwen4-35b-a3b=both bash {{.root}}/scripts/generate-llm-gateway-config.sh all \
+            {{.root}}/deploy/litellm/config.openai-compat.yaml.tmpl "$d/litellm.yaml" \
+            http://host.containers.internal:18080 qwen4-35b-a3b qwen3-embedding-8b >/dev/null
+          awk '/^  - model_name: /{a=$3} /^ +(enable_thinking|reasoning_effort):/{sub(/^ +/,""); gsub(/"/,""); print "kwarg " a " " $0}' "$d/litellm.yaml"
+        assertions:
+          - result.code ShouldEqual 0
+          - 'result.systemout ShouldContainSubstring "kwarg default enable_thinking: false"'
+          - 'result.systemout ShouldContainSubstring "kwarg default reasoning_effort: low"'
+          - 'result.systemout ShouldContainSubstring "kwarg panel-1 reasoning_effort: low"'
+  - name: a malformed OPENAI_COMPAT_THINKING_KWARGS is rejected naming the variable and the bad entry, and writes no config
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          # entry -> the text its error must carry
+          while IFS='|' read -r v want; do
+            if OPENAI_COMPAT_PANEL_MODELS=alpha-1,beta_2:x,gamma/3.0 OPENAI_COMPAT_THINKING_KWARGS="$v" \
+              bash {{.root}}/scripts/generate-llm-gateway-config.sh all \
+              {{.root}}/deploy/litellm/config.openai-compat.yaml.tmpl "$d/litellm.yaml" \
+              http://host.containers.internal:18080 alpha-1 qwen3-embedding-8b >/dev/null 2>"$d/err"; then
+              echo "ACCEPTED: $v"
+            elif [ -e "$d/litellm.yaml" ]; then
+              echo "WROTE CONFIG for $v"
+            elif grep -q 'OPENAI_COMPAT_THINKING_KWARGS' "$d/err" && grep -qF -- "$want" "$d/err"; then
+              echo "REJECTED: $v"
+            else
+              echo "BAD MESSAGE for $v: $(cat "$d/err")"
+            fi
+          done <<'CASES'
+          alpha-1=fast|enable_thinking, reasoning_effort, both or none
+          alpha-1|<model>=<kwargs>
+          =none|<model>=<kwargs>
+          alpha-1=none,|<model>=<kwargs>
+          alpha 1=none|<model>=<kwargs>
+          alpha-1=none;x|<model>=<kwargs>
+          delta-9=none|delta-9 is not the chat model or a panel model
+          alpha-1=none,alpha-1=both|alpha-1 is listed twice
+          CASES
+        assertions:
+          - result.code ShouldEqual 0
+          - result.systemout ShouldNotContainSubstring ACCEPTED
+          - result.systemout ShouldNotContainSubstring "WROTE CONFIG"
+          - result.systemout ShouldNotContainSubstring "BAD MESSAGE"
+          - 'result.systemout ShouldContainSubstring "REJECTED: alpha-1=fast"'
+          - 'result.systemout ShouldContainSubstring "REJECTED: delta-9=none"'
+          - 'result.systemout ShouldContainSubstring "REJECTED: alpha-1=none,alpha-1=both"'
+  - name: OPENAI_COMPAT_THINKING_KWARGS is refused for an Ollama template, where it would be ignored, and writes no config
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          OPENAI_COMPAT_THINKING_KWARGS=llama3.2:1b=none bash {{.root}}/scripts/generate-llm-gateway-config.sh all \
+            {{.root}}/deploy/litellm/config.offline.yaml.tmpl "$d/litellm.yaml" \
+            http://localhost:11434 llama3.2:1b granite-embedding:30m
+          rc=$?
+          [ -e "$d/litellm.yaml" ] && echo "WROTE CONFIG"
+          exit $rc
+        assertions:
+          - result.code ShouldNotEqual 0
+          - result.systemerr ShouldContainSubstring OPENAI_COMPAT_THINKING_KWARGS
+          - result.systemerr ShouldContainSubstring OPENAI_COMPAT_HOST
+          - result.systemout ShouldNotContainSubstring "WROTE CONFIG"
+  - name: an empty OPENAI_COMPAT_THINKING_KWARGS is treated as unset for any template
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          OPENAI_COMPAT_THINKING_KWARGS= bash {{.root}}/scripts/generate-llm-gateway-config.sh all \
+            {{.root}}/deploy/litellm/config.offline.yaml.tmpl "$d/litellm.yaml" \
+            http://localhost:11434 llama3.2:1b granite-embedding:30m >/dev/null
+          grep -c 'model_name: panel-' "$d/litellm.yaml"
+        assertions:
+          - result.code ShouldEqual 0
+          - result.systemout ShouldContainSubstring "3"
   - name: a malformed OLLAMA_PANEL_MODELS is rejected for an Ollama template and leaves no config behind
     steps:
       - type: exec
@@ -270,7 +420,7 @@ testcases:
   - name: smoke_up keeps the openai-compat panel checked
     steps:
       - type: with-fake-openai-models
-        models: "qwen3.8-flash-next qwen3-embedding-8b"
+        models: "qwen4-35b-a3b qwen3-embedding-8b"
         command: env -u OLLAMA_PANEL_MODELS -u OLLAMA_HOST OPENAI_COMPAT_HOST="$BASE" bash {{.root}}/test/tooling/lib/smoke-up-allow-shared.sh {{.root}}
         assertions:
           - result.systemout ShouldNotContainSubstring ALLOW_SHARED_PANEL_MODELS=

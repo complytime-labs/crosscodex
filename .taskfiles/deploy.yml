@@ -666,6 +666,11 @@ tasks:
       # renderer's default: three distinct models for OPENAI_COMPAT_HOST, the
       # chat model three times for Ollama.
       OPENAI_COMPAT_PANEL_MODELS: '{{.OPENAI_COMPAT_PANEL_MODELS | default ""}}'
+      # Per-model thinking kwargs for the OPENAI_COMPAT_HOST gateway config:
+      # comma-separated <model>=<kwargs> (enable_thinking, reasoning_effort, both
+      # or none) for models whose chat template rejects the default pair. Empty
+      # sends both to every model (scripts/generate-llm-gateway-config.sh).
+      OPENAI_COMPAT_THINKING_KWARGS: '{{.OPENAI_COMPAT_THINKING_KWARGS | default ""}}'
       OLLAMA_PANEL_MODELS: '{{.OLLAMA_PANEL_MODELS | default ""}}'
       # smoke_up.sh builds the baked-model Ollama image directly (the equivalent
       # integration task is internal / not CLI-callable); it needs the engine.
@@ -767,6 +772,11 @@ tasks:
       OPENAI_COMPAT_CHAT_MODEL: '{{.OPENAI_COMPAT_CHAT_MODEL | default ""}}'
       OPENAI_COMPAT_EMBED_MODEL: '{{.OPENAI_COMPAT_EMBED_MODEL | default ""}}'
       OPENAI_COMPAT_PANEL_MODELS: '{{.OPENAI_COMPAT_PANEL_MODELS | default ""}}'
+      # Per-model thinking kwargs for the OPENAI_COMPAT_HOST gateway config:
+      # comma-separated <model>=<kwargs> (enable_thinking, reasoning_effort, both
+      # or none) for models whose chat template rejects the default pair. Empty
+      # sends both to every model (scripts/generate-llm-gateway-config.sh).
+      OPENAI_COMPAT_THINKING_KWARGS: '{{.OPENAI_COMPAT_THINKING_KWARGS | default ""}}'
       OLLAMA_PANEL_MODELS: '{{.OLLAMA_PANEL_MODELS | default ""}}'
       CONTAINER_ENGINE: "{{.CONTAINER_ENGINE}}"
     cmds:
