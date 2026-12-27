@@ -1,0 +1,28 @@
+cmd/crosscodexd/tlswiring.go
+  s_a164c3468b64fd::t_260f00defed7a5 38-42
+pkg/llmclient/client.go
+  s_a164c3468b64fd::t_260f00defed7a5 31-37,72-73,77-78
+cmd/crosscodexd/tlswiring_bdd_test.go
+  s_a164c3468b64fd::t_0e11f7762d53a6 75-83
+pkg/llmclient/export_test.go
+  s_a164c3468b64fd::t_7768c070f894d5 3-4,51-60
+  s_a164c3468b64fd::t_3230b0e2e228ef 61
+pkg/llmclient/llmclient_bdd_test.go
+  s_a164c3468b64fd::t_abd6436a495fd7 261-273
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b6d36ac70dcf9394f77f1aba4fe8749e2a6e06b8",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
