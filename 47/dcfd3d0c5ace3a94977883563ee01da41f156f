@@ -1,0 +1,44 @@
+internal/analysis/engine_bdd_test.go
+  s_51c93b33bd13e5::t_787ef3a56ecd12 1456-1589
+internal/analysis/engine_property_test.go
+  s_51c93b33bd13e5::t_20456d851e44df 18,205,211,219,227,242,246,255-256,259
+  s_51c93b33bd13e5::t_9a1d7b753d9bb0 206-210,212-218,220-226,228-241,243-245,247-254,257-258,260-273
+  s_51c93b33bd13e5::t_ba167d5536c969 274-275
+deploy/README.md
+  s_51c93b33bd13e5::t_27139eba8ced18 508
+internal/analysis/doc.go
+  s_51c93b33bd13e5::t_5c0dd653dcec62 52-66
+pkg/config/engine_bdd_test.go
+  s_51c93b33bd13e5::t_204079e12354f2 103-128
+deploy/config.yaml
+  s_51c93b33bd13e5::t_19379117019357 114-117,119
+docs/pre-0.0.1-history.md
+  s_51c93b33bd13e5::t_13dac5f8180a1b 8
+  s_51c93b33bd13e5::t_45e3374a9d374c 7
+internal/analysis/engine.go
+  s_51c93b33bd13e5::t_b7f58467740d04 262-264
+  s_51c93b33bd13e5::t_660523a6af7d1d 244-251,255-261,265-271
+  s_51c93b33bd13e5::t_5c0dd653dcec62 210-211
+README.md
+  s_51c93b33bd13e5::t_27139eba8ced18 755
+pkg/config/types.go
+  s_51c93b33bd13e5::t_516b1241d31ad8 714-727
+pkg/config/defaults.go
+  s_51c93b33bd13e5::t_516b1241d31ad8 130
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "47dcfd3d0c5ace3a94977883563ee01da41f156f",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

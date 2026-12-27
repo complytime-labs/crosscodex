@@ -1,0 +1,140 @@
+README.md
+  s_51c93b33bd13e5::t_6534521bbe5736 446,1311,1313,1315-1318,1320
+  s_51c93b33bd13e5::t_8f1d6d49a0e09a 13-26
+  s_51c93b33bd13e5::t_3e11f372922405 1327,1333,1337,1343,1349,1355,1361,1367
+  s_51c93b33bd13e5::t_0c33afbae26d28 49-52,604-610,1033-1038,1040-1041,1222-1228
+  s_51c93b33bd13e5::t_6968f16a9ebeb6 933-939
+  s_51c93b33bd13e5::t_f48a3456c0bf17 78-86,106-116,212,242,276,918,927-932,940-941
+  s_51c93b33bd13e5::t_193c53110c1586 1334,1336
+  s_51c93b33bd13e5::t_f89d0d246fae47 942
+deploy/README.md
+  s_51c93b33bd13e5::t_92f8d9530df6f8 688,722
+  s_51c93b33bd13e5::t_938cfd57dd5eda 10-11
+  s_51c93b33bd13e5::t_f48a3456c0bf17 32-33,37-38,41-51,134,160,414-415
+docs/README.md
+  s_51c93b33bd13e5::t_87e7f56f0001cb 1-6,17-21
+  s_51c93b33bd13e5::t_4686934c1eecc9 7-16,22-39,41-43
+  s_51c93b33bd13e5::t_b9b3b1d372b47c 40
+docs/daemon-administration.md
+  s_51c93b33bd13e5::t_b7b9d1c7bdc0c5 1-485
+docs/dev/cleaning.md
+  s_51c93b33bd13e5::t_6b5329157d3513 6
+docs/dev/feedback.md
+  s_51c93b33bd13e5::t_ea74b9ed14508b 7,65,149
+docs/dev/retention.md
+  s_51c93b33bd13e5::t_befd871cab8b10 6
+docs/edge-cleaning.md
+  s_51c93b33bd13e5::t_17e5331f7489be 1-87
+docs/mapping-feedback.md
+  s_51c93b33bd13e5::t_875b35a516db56 1-23,28-34,40-49
+  s_51c93b33bd13e5::t_5cbe058fcedf01 24-27,35-39
+docs/pre-0.0.1-history.md
+  s_51c93b33bd13e5::t_ec585fb966440a 170,175,247,418
+docs/retention-and-legal-holds.md
+  s_51c93b33bd13e5::t_c9741fd5f8a6d4 1-131
+CONTRIBUTING.md
+  s_51c93b33bd13e5::t_f3435bd5500391 29,33,37,41
+  s_51c93b33bd13e5::t_ef542e602ea3f1 74,79-81
+  s_51c93b33bd13e5::t_1b5d98345902e2 82
+test/tooling/deploy-images.venom.yml
+  s_51c93b33bd13e5::t_0e455437a9ea56 1-73
+  s_51c93b33bd13e5::t_aebeeabf60e48a 74
+deploy/.env.example
+  s_51c93b33bd13e5::t_414e21bda23791 31-37
+  s_51c93b33bd13e5::t_d7486a741ca041 90-97
+  s_51c93b33bd13e5::t_8ebc6148e26e31 74
+deploy/compose.yaml
+  s_51c93b33bd13e5::t_5081f31303b407 31-36
+  s_51c93b33bd13e5::t_760d990242a195 67,144,166
+  s_51c93b33bd13e5::t_12bd043d1c8d0f 48
+.taskfiles/deploy.yml
+  s_51c93b33bd13e5::t_c73e10da2a13bc 6-33,208-214,217-227,288-299,397,412,432-434,483-485,634-636
+  s_51c93b33bd13e5::t_4b560a8083c25d 169-173,715-716,752-754
+  s_51c93b33bd13e5::t_12bd043d1c8d0f 322
+  s_51c93b33bd13e5::t_1a3805f74545ed 784-791
+deploy/compose.backup.yaml
+  s_51c93b33bd13e5::t_093388e21a57fd 23,80
+  s_51c93b33bd13e5::t_12bd043d1c8d0f 6
+deploy/compose.gateway-litellm.yaml
+  s_51c93b33bd13e5::t_b6de9993704bae 43-45
+test/deploy/smoke_up.sh
+  s_51c93b33bd13e5::t_fd2f11e1ea777f 180
+test/tooling/lib/deploy-ingestion.sh
+  s_51c93b33bd13e5::t_0241f8a23d887c 5-9,38-39,43
+.taskfiles/dev.yml
+  s_51c93b33bd13e5::t_63623a592de92e 165-230,233
+  s_51c93b33bd13e5::t_4167c74a9f049e 231-232,234
+  s_51c93b33bd13e5::t_b0eb908f3f8532 76-111,116
+  s_51c93b33bd13e5::t_53704238c68311 112-115
+.github/workflows/ci.yml
+  s_51c93b33bd13e5::t_fea785dd3bf85f 63-80
+  s_51c93b33bd13e5::t_17781015617d53 45-50
+.github/workflows/ingestion-integration.yml
+  s_51c93b33bd13e5::t_1a53c206d0541b 7-15,62-76,80,105-106
+.taskfiles/test/integration.yml
+  s_51c93b33bd13e5::t_e493654b2818b6 421-423
+deploy/compose.ingestion-source.yaml
+  s_51c93b33bd13e5::t_0a8d17e736ed66 1-15
+deploy/compose.ingestion.yaml
+  s_51c93b33bd13e5::t_f2ab6636432afc 9-18,37-38
+deploy/local_up.sh
+  s_51c93b33bd13e5::t_a1987a14e5b45d 26-29,40-43,210-212
+test/tooling/deploy-ingestion.venom.yml
+  s_51c93b33bd13e5::t_da302e00a6bb5f 29-48
+.github/workflows/release.yml
+  s_51c93b33bd13e5::t_060806c8ceee56 3-11,19-22,24,27-30,55-56,58-64,69-70,74,77-107,125-128,131-134,136-137,143,145-148,150-152,154-165
+test/tooling/deploy-preconditions.venom.yml
+  s_51c93b33bd13e5::t_5069c7452fa5c0 63-66
+internal/catalog/ingestion_adapter_bdd_test.go
+  s_51c93b33bd13e5::t_423c441cc5e7b4 156
+internal/catalog/ingestion_adapter.go
+  s_51c93b33bd13e5::t_423c441cc5e7b4 762-774,777-778,782-783,787-788,792-793
+internal/catalog/ingestion_parse_bdd_test.go
+  s_51c93b33bd13e5::t_423c441cc5e7b4 238
+  s_51c93b33bd13e5::t_6357f341d35c46 213-227,229-237,239-240
+  s_51c93b33bd13e5::t_4adc1ecbee8606 228
+internal/catalog/structuring.go
+  s_51c93b33bd13e5::t_e7b6077708163a 56-59
+  s_51c93b33bd13e5::t_423c441cc5e7b4 85-89
+docs/dev/service-runtime.md
+  s_51c93b33bd13e5::t_8b3d69ce3cb1a4 226
+  s_51c93b33bd13e5::t_ef542e602ea3f1 255
+  s_51c93b33bd13e5::t_a7b534a3a932f4 249-254,256-257
+deploy/compose.retention.yaml
+  s_51c93b33bd13e5::t_12bd043d1c8d0f 14
+test/ingestion/ingestion_integration_bdd_test.go
+  s_51c93b33bd13e5::t_6786922b0e5c99 522-524,586
+test/ingestion/testdata/README.md
+  s_51c93b33bd13e5::t_9e9eece2c8146d 83,89,91
+  s_51c93b33bd13e5::t_ef542e602ea3f1 78,80-82
+docs/dev/releasing.md
+  s_51c93b33bd13e5::t_b9b3b1d372b47c 1-36,44-48,53-54
+  s_51c93b33bd13e5::t_a9b3a81df408f1 37-43,49-52
+AGENTS.md
+  s_51c93b33bd13e5::t_1ec7369c0f4c6e 18,22,44-47
+  s_51c93b33bd13e5::t_f4fc8f1f2bf5fc 48
+api/proto/crosscodex/v1/ingestion.proto
+  s_51c93b33bd13e5::t_1ec7369c0f4c6e 10-13
+deploy/Dockerfile
+  s_51c93b33bd13e5::t_c0670336f1a25b 36,44
+deploy/Dockerfile.local
+  s_51c93b33bd13e5::t_8e24d045507f14 26,32
+test/grpc/Containerfile
+  s_51c93b33bd13e5::t_8aefecc49ff797 33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "46308b495e56e9c31f0b2cee12e3583e39a9ce2a",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

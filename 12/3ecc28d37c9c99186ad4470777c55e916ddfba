@@ -1,0 +1,159 @@
+internal/analysis/collector_bdd_test.go
+  s_51c93b33bd13e5::t_daf5fbccaf15b5 7-8,867,869,871,1066-1071,1084-1092,1096-1100
+  s_51c93b33bd13e5::t_27861e46438e76 983-985
+  s_51c93b33bd13e5::t_bd67f47b9e5d31 11,874-957,960-982,986-1032
+  s_51c93b33bd13e5::t_87ed453a462b59 1033
+  s_51c93b33bd13e5::t_d9c3cd6029cf15 958-959
+  s_51c93b33bd13e5::t_9fee159d4c1a32 333-339
+internal/analysis/progress_bdd_test.go
+  s_51c93b33bd13e5::t_8ba7a84fe0e3fb 168,185,204,239,253,425,451
+  s_51c93b33bd13e5::t_e1cfe661c72999 76-78,93-98,107-111,175,245,266-334,357-372,580,605
+  s_51c93b33bd13e5::t_42661098049419 373-374
+  s_51c93b33bd13e5::t_5b0d0c1a96a31d 6,8,41-43,56-58,335-345,347-354
+  s_51c93b33bd13e5::t_68b4fd4528b17e 346
+  s_51c93b33bd13e5::t_ea42d4f3b5c201 355-356
+internal/analysis/collector_fuzz_test.go
+  s_51c93b33bd13e5::t_010b68f5c636f6 1-18,20-26,28-30,32-39,42-44
+  s_51c93b33bd13e5::t_73f8e290f2c4ef 27
+  s_51c93b33bd13e5::t_eade0231ff01a2 41
+  s_51c93b33bd13e5::t_408671650a8a76 19,40
+  s_51c93b33bd13e5::t_0a53cc58d537bd 31
+internal/analysis/progress.go
+  s_51c93b33bd13e5::t_278be7ad2ab97d 33-36,42,67-70,212,216-219,333-338
+  s_51c93b33bd13e5::t_68b4fd4528b17e 276-277,296-307
+  s_51c93b33bd13e5::t_65cc4652871438 5,47-49,54-60
+internal/analysis/lost_result_bdd_test.go
+  s_51c93b33bd13e5::t_20082a23d623ee 280-281,355-356
+internal/analysis/export_test.go
+  s_51c93b33bd13e5::t_010b68f5c636f6 19-21
+  s_51c93b33bd13e5::t_65cc4652871438 14-18
+internal/analysis/collector.go
+  s_51c93b33bd13e5::t_deb4426ed556a1 84,196,207,247,326,352,366,804,846,849-851,872-887
+  s_51c93b33bd13e5::t_73f8e290f2c4ef 253,262,847-848,852,855,857,859,861,863,865,871
+  s_51c93b33bd13e5::t_408671650a8a76 866-869
+internal/analysis/progress_property_test.go
+  s_51c93b33bd13e5::t_d03dddae1371a8 8,36,49,58-63,85,98-108,114-115
+  s_51c93b33bd13e5::t_adfa9c54807149 116
+  s_51c93b33bd13e5::t_e16a850601f042 50
+internal/worker/doc.go
+  s_51c93b33bd13e5::t_f5979698c3f2f2 96-98,102-104
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 99-101
+internal/analysis/doc.go
+  s_51c93b33bd13e5::t_8708eea7e151f5 122-129
+internal/analysis/types.go
+  s_51c93b33bd13e5::t_deb4426ed556a1 217
+internal/analysis/failure.go
+  s_51c93b33bd13e5::t_386ee598495830 1-6,9-39,44-51,53-56,58-59,61-96,98-100,102-110
+  s_51c93b33bd13e5::t_355ab6cf268351 7-8,97,101
+  s_51c93b33bd13e5::t_9fee159d4c1a32 40-43,52,60
+  s_51c93b33bd13e5::t_65cc4652871438 57
+internal/analysis/lost_result_property_test.go
+  s_51c93b33bd13e5::t_20082a23d623ee 6,105-112,115
+internal/pipeline/stage_failures_fuzz_test.go
+  s_51c93b33bd13e5::t_45fa5f80ebfbe4 1-48
+internal/pipeline/errors.go
+  s_51c93b33bd13e5::t_0a2247c0425c3b 73-77,83
+  s_51c93b33bd13e5::t_f1bb1110b59025 78-82
+internal/pipeline/stage_failures.go
+  s_51c93b33bd13e5::t_b8412ca15b6905 45-48
+  s_51c93b33bd13e5::t_0a2247c0425c3b 1-44,49-118
+internal/pipeline/store_integration_test.go
+  s_51c93b33bd13e5::t_b1eefb62243106 796
+  s_51c93b33bd13e5::t_d6c83e2705d94f 674,680-683,685-686,701-706,719,734,760-761,772-773,781,784-788,790-795,797-802,814
+  s_51c93b33bd13e5::t_7fa658b35696f6 10,789,803-813,815-866
+internal/pipeline/store.go
+  s_51c93b33bd13e5::t_657874babb368d 1191-1195,1202-1205,1232-1233,1238,1240,1251-1252,1254-1259,1265,1329,1344-1345,1350
+  s_51c93b33bd13e5::t_b8aadfb24b413b 1357
+  s_51c93b33bd13e5::t_f1bb1110b59025 8,83-84,111,1234-1235,1253,1294-1298,1351-1356
+pkg/db/db_integration_bdd_test.go
+  s_51c93b33bd13e5::t_a78fa77dbc952d 1406-1413
+internal/pipeline/types.go
+  s_51c93b33bd13e5::t_657874babb368d 102-103,111
+  s_51c93b33bd13e5::t_45fa5f80ebfbe4 7
+  s_51c93b33bd13e5::t_f1bb1110b59025 104-106,112
+internal/pipeline/export_test.go
+  s_51c93b33bd13e5::t_45fa5f80ebfbe4 100-105
+  s_51c93b33bd13e5::t_f1bb1110b59025 6,106-109
+pkg/db/role_check.go
+  s_51c93b33bd13e5::t_56faa47e9d7301 173
+pkg/db/role_check_integration_bdd_test.go
+  s_51c93b33bd13e5::t_cea5487aa9021c 171-181
+internal/pipeline/store_bdd_test.go
+  s_51c93b33bd13e5::t_e7c786b800171b 1032,1041-1042,1059,1064-1074,1076-1092,1096-1115,1117-1135,1180-1181,1190-1191,1197,1200-1202,1207-1209,1220-1232,1234-1235
+  s_51c93b33bd13e5::t_f1f8557816fb17 1236
+  s_51c93b33bd13e5::t_4a7e225ea7d3bb 1093-1095
+  s_51c93b33bd13e5::t_edd51fd5c3047f 7,15,1196,1198-1199,1203-1206,1210-1219,1233
+  s_51c93b33bd13e5::t_f60554114eb169 1063,1075
+  s_51c93b33bd13e5::t_f8f370d2fd54ae 1116
+pkg/db/migrations/001_initial_schema.up.sql
+  s_51c93b33bd13e5::t_3faa0064779776 390-397,401
+internal/pipeline/service_bdd_test.go
+  s_51c93b33bd13e5::t_7a03893c2d01f3 703-710,720-721
+  s_51c93b33bd13e5::t_51d41d859654b7 701-702,711-719
+  s_51c93b33bd13e5::t_567c6402e8fe0d 722-730
+internal/pipeline/service_impl.go
+  s_51c93b33bd13e5::t_2be377545c16d2 847-848,865-866
+  s_51c93b33bd13e5::t_962c5627029dcf 867
+  s_51c93b33bd13e5::t_e7854fd62a8437 864
+api/proto/crosscodex/v1/pipeline.proto
+  s_51c93b33bd13e5::t_2be377545c16d2 338-339
+  s_51c93b33bd13e5::t_498978677bd510 312,317,323-325,335-337,340-346,350-363
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 347-349
+  s_51c93b33bd13e5::t_e7854fd62a8437 313-316,318-322,326-331
+  s_51c93b33bd13e5::t_ed0effae50ef3f 332-334
+cmd/crosscodex/stageprogress.go
+  s_51c93b33bd13e5::t_46ea73e25bd598 29-36
+  s_51c93b33bd13e5::t_4520d5fc7854c7 6,11,16-23,37,44-47,98-99,120,129-130,133,136-137,139,140,152,154,156-159,162,163-166
+  s_51c93b33bd13e5::t_1e65bbe2c2346c 13,26-27,38-40,52,67-72,121-128,131-132,134-135,138,141-151,153,155,160-161,167-198,200
+  s_51c93b33bd13e5::t_5d296abe25254e 199
+cmd/crosscodex/embedded_bdd_test.go
+  s_51c93b33bd13e5::t_059c2812a443f3 1004-1007,1026-1027,1029-1031
+  s_51c93b33bd13e5::t_7c4426aad3315f 33
+  s_51c93b33bd13e5::t_567c6402e8fe0d 1002,1008,1023-1024,1032-1033
+cmd/crosscodex/run_bdd_test.go
+  s_51c93b33bd13e5::t_b5c85bef7e593c 427,479-480,481,483-486,488-489,493-503,520,525-526,529-530,532,560-561,569-572,574-577,580-581,588-589,592-593,595-598,608-614,616,619-620
+  s_51c93b33bd13e5::t_1258d5996badf5 621
+  s_51c93b33bd13e5::t_4a7e225ea7d3bb 617
+  s_51c93b33bd13e5::t_e45aac66aab278 428,482,487,490-492,504-519,521-524,527-528,531,533-559,562-568,573,578-579,582-587,590-591,594,599-607,615,618
+cmd/crosscodex/run.go
+  s_51c93b33bd13e5::t_7c9b3de0ccf58c 167-172,184-185,190
+  s_51c93b33bd13e5::t_2f48a5a3bdca2f 173-183,186-189
+docs/dev/stage-progress.md
+  s_51c93b33bd13e5::t_4ecc3ee3f8d1be 15,44-47,49,51,55,75
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 48
+  s_51c93b33bd13e5::t_067ae761c7d15b 50,52-54
+docs/dev/migrations.md
+  s_51c93b33bd13e5::t_22f818b7543317 18
+README.md
+  s_51c93b33bd13e5::t_8a35ba6c1aa998 367-371,373,378-380
+  s_51c93b33bd13e5::t_067ae761c7d15b 372,374-377,381
+deploy/README.md
+  s_51c93b33bd13e5::t_53ae72581617e2 784-785,787-788,790,792-795,804
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 791
+  s_51c93b33bd13e5::t_067ae761c7d15b 786,789
+docs/pre-0.0.1-history.md
+  s_51c93b33bd13e5::t_2edf3e349417a1 8
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 7
+docs/dev/telemetry.md
+  s_51c93b33bd13e5::t_d4e84663d2c9ec 213
+internal/worker/handler.go
+  s_51c93b33bd13e5::t_9fee159d4c1a32 401
+pkg/natsbus/types.go
+  s_51c93b33bd13e5::t_9fee159d4c1a32 59-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "123ecc28d37c9c99186ad4470777c55e916ddfba",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

@@ -1,0 +1,40 @@
+cmd/crosscodexd/main.go
+  s_51c93b33bd13e5::t_b6f3378843d0ed 26,61-66,70,72,74,76-81,87,89,91-92,94,97,101,105
+cmd/crosscodexd/main_bdd_test.go
+  s_51c93b33bd13e5::t_f545e65cbf1f83 232-250
+api/proto/crosscodex/v1/common.proto
+  s_51c93b33bd13e5::t_24078acee875a8 28
+  s_51c93b33bd13e5::t_f02f4b894d2a4b 72-77,84-86,92-93
+api/proto/crosscodex/v1/ingestion.proto
+  s_51c93b33bd13e5::t_db6cd9da46d6f9 14-15,76-77,79,81-85
+  s_51c93b33bd13e5::t_33681d64f4b374 39-41
+  s_51c93b33bd13e5::t_f02f4b894d2a4b 33-34
+  s_51c93b33bd13e5::t_12bd043d1c8d0f 78
+api/proto/crosscodex/v1/pipeline.proto
+  s_51c93b33bd13e5::t_38053140afac1b 33-35
+api/proto/crosscodex/v1/admin.proto
+  s_51c93b33bd13e5::t_38053140afac1b 15-21,23-24,31-32,34,38-39
+api/proto/crosscodex/v1/gateway.proto
+  s_51c93b33bd13e5::t_f02f4b894d2a4b 470-471
+api/proto/crosscodex/v1/feedback.proto
+  s_51c93b33bd13e5::t_f02f4b894d2a4b 20
+  s_51c93b33bd13e5::t_38053140afac1b 18-19,23-24,30-32
+api/proto/crosscodex/v1/graph.proto
+  s_51c93b33bd13e5::t_f02f4b894d2a4b 22-25,29-30,36-37,45-47,50-52,65-66,69-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2e38d65cf029d2059b93c580810dbad51aabe7e7",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

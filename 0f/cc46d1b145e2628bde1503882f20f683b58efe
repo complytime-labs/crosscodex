@@ -1,0 +1,61 @@
+deploy/compose.offline-remote.yaml
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 15
+.taskfiles/test/litellm_config.yaml.tmpl
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 66-68,70
+docs/dev/design-principles.md
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 199,201,205
+deploy/litellm/config.yaml
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 34,38
+deploy/local_up.sh
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 21-22,75-76
+deploy/litellm/config.openai-compat.yaml.tmpl
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 11,16,29,81,83
+deploy/praxis/config.offline.yaml.tmpl
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 14-15,88,90
+.taskfiles/deploy.yml
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 669,671,678,779,781,788
+pkg/config/config_requires_bdd_test.go
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 204-205,215,230-231
+README.md
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 329-330,534-536,794,796-797,801
+internal/analyzer/critique/doc.go
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 1-2
+pkg/config/critique.go
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 3-4,21,28,30
+pkg/config/defaults.go
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 178,187
+pkg/config/config_critique_bdd_test.go
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 136,138,141
+scripts/generate-llm-gateway-config.sh
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 24,26-27,37,70-71,78-79,90-93,135,179,197,199
+test/tooling/openai-compat-provider.venom.yml
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 386,393,430,436,446-447,449,451,457,460,467-469,475,485-486,490,496,499,502,505-508,511-513,515,534-539,546-548
+deploy/config.yaml
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 104,193,197,200,206,208,210
+deploy/litellm/config.offline.yaml.tmpl
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 10,14-15,44,46
+deploy/praxis/config.models.yaml
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 152-154
+deploy/praxis/config.yaml
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 107-109
+deploy/README.md
+  s_51c93b33bd13e5::t_ea10cd64aa9ff4 202,204,210,460,468,475,496,498,500,505-506,510,513,521-522,525,538,839,841
+deploy/.env.example
+  s_51c93b33bd13e5::t_9eca3bb3d3fbce 28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0fcc46d1b145e2628bde1503882f20f683b58efe",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

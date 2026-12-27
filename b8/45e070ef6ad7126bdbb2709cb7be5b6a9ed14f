@@ -1,0 +1,44 @@
+docs/dev/adr/0003-go-core-python-behind-wire-contracts.md
+  s_b63fe740a3314b::t_2734319f03ad62 1-10,12,14,16,18-22,25,28-37,39,41,43-46,48-53,57,59-85,87-90,92-98,100-103,105-112
+  s_b63fe740a3314b::t_8cb42447acd1f9 24,38
+  s_b63fe740a3314b::t_4419c5023414ba 11,15,17,23,26-27,42,47,55-56,58,86,91
+  s_b63fe740a3314b::t_60469d61d9e344 54,99,104
+  s_b63fe740a3314b::t_ebde9d62617cc2 13,40
+docs/dev/adr/index.md
+  s_b63fe740a3314b::t_5070b7662f5acf 7-10
+  s_b63fe740a3314b::t_dccecf02128bbc 11
+test/eval/crosswalk/results/2026-12-20-typed-judges-and-held-out-pair.md
+  s_a164c3468b64fd::t_51274b04586bba 100-104,119-122,137
+  s_a164c3468b64fd::t_d767617b802ebe 138
+  s_a164c3468b64fd::t_8a47cd26acfdac 49-69,123-132
+README.md
+  s_a164c3468b64fd::t_51274b04586bba 89
+test/eval/crosswalk/README.md
+  s_a164c3468b64fd::t_8a47cd26acfdac 170-176
+deploy/README.md
+  s_a164c3468b64fd::t_f39129ae66c1a7 518-520
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b845e070ef6ad7126bdbb2709cb7be5b6a9ed14f",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    },
+    "s_b63fe740a3314b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8515e8b0-3094-4652-850c-e35b35ebf6f8",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": null
+    }
+  }
+}

@@ -1,0 +1,61 @@
+go.sum
+  s_51c93b33bd13e5::t_34df2a8e0707d8 52,54
+.grype.yaml
+  s_51c93b33bd13e5::t_24bb335c360916 22-24,26-36,39,41,44,46,49,51,54,56,59,61,63-64
+.trivyignore
+  s_51c93b33bd13e5::t_e5887e1b306376 3-5
+.github/workflows/megalinter.yml
+  s_51c93b33bd13e5::t_d5e712fb6dd220 46
+.github/actions/integration-setup/action.yml
+  s_51c93b33bd13e5::t_5ec96428473a80 44-46
+.github/dependabot.yml
+  s_51c93b33bd13e5::t_ed30e993057f83 7-9,14-45
+deploy/Dockerfile
+  s_51c93b33bd13e5::t_558fd0b9cc01a4 4
+deploy/Dockerfile.local
+  s_51c93b33bd13e5::t_efb0bb4d532f19 18
+deploy/compose.gateway-litellm.yaml
+  s_51c93b33bd13e5::t_b76f5491a59df7 7
+deploy/compose.yaml
+  s_51c93b33bd13e5::t_929ecfb3516c39 103
+deploy/db/Containerfile
+  s_51c93b33bd13e5::t_622cfcabc86a9e 9
+deploy/litellm/Containerfile
+  s_51c93b33bd13e5::t_ad630bb6865c42 3
+test/compose.backup.yaml
+  s_51c93b33bd13e5::t_e08b52f7d25eaa 60,72
+test/compose.yaml
+  s_51c93b33bd13e5::t_fc2552c830fb74 39,56,77,145,182
+test/grpc/Containerfile
+  s_51c93b33bd13e5::t_ff724eae45cd00 4
+test/ollama/Containerfile
+  s_51c93b33bd13e5::t_f4b042a1a73a4d 11
+test/tooling/deploy-config-copies.venom.yml
+  s_51c93b33bd13e5::t_766cedc64c48f4 53-76
+README.md
+  s_51c93b33bd13e5::t_a22ffedf1d840b 32,34,36,38,40,42,44,46,48,58,449,488-489,491-492,494,496
+  s_51c93b33bd13e5::t_cb57a58e9781af 1326,1329
+.taskfiles/deploy.yml
+  s_51c93b33bd13e5::t_57950f23e59247 500
+  s_51c93b33bd13e5::t_ffd6cfd58507a8 435-464,493-499,505-506
+test/tooling/deploy-preconditions.venom.yml
+  s_51c93b33bd13e5::t_6081faf1a34e55 1,44-62,67-90
+test/tooling/lib/deploy-ingestion.sh
+  s_51c93b33bd13e5::t_1709f8460137f9 10-11,13-16,29-35,47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5749bd327d5c6e8f324c129e654c7d2995188212",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}

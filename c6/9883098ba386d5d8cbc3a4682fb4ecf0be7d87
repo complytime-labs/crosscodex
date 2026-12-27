@@ -1,0 +1,113 @@
+test/eval/crosswalk/labels/ssdf-to-sp800-53r5.yaml
+  s_51c93b33bd13e5::t_f765cd58f84115 11-796
+  s_51c93b33bd13e5::t_aaf1f74ddcad99 6-7
+docs/dev/stage-progress.md
+  s_51c93b33bd13e5::t_2300acadcf68b0 54
+cmd/crosscodex/stageprogress.go
+  s_51c93b33bd13e5::t_55781c0579cd0a 126-128,134,154-155,170-172
+  s_51c93b33bd13e5::t_d199403518eed6 173
+deploy/README.md
+  s_51c93b33bd13e5::t_2300acadcf68b0 524,803-804,809,812,821
+  s_51c93b33bd13e5::t_afcee8a812bc19 470,494-495,497,499,501-504,507-509,511-512,523,798
+  s_51c93b33bd13e5::t_6ba6697bcbed23 827
+README.md
+  s_51c93b33bd13e5::t_a7eb02dfb0a28e 381
+  s_51c93b33bd13e5::t_e72a444733adaf 761
+  s_51c93b33bd13e5::t_7a42c70f4e33a8 531-532,537,755-756,803
+  s_51c93b33bd13e5::t_17e6f84ae3f165 406,533
+cmd/crosscodex/run_bdd_test.go
+  s_51c93b33bd13e5::t_7fdbc53eddb20e 482-483,514-522,571
+deploy/config.yaml
+  s_51c93b33bd13e5::t_9780019864d864 165-166
+  s_51c93b33bd13e5::t_dc4e4d6ba69777 105-110,116-119,124-126,160-161,194-196,198-199,201-202,209,211-214
+cmd/crosscodex/run.go
+  s_51c93b33bd13e5::t_f58fc9b027d101 177-179
+docs/pre-0.0.1-history.md
+  s_51c93b33bd13e5::t_a9d8667b564fe5 11-12
+  s_51c93b33bd13e5::t_25a7471890e70f 10
+  s_51c93b33bd13e5::t_17e6f84ae3f165 9
+pkg/prompt/prompt_bdd_test.go
+  s_51c93b33bd13e5::t_aaa6a5762bd51a 1216
+pkg/prompt/defaults/critique.yaml
+  s_51c93b33bd13e5::t_d1f7c09c9fcdc3 2,28-30,32-39,44
+  s_51c93b33bd13e5::t_dbbc89138ea2ca 7-10,12-17,20-23,25-27,40-43,45-51,73
+internal/testspecs/deterministic_llm.go
+  s_51c93b33bd13e5::t_6b2579ff188c14 81-85
+cmd/crosscodex/prompt.go
+  s_51c93b33bd13e5::t_6b2579ff188c14 188-190,274
+internal/analyzer/critique/critique_bdd_test.go
+  s_51c93b33bd13e5::t_936fcbfa913fde 84,89-95,97-100,300,309-310,312-318,320-321,323-327,329,340,349,379,391,398,404
+  s_51c93b33bd13e5::t_6c18ad2fe7e666 308
+  s_51c93b33bd13e5::t_edd0be80192389 306
+  s_51c93b33bd13e5::t_4e5d8ebc8d4ac8 85-88,96,298,304-305,311,319,322,328,336,372
+internal/analyzer/critique/parser_bdd_test.go
+  s_51c93b33bd13e5::t_aaa6a5762bd51a 26-28
+internal/analyzer/critique/critique.go
+  s_51c93b33bd13e5::t_6c18ad2fe7e666 117,120,301-311
+  s_51c93b33bd13e5::t_4e5d8ebc8d4ac8 118-119,258-262,264,295,297
+deploy/litellm/config.yaml
+  s_51c93b33bd13e5::t_e321fb5fc550ee 9,35-37
+  s_51c93b33bd13e5::t_ecf2da70f04b4c 39-41
+.taskfiles/test/litellm_config.yaml.tmpl
+  s_51c93b33bd13e5::t_e321fb5fc550ee 69,71-73
+test/tooling/openai-compat-provider.venom.yml
+  s_51c93b33bd13e5::t_0aeb873c989734 390-392,394,431-435,437-445,448,450,452-456,458-459,461-466,470-474,476-484,487-489,491-495,497-498,500-501,503-504,509-510,514,516-533,540-545
+  s_51c93b33bd13e5::t_e070c2ac54a267 549-556
+deploy/praxis/config.models.yaml
+  s_51c93b33bd13e5::t_e321fb5fc550ee 155-157
+deploy/praxis/config.yaml
+  s_51c93b33bd13e5::t_e321fb5fc550ee 110-112
+deploy/litellm/config.openai-compat.yaml.tmpl
+  s_51c93b33bd13e5::t_e321fb5fc550ee 12-13,17,30-33,82,84-85
+.taskfiles/deploy.yml
+  s_51c93b33bd13e5::t_cbe10d2d764148 670,780
+deploy/litellm/config.offline.yaml.tmpl
+  s_51c93b33bd13e5::t_e321fb5fc550ee 45
+  s_51c93b33bd13e5::t_1d802d76c1123c 47-48
+scripts/generate-llm-gateway-config.sh
+  s_51c93b33bd13e5::t_3af2468ef7cf1c 25,28-30,36,38-40,94-95
+  s_51c93b33bd13e5::t_d0bfadfb58a0a5 96
+deploy/praxis/config.offline.yaml.tmpl
+  s_51c93b33bd13e5::t_e321fb5fc550ee 89
+  s_51c93b33bd13e5::t_43700783ed7924 91
+pkg/config/critique.go
+  s_51c93b33bd13e5::t_312b33037c46c8 5-7,20,22-24,29,31-34
+pkg/config/defaults.go
+  s_51c93b33bd13e5::t_312b33037c46c8 188-190
+pkg/config/config_critique_bdd_test.go
+  s_51c93b33bd13e5::t_5164b3f5299e64 130,137,145-146,149-150,154-160,185-186
+pkg/config/config_requires_bdd_test.go
+  s_51c93b33bd13e5::t_e20efde0f28e86 8
+  s_51c93b33bd13e5::t_5164b3f5299e64 202-203,220-223,240,244-248,255,257-258
+deploy/compose.offline-remote.yaml
+  s_51c93b33bd13e5::t_3a8ac3e6c01810 13-14,19
+internal/analyzer/critique/doc.go
+  s_51c93b33bd13e5::t_68a624689d568d 3-4,7,9-10
+  s_51c93b33bd13e5::t_4e5d8ebc8d4ac8 5-6
+deploy/.env.example
+  s_51c93b33bd13e5::t_6821bb808605f3 27,29
+internal/pipeline/render_prompt_bdd_test.go
+  s_51c93b33bd13e5::t_37df4b8b77807e 235
+test/eval/crosswalk/results/2026-12-19-blind-reasoning-critic.md
+  s_51c93b33bd13e5::t_a258099bd5dc1d 1-79
+test/eval/crosswalk/results/2026-12-20-typed-judges-and-held-out-pair.md
+  s_51c93b33bd13e5::t_5eeb9af8f12ba1 1-48,70-99,105-118,133-136,139-140
+test/eval/crosswalk/README.md
+  s_51c93b33bd13e5::t_ea631550e90a0d 178-179
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c69883098ba386d5d8cbc3a4682fb4ecf0be7d87",
+  "prompts": {},
+  "sessions": {
+    "s_51c93b33bd13e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7c3a20d6-ab9d-4f4b-bdeb-d9baf70544c9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
