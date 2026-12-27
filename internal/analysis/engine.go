@@ -207,7 +207,8 @@ func (e *Engine) Execute(ctx context.Context, req ExecutionRequest) (*ExecutionR
 		attribute.Int("analyzer.count", len(dag.Order())),
 	)
 
-	// Execute levels sequentially; within each level, analyzers run in parallel.
+	// Execute levels sequentially; within each level, analyzers run one
+	// after another or in parallel (analysis.engine.sequential_stages).
 	levels := dag.Levels()
 	for i, level := range levels {
 		e.executeLevel(ctx, level, req, state)
@@ -240,14 +241,34 @@ func (e *Engine) buildDAG(ctx context.Context, req ExecutionRequest) (*analyzer.
 	return fullDAG.Subset(req.AnalyzerNames...)
 }
 
-// executeLevel runs all analyzers in a single DAG level concurrently using
-// errgroup with collect-all semantics: goroutines always return nil so that
-// all analyzers in the level run to completion regardless of individual
-// failures.
+// executeLevel runs all analyzers in a single DAG level with collect-all
+// semantics: every analyzer in the level runs regardless of the others'
+// failures. With analysis.engine.sequential_stages they run one after
+// another in the level's order (alphabetical, from analyzer.DAG.Levels), so
+// the worker queue never holds two of the level's stages' model batches at
+// once; on cancellation the analyzers not yet started are skipped.
+// Otherwise they run concurrently using errgroup, whose goroutines always
+// return nil.
 func (e *Engine) executeLevel(ctx context.Context, level []string, req ExecutionRequest, state *executionState) {
 	_, span := telemetry.StartSpan(e.tracer, ctx, "analysis.ExecuteLevel")
 	defer span.End()
-	span.SetAttributes(attribute.StringSlice("analyzer.names", level))
+	span.SetAttributes(attribute.StringSlice("analyzer.names", level),
+		attribute.Bool("analysis.sequential_stages", e.cfg.SequentialStages))
+
+	if e.cfg.SequentialStages {
+		for i, name := range level {
+			if ctx.Err() != nil {
+				for _, rest := range level[i:] {
+					if !state.isCompleted(rest) {
+						state.skip(rest)
+					}
+				}
+				return
+			}
+			e.executeAnalyzer(ctx, name, req, state)
+		}
+		return
+	}
 
 	g, levelCtx := errgroup.WithContext(ctx)
 

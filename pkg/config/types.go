@@ -711,6 +711,20 @@ type EngineConfig struct {
 	// a budget too small for the model truncates nearly every task. 0 stops
 	// the stage on any truncated answer. Global only. Range [0.0, 1.0].
 	MaxTruncatedRate float64 `yaml:"max_truncated_rate" json:"max_truncated_rate"`
+	// SequentialStages makes the engine run the stages of one DAG level
+	// (analyzers whose dependencies are all met, such as relationship and
+	// requires after embedding) one after another, in the level's
+	// alphabetical order, instead of concurrently. Each stage dispatches its
+	// tasks grouped by model, but concurrent stages share the worker queue,
+	// so their model batches interleave: a model server that holds one
+	// large model at a time then swaps models back and forth. On (the
+	// default), the queue holds one stage's batches at a time, so such a
+	// server keeps one model loaded per batch; a failed stage still lets
+	// the level's other stages run. Off suits a server that can hold every
+	// stage's models at once: the stages then share its capacity
+	// concurrently and the level finishes sooner. Other jobs' stages share
+	// the queue either way. Global only.
+	SequentialStages bool `yaml:"sequential_stages" json:"sequential_stages"`
 	// TenantOverrides holds per-tenant settings, keyed by tenant ID. Only
 	// retry_on_timeout can be overridden.
 	TenantOverrides map[string]EngineOverride `yaml:"tenant_overrides" json:"tenant_overrides"`

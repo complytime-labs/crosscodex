@@ -111,6 +111,12 @@ llm:
   # of a server that loads models on demand.
   probe_timeout: 180
 analysis:
+  # sequential_stages (the default) runs stages that could run together, such
+  # as relationship and requires, one after another, so the model server is
+  # asked for one stage's models at a time; set it false only if the server
+  # can hold every stage's models at once.
+  engine:
+    sequential_stages: true
   # The compiled defaults target the Ollama-backed test stack, whose embedding
   # model is `snowflake-arctic-embed2`. This production stack routes embeddings
   # through LiteLLM, which only exposes the `embed` alias

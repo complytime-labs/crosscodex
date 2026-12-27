@@ -1453,3 +1453,137 @@ var _ = Describe("Engine", func() {
 		})
 	})
 })
+
+// levelRig runs two analyzers of one DAG level, relationship and requires
+// (no dependencies, so the DAG orders the level alphabetically), against a
+// collector that holds relationship's collection open until release is
+// closed, and records which stages dispatched.
+type levelRig struct {
+	registry   *analyzer.Registry
+	dispatcher *engineTestDispatcher
+	collector  *engineTestCollector
+	release    chan struct{}
+	// failFirst makes relationship's collection fail once released.
+	failFirst bool
+}
+
+func newLevelRig() *levelRig {
+	r := &levelRig{
+		registry:   analyzer.NewRegistry(),
+		dispatcher: &engineTestDispatcher{},
+		release:    make(chan struct{}),
+	}
+	Expect(analyzer.Register[*emptypb.Empty](r.registry, newStubWithTasks("relationship", makeTasks("relationship", 2)))).To(Succeed())
+	Expect(analyzer.Register[*emptypb.Empty](r.registry, newStubWithTasks("requires", makeTasks("requires", 2)))).To(Succeed())
+	r.collector = &engineTestCollector{resultsFn: func(req analysis.CollectRequest) ([]analyzer.TaskResult, error) {
+		if req.TaskType == natsbus.TaskRelate {
+			<-r.release
+			if r.failFirst {
+				return nil, errors.New("collection failed")
+			}
+		}
+		results := make([]analyzer.TaskResult, len(req.ExpectedIDs))
+		for i, id := range req.ExpectedIDs {
+			results[i] = analyzer.TaskResult{TaskID: id, TaskType: string(req.TaskType)}
+		}
+		return results, nil
+	}}
+	DeferCleanup(func() {
+		select {
+		case <-r.release:
+		default:
+			close(r.release)
+		}
+	})
+	return r
+}
+
+// dispatched returns the task types dispatched so far, in order.
+func (r *levelRig) dispatched() []natsbus.TaskType {
+	r.dispatcher.mu.Lock()
+	defer r.dispatcher.mu.Unlock()
+	types := make([]natsbus.TaskType, len(r.dispatcher.dispatches))
+	for i, d := range r.dispatcher.dispatches {
+		types[i] = d.taskType
+	}
+	return types
+}
+
+// execute starts Execute with sequential on or off and returns channels
+// delivering its result and error.
+func (r *levelRig) execute(ctx context.Context, sequential bool) (<-chan *analysis.ExecutionResult, <-chan error) {
+	cfg := validCfg()
+	cfg.SequentialStages = sequential
+	engine := analysis.New(r.registry, r.dispatcher, r.collector, cfg, allTaskTypes())
+	results, errs := make(chan *analysis.ExecutionResult, 1), make(chan error, 1)
+	go func() {
+		defer GinkgoRecover()
+		result, err := engine.Execute(ctx, analysis.ExecutionRequest{JobID: "job-level", Input: &emptypb.Empty{}})
+		results <- result
+		errs <- err
+	}()
+	return results, errs
+}
+
+var _ = Describe("Engine stages of one DAG level (analysis.engine.sequential_stages)", func() {
+	var ctx context.Context
+
+	BeforeEach(func() {
+		ctx, _ = tenant.WithTenant(context.Background(), "test-tenant")
+	})
+
+	It("runs them one after another in the level's order when on, so their tasks are never in flight together", func() {
+		rig := newLevelRig()
+		results, errs := rig.execute(ctx, true)
+
+		Eventually(rig.dispatched).Should(Equal([]natsbus.TaskType{natsbus.TaskRelate}))
+		Consistently(rig.dispatched, 200*time.Millisecond).Should(Equal([]natsbus.TaskType{natsbus.TaskRelate}),
+			"requires must not dispatch while relationship's tasks are in flight")
+		close(rig.release)
+
+		Eventually(errs).Should(Receive(BeNil()))
+		Expect(rig.dispatched()).To(Equal([]natsbus.TaskType{natsbus.TaskRelate, natsbus.TaskRequires}))
+		Expect(<-results).To(HaveField("Completed", ConsistOf("relationship", "requires")))
+	})
+
+	It("still runs the next stage when the first fails, when on", func() {
+		rig := newLevelRig()
+		rig.failFirst = true
+		results, errs := rig.execute(ctx, true)
+		close(rig.release)
+
+		Eventually(errs).Should(Receive(BeNil()))
+		result := <-results
+		Expect(result.Failed).To(ConsistOf("relationship"))
+		Expect(result.Completed).To(ConsistOf("requires"))
+		Expect(rig.dispatched()).To(Equal([]natsbus.TaskType{natsbus.TaskRelate, natsbus.TaskRequires}))
+	})
+
+	It("skips the level's remaining stages without dispatching them when cancelled during one, when on", func() {
+		rig := newLevelRig()
+		rig.failFirst = true
+		cctx, cancel := context.WithCancel(ctx)
+		results, errs := rig.execute(cctx, true)
+
+		Eventually(rig.dispatched).Should(Equal([]natsbus.TaskType{natsbus.TaskRelate}))
+		cancel()
+		close(rig.release)
+
+		Eventually(errs).Should(Receive(MatchError(context.Canceled)))
+		result := <-results
+		Expect(result.Skipped).To(ContainElement("requires"))
+		Expect(result.Completed).NotTo(ContainElement("requires"))
+		Expect(rig.dispatched()).To(Equal([]natsbus.TaskType{natsbus.TaskRelate}))
+	})
+
+	It("runs them concurrently when off, so the second dispatches while the first's tasks are in flight", func() {
+		rig := newLevelRig()
+		results, errs := rig.execute(ctx, false)
+
+		Eventually(rig.dispatched).Should(ConsistOf(natsbus.TaskRelate, natsbus.TaskRequires))
+		close(rig.release)
+
+		Eventually(errs).Should(Receive(BeNil()))
+		Expect(<-results).To(HaveField("Completed", ConsistOf("relationship", "requires")))
+	})
+})

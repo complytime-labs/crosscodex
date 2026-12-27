@@ -752,6 +752,7 @@ analysis:
     retry_backoff: 1s                    # Base delay before a redispatch
     retry_on_timeout: false              # Re-send a timed-out LLM call (it may already be billed); tenant-overridable via tenant_overrides
     max_truncated_rate: 0.05             # [0.0, 1.0]; stop a stage (llm_output_truncated) when more than this share of its tasks got no answer within max_tokens; 0 stops on any (global only)
+    sequential_stages: true              # Run stages that could run together (relationship and requires) one after another, so the queue asks for one stage's models at a time; false runs them concurrently, for a server that holds all their models at once (global only)
   classification:
     enabled: true                 # Runs the classify analyzer; embedding needs it
     model: ""                     # Inherits from llm.default_model

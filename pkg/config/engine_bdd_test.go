@@ -100,3 +100,29 @@ var _ = Describe("analysis.engine.max_truncated_rate", func() {
 		Expect(err.Error()).To(ContainSubstring(`"analysis.engine.tenant_overrides.acme-corp.max_truncated_rate"`))
 	})
 })
+
+var _ = Describe("analysis.engine.sequential_stages", func() {
+	It("defaults to true", func() {
+		_, cfg, err := loadConfigFile("pipeline:\n  max_concurrent_jobs: 10\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Analysis.Engine.SequentialStages).To(BeTrue())
+	})
+
+	It("loads false, which runs a level's stages concurrently", func() {
+		_, cfg, err := loadConfigFile("analysis:\n  engine:\n    sequential_stages: false\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Analysis.Engine.SequentialStages).To(BeFalse())
+	})
+
+	It("rejects a value that is not a boolean, naming the setting", func() {
+		_, _, err := loadConfigFile("analysis:\n  engine:\n    sequential_stages: sometimes\n")
+		Expect(err).To(MatchError(config.ErrInvalidConfig))
+		Expect(err.Error()).To(ContainSubstring("analysis.engine.sequential_stages"))
+	})
+
+	It("rejects it under an engine override, naming it as not overridable", func() {
+		_, _, err := loadConfigFile("analysis:\n  engine:\n    tenant_overrides:\n      acme-corp:\n        sequential_stages: false\n")
+		Expect(err).To(MatchError(config.ErrInvalidConfig))
+		Expect(err.Error()).To(ContainSubstring(`"analysis.engine.tenant_overrides.acme-corp.sequential_stages"`))
+	})
+})

@@ -49,11 +49,21 @@
 // Only the queue order changes: the collection expects the same tasks, and
 // results are collected in arrival order as before.
 //
-// Two orders are not grouped. Retries are redispatched one at a time by the
-// Collector, after a backoff, as each failure arrives, so there is no batch
-// to order. Stages at the same DAG level run concurrently and share the
-// worker queue, so their tasks still interleave; each stage's own tasks are
-// grouped, but the queue as a whole is not.
+// Retries are not grouped: the Collector redispatches them one at a time,
+// after a backoff, as each failure arrives, so there is no batch to order.
+//
+// Stages at the same DAG level (relationship and requires both follow
+// embedding, say) share the worker queue. With
+// analysis.engine.sequential_stages (the default) the Engine runs them one
+// after another, in the level's alphabetical order (analyzer.DAG.Levels),
+// each to the end of its collection, so the queue holds one stage's model
+// batches at a time and a server that holds one large model at a time keeps
+// one model loaded per batch. A failed stage does not stop the next; a
+// cancelled job skips the stages not yet started. With it off they run
+// concurrently and their tasks interleave: each stage's own tasks are
+// grouped, but the queue as a whole is not, which suits a server that can
+// hold every stage's models at once. Either way, other jobs' tasks take
+// turns in the same queue.
 //
 // Grouping changes one stage outcome, deliberately. A panel model that fails
 // every call now returns its failures back to back, with no success from the

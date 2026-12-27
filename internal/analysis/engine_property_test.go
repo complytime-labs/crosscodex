@@ -15,6 +15,7 @@ import (
 	"github.com/complytime-labs/crosscodex/internal/analysis"
 	"github.com/complytime-labs/crosscodex/pkg/analyzer"
 	"github.com/complytime-labs/crosscodex/pkg/llmclient"
+	"github.com/complytime-labs/crosscodex/pkg/natsbus"
 	"github.com/complytime-labs/crosscodex/pkg/tenant"
 )
 
@@ -197,6 +198,77 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				}
 				if !stopped && !slices.Contains(result.Completed, "classify") {
 					t.Fatalf("%d of %d truncated at rate %g: stage neither stopped nor completed", truncatedTasks, total, rate)
+				}
+			})
+		})
+	})
+
+	Context("sequential_stages — one stage of a level at a time", func() {
+		It("runs a level's stages in its order, each stage's collection ending before the next dispatches, and every stage despite failures", func() {
+			ctx, err := tenant.WithTenant(context.Background(), "test-tenant")
+			if err != nil {
+				Fail(err.Error())
+			}
+			pool := []string{"alpha", "bravo", "charlie", "delta", "echo"}
+			rapid.Check(GinkgoT(), func(t *rapid.T) {
+				names := rapid.SliceOfNDistinct(rapid.SampledFrom(pool), 1, len(pool), rapid.ID[string]).Draw(t, "names")
+				failing := map[string]bool{}
+				for _, n := range names {
+					failing[n] = rapid.Bool().Draw(t, "fails "+n)
+				}
+
+				registry := analyzer.NewRegistry()
+				taskTypes := map[string]natsbus.TaskType{}
+				for _, n := range names {
+					if err := analyzer.Register[*emptypb.Empty](registry, newStubWithTasks(n, makeTasks(n, 2))); err != nil {
+						t.Fatalf("register %s: %v", n, err)
+					}
+					taskTypes[n] = natsbus.TaskType(n)
+				}
+				dispatcher := &engineTestDispatcher{}
+				var overlap []string
+				collector := &engineTestCollector{resultsFn: func(req analysis.CollectRequest) ([]analyzer.TaskResult, error) {
+					// This stage's dispatch must be the latest, at the start and the end of its collection.
+					for _, when := range []string{"start", "end"} {
+						dispatcher.mu.Lock()
+						last := dispatcher.dispatches[len(dispatcher.dispatches)-1].taskType
+						dispatcher.mu.Unlock()
+						if last != req.TaskType {
+							overlap = append(overlap, fmt.Sprintf("%s dispatched during %s's collection (%s)", last, req.TaskType, when))
+						}
+						if when == "start" && failing[string(req.TaskType)] {
+							return nil, errors.New("collection failed")
+						}
+					}
+					results := make([]analyzer.TaskResult, len(req.ExpectedIDs))
+					for i, id := range req.ExpectedIDs {
+						results[i] = analyzer.TaskResult{TaskID: id, TaskType: string(req.TaskType)}
+					}
+					return results, nil
+				}}
+				cfg := validCfg()
+				cfg.SequentialStages = true
+				engine := analysis.New(registry, dispatcher, collector, cfg, taskTypes)
+				result, err := engine.Execute(ctx, analysis.ExecutionRequest{JobID: "job-prop", Input: &emptypb.Empty{}})
+				if err != nil {
+					t.Fatalf("Execute: %v", err)
+				}
+
+				if len(overlap) > 0 {
+					t.Fatalf("stages overlapped: %v", overlap)
+				}
+				want := slices.Sorted(slices.Values(names))
+				var got []string
+				for _, d := range dispatcher.dispatches {
+					got = append(got, string(d.taskType))
+				}
+				if !slices.Equal(got, want) {
+					t.Fatalf("dispatch order %v, want the level's order %v", got, want)
+				}
+				for _, n := range names {
+					if failing[n] != slices.Contains(result.Failed, n) || failing[n] == slices.Contains(result.Completed, n) {
+						t.Fatalf("%s (fails=%v): failed %v, completed %v", n, failing[n], result.Failed, result.Completed)
+					}
 				}
 			})
 		})
