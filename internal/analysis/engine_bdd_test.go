@@ -476,6 +476,29 @@ var _ = Describe("Engine", func() {
 				Expect(msg).To(ContainSubstring("crosscodex run retry --from-failure job-rate"))
 			})
 
+			It("leaves tasks no model was asked about out of the share, so they cannot hide a budget that is too small", func() {
+				tasks := makeTasks("classify", 20)
+				for i := range 10 {
+					tasks[i].PreBuiltResult = true
+				}
+				Expect(analyzer.Register[*emptypb.Empty](registry, newStubWithTasks("classify", tasks))).To(Succeed())
+				collector.resultsFn = func(req analysis.CollectRequest) ([]analyzer.TaskResult, error) {
+					results := make([]analyzer.TaskResult, len(req.ExpectedIDs))
+					for i, id := range req.ExpectedIDs {
+						results[i] = analyzer.TaskResult{TaskID: id, TaskType: "classify"}
+					}
+					results[0].Error = truncated
+					return results, nil
+				}
+				cfg := validCfg()
+				cfg.MaxTruncatedRate = 0.05
+				engine := analysis.New(registry, dispatcher, collector, cfg, allTaskTypes())
+				result, err := engine.Execute(ctx, analysis.ExecutionRequest{JobID: "job-skips", Input: &emptypb.Empty{}})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.Failed).To(ConsistOf("classify"))
+				Expect(result.Errors["classify"]).To(MatchError(ContainSubstring("1 of 10 tasks got no answer from the model")))
+			})
+
 			It("completes the stage on the answered tasks, flagged incomplete, when exactly the rate truncated", func() {
 				result, aggregated, logs := run(20, 1, 0.05)
 

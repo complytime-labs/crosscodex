@@ -23,6 +23,7 @@ import (
 	"github.com/complytime-labs/crosscodex/internal/analysis"
 	"github.com/complytime-labs/crosscodex/pkg/analyzer"
 	"github.com/complytime-labs/crosscodex/pkg/analyzer/analyzertest"
+	"github.com/complytime-labs/crosscodex/pkg/llmclient"
 	"github.com/complytime-labs/crosscodex/pkg/resultcache"
 	"github.com/complytime-labs/crosscodex/pkg/resultcache/resultcachetest"
 	"github.com/complytime-labs/crosscodex/pkg/telemetry/telemetrytest"
@@ -674,6 +675,50 @@ var _ = Describe("Result reuse", func() {
 			Expect(retried).To(HaveLen(1))
 			Expect(res.CacheStats[cacheAnalyzer]).To(statsCounts(2, 1, 1))
 		})
+
+		// A retry dispatches only the tasks still unanswered. Judged on those
+		// alone, one more truncated answer would stop the stage on every retry.
+		DescribeTable("judges a retry's truncated answers against the reused answers too",
+			func(truncateAgain int, completes bool) {
+				rig := newCacheRig(strings.Split("a b c d e f g h i j k l m n o p q r s t", " ")...)
+				truncateFirst := func(n int) func(analysis.CollectRequest) ([]analyzer.TaskResult, error) {
+					return func(req analysis.CollectRequest) ([]analyzer.TaskResult, error) {
+						out := make([]analyzer.TaskResult, len(req.ExpectedIDs))
+						for i, id := range req.ExpectedIDs {
+							out[i] = analyzer.TaskResult{TaskID: id, Result: answer(id, observedModel)}
+							if i < n {
+								out[i] = analyzer.TaskResult{TaskID: id, Error: fmt.Errorf("task: %w", llmclient.ErrOutputTruncated)}
+							}
+						}
+						return out, nil
+					}
+				}
+				cfg := validCfg()
+				cfg.MaxTruncatedRate = 0.05
+				registry := analyzer.NewRegistry()
+				Expect(analyzer.Register(registry, analyzer.Analyzer[*emptypb.Empty](rig.stub))).To(Succeed())
+				rig.engine = analysis.New(registry, rig.dispatcher, rig.collector, cfg, allTaskTypes(), rig.options()...)
+
+				rig.collector.resultsFn = truncateFirst(2)
+				res := rig.run("job-1", rig.settings(resultcache.ModeEnabled))
+				Expect(res.Errors[cacheAnalyzer]).To(MatchError(llmclient.ErrOutputTruncated))
+				Expect(rig.aggregated).To(BeEmpty())
+
+				rig.collector.resultsFn = truncateFirst(truncateAgain)
+				res = rig.runAdded("job-1", rig.settings(resultcache.ModeEnabled))
+				if completes {
+					Expect(res.Completed).To(ConsistOf(cacheAnalyzer))
+					Expect(rig.aggregated).To(HaveLen(1))
+					Expect(rig.aggregated[0]).To(HaveLen(20 - truncateAgain))
+					return
+				}
+				Expect(res.Failed).To(ConsistOf(cacheAnalyzer))
+				Expect(res.Errors[cacheAnalyzer]).To(MatchError(ContainSubstring("%d of 20 tasks got no answer from the model", truncateAgain)))
+				Expect(rig.aggregated).To(BeEmpty())
+			},
+			Entry("1 of 20 is at the rate, so the stage completes", 1, true),
+			Entry("2 of 20 is above the rate, so the stage stops", 2, false),
+		)
 
 		It("stores nothing from a collection its cancelled context stopped", func() {
 			rig := newCacheRig("a", "b")

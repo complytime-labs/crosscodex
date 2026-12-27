@@ -701,9 +701,10 @@ type EngineConfig struct {
 	// Off by default: a timed-out call may already have been billed, so a
 	// re-send can bill it twice. Tenant-overridable.
 	RetryOnTimeout bool `yaml:"retry_on_timeout" json:"retry_on_timeout"`
-	// MaxTruncatedRate is the share of a stage's dispatched tasks whose
-	// model may give no answer within the analyzer's max_tokens before the
-	// stage stops with error class llm_output_truncated. A stage stops only
+	// MaxTruncatedRate is the share of a stage's tasks whose model may give
+	// no answer within the analyzer's max_tokens before the stage stops with
+	// error class llm_output_truncated. Answers reused from the result cache
+	// count as answered tasks; tasks no model is asked about do not count. A stage stops only
 	// when the share is strictly greater; at or below it, the truncated
 	// tasks are failed tasks like timed-out ones (the analyzer aggregates
 	// the others, and run status counts them as output_truncated). A model
