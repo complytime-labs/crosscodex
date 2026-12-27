@@ -28,6 +28,13 @@ const maxResponseSize = 10 * 1024 * 1024
 // DefaultTimeout bounds each gateway request when llm.timeout is zero.
 const DefaultTimeout = 30 * time.Second
 
+// IdleConnTimeout is how long a gateway connection may sit unused before the
+// client closes it. It must stay below the gateway's own keep-alive limit:
+// LiteLLM's server closes a connection after 5 s idle, and a request sent as it
+// does so fails with EOF. In gateway mode requests are not retried, so that
+// would fail a job's model probe.
+const IdleConnTimeout = 4 * time.Second
+
 type client struct {
 	cfg        config.LLMConfig
 	httpClient *http.Client
@@ -62,10 +69,13 @@ func NewClient(cfg config.LLMConfig, opts ...Option) (Client, error) {
 		timeout = DefaultTimeout
 	}
 
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.IdleConnTimeout = IdleConnTimeout
 	c := &client{
 		cfg: cfg,
 		httpClient: &http.Client{
-			Timeout: timeout,
+			Timeout:   timeout,
+			Transport: transport,
 		},
 	}
 

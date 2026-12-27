@@ -1,5 +1,7 @@
 package llmclient
 
+import "net/http"
+
 // Test-only exports for internal functions.
 var (
 	ShouldRetry     = shouldRetry
@@ -45,4 +47,15 @@ func ExportTelemetryFields(c Client) TelemetryFields {
 		HasErrorCounter:      impl.errorCounter != nil,
 		HasAuditEmitter:      impl.emitter != nil,
 	}
+}
+
+// ExportTransport returns the client's own transport, or nil when it relies on
+// http.DefaultTransport.
+func ExportTransport(c Client) *http.Transport {
+	impl, ok := c.(*client)
+	if !ok {
+		return nil
+	}
+	tr, _ := impl.httpClient.Transport.(*http.Transport)
+	return tr
 }
