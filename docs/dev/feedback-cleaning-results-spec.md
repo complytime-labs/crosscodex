@@ -12,7 +12,7 @@ Issues: #230 (remaining gaps), #291, #289. Status: accepted for implementation
 | R2 | An invalid determination retires the mapping's live edges, and a later valid one restores them, only through `pkg/cleaning.RetireEdges` / `RestoreEdges` | `internal/feedback` specs over `memdriver` |
 | R3 | AdminService (retention, legal holds) is served by the standalone gateway and the embedded daemon, not only role `all` | wiring specs; `internal/admin` specs for the no-purge mode |
 | R4 | `crosscodex results` shows each mapping's cleaning state, tenant-scoped, without changing stored results | `internal/results` specs and PostgreSQL integration spec (RLS) |
-| R5 | One rule says what a `mapping_id` names after a retire or restore, used by results and feedback | this spec, README "Upgrading", feedback specs |
+| R5 | One rule says what a `mapping_id` names after a retire or restore, used by results and feedback | this spec, [development history](../pre-0.0.1-history.md), feedback specs |
 | R6 | `crosscodexd admin cleaning --reproject` replays cleaning and feedback state into a rebuilt graph, makes no LLM call, refuses while projections are outstanding, and marks findings whose verdicts are gone as `stale` with a signed reason | `pkg/cleaning` and `internal/feedback` specs; `cmd/crosscodexd` specs |
 
 ## The mapping identity rule (R5, shared by #230 and #291)
@@ -137,8 +137,8 @@ of the deployment's review process, not of a tenant's data.
 `graph_applied`) is set from `mapping_cleaning_states` in the same
 tenant-scoped transaction as the page. Unset means no cleaning or feedback
 change applies. `results debug` gains a `Cleaning:` line per mapping (synthesized stage only),
-JSON a `cleaning` object, CSV a trailing `cleaning_state` column (README
-"Upgrading").
+JSON a `cleaning` object, CSV a trailing `cleaning_state` column ([development
+history](../pre-0.0.1-history.md)).
 
 ## #289 Re-projection
 
@@ -178,7 +178,7 @@ between different jobs' judgements, which the data cannot decide.
   stores pass through `publicError`; the gateway's purge credentials stay
   opt-in.
 - **Developer:** proto comments state required fields, limits and refusals;
-  additive proto changes only; README "Upgrading" for the CSV column, the
+  additive proto changes only; the [development history](../pre-0.0.1-history.md) for the CSV column, the
   queue's `job_id` and the reviewer role on the queue.
 - **Operator:** feedback calls no LLM and does a bounded read (one job, one
   catalog pair); `--reproject --dry-run` previews; tuning is in

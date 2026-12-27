@@ -6,7 +6,7 @@
 crosscodex results export <job-id> --format oscal-mapping --output mapping.json
 ```
 
-The `oscal-mapping` format is new; `json` and `csv` keep their layout (the one change, a trimmed `--control`, is in the README "Upgrading" notes). `results candidates` does not accept `oscal-mapping` (candidates are not mappings).
+The `oscal-mapping` format is new; `json` and `csv` keep their layout (the one change, a trimmed `--control`, is in the [development history](pre-0.0.1-history.md)). `results candidates` does not accept `oscal-mapping` (candidates are not mappings).
 
 ## What the document says
 

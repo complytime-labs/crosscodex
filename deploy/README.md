@@ -7,6 +7,8 @@ Single-host production stack running all CrossCodex services with full mutual TL
 - **Container engine**: podman (recommended) or docker with compose support
 - **Go**: for generating TLS certificates via `task deploy:certs`
 - **Task**: build orchestration (install via `go install github.com/go-task/task/v3/cmd/task@latest`)
+- **curl**: `task deploy:up` polls the gateway's health with it
+- **openssl** (or any other source of random hex) to make the passwords in `deploy/.env`
 
 ## Setup
 
@@ -27,11 +29,25 @@ Edit `deploy/.env` and fill in these required values:
 | `CROSSCODEX_LLM_API_KEY`         | The key CrossCodex presents to the LLM gateway (checked by LiteLLM only; see [LLM gateway](#llm-gateway-llm_gateway)). Must match a virtual key in `deploy/litellm/config.yaml`  | `sk-crosscodex-to-litellm` |
 | `CROSSCODEX_LLM_DEFAULT_MODEL`   | Model alias the daemon requests for general inference (must exist in the gateway config: `deploy/litellm/config.yaml` or `deploy/praxis/config.yaml`) | `default`                  |
 | `CROSSCODEX_LLM_EMBEDDING_MODEL` | Model alias the daemon requests for embeddings (must exist in the gateway config: `deploy/litellm/config.yaml` or `deploy/praxis/config.yaml`)        | `embed`                    |
-| `TAG`                            | Container image tag to run (optional)                                                              | `latest`                   |
+| `CROSSCODEX_IMAGE_PREFIX`        | Registry path the images come from, ending in `/` (optional; empty builds them here, see [Run a published release](#run-a-published-release)) | `ghcr.io/complytime-labs/` |
+| `TAG`                            | Image tag to run (optional; a release such as `v0.0.1` when the prefix is set, else the tag of the images built here) | `latest`                   |
 
 **Security note**: Never commit real secrets. The `.env` file is gitignored by default.
 
+`task deploy:up` also refuses to start while any uncommented value in `deploy/.env` contains `change-me` (any case), in a password or inside a DSN: that placeholder ships in `.env.example`, so it is public. Replace each with a fresh secret, for example `openssl rand -hex 24`; inside a DSN replace only the password after the user name. Commented-out lines are not checked, so an optional DSN you leave commented out is fine.
+
 `POSTGRES_PASSWORD` and the role passwords are embedded in `postgres://` URLs, so they must be URL-safe: use hex. `task deploy:up` refuses any of the three that contains a character other than `A-Z a-z 0-9 . _ ~ -`. The `migrate` service sets them on every start of the stack, so changing one in `.env` and running `task deploy:up` again rotates it.
+
+### Run a published release
+
+By default `task deploy:up` builds the images from your checkout (`crosscodexd`, `crosscodex-cli`, `crosscodex-db` and `crosscodex-litellm-tls`, tagged `latest`). To run a release instead, set these in `deploy/.env` (or the environment) before `deploy:up`:
+
+```bash
+CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/   # the trailing slash is required
+TAG=v0.0.1
+```
+
+Nothing is built: compose pulls `<prefix>crosscodexd:<TAG>`, `crosscodex-db` and `crosscodex-litellm-tls`. Releases publish only version tags, and there is no `:latest`, so a prefix with `TAG` unset or `latest` is refused with a message saying so, as is a prefix that is not a lowercase registry path ending in `/`. With the prefix empty (the default) the local build described below applies. Every release image carries a provenance attestation you can verify; see [Verify a release](../README.md#verify-a-release). `crosscodex-db` is published for `linux/amd64` only; the other images also have `linux/arm64`.
 
 ### Database roles
 
@@ -115,7 +131,7 @@ task deploy:up
 ```
 
 This command:
-1. Builds container images (`task deploy:build` via dependency)
+1. Builds container images (`task deploy:build` via dependency), or, with `CROSSCODEX_IMAGE_PREFIX` set, builds nothing and lets compose pull the [published release](#run-a-published-release)
 2. Starts all services with `compose up -d`
 3. Polls `https://localhost:50051/healthz` until the gateway is healthy (up to 5 minutes)
 
@@ -141,7 +157,7 @@ task deploy:up LOCAL=1      # also works with deploy:build and deploy:smoke
 
 This builds the binaries on your host (`task dev:build`, with `CGO_ENABLED=0` and `GOOS/GOARCH` pinned to the container target) and copies them into thin `distroless/static` images (`deploy/Dockerfile.local`), skipping the in-container Go build. It's safe here specifically because the production binaries are static — there is no libc or dynamic-linkage mismatch to worry about.
 
-Trade-off: `LOCAL=1` uses your host Go toolchain and the protobuf code already committed to the tree, so it is not hermetic. Keep the default (hermetic) path for release images and CI; use `LOCAL=1` only for local iteration.
+Trade-off: `LOCAL=1` uses your host Go toolchain and the protobuf code generated on your host (`api/gen/` is not committed), so it is not hermetic. Keep the default (hermetic) path for any images you deploy and for CI; use `LOCAL=1` only for local iteration. `LOCAL=1` has no effect once `CROSSCODEX_IMAGE_PREFIX` is set, because nothing is built.
 
 ## First use: connect the CLI from the host
 
@@ -395,7 +411,8 @@ task deploy:local:down INGESTION=rustfs # also needed to remove RustFS and its v
 
 Any other value is refused before anything is built. Only `deploy:local` and `deploy:local:down` take it; `deploy:up` and `deploy:smoke` ignore it. `deploy:local:down` loads `compose.ingestion.yaml` whatever the value, so the ingestion service is always removed; it loads `compose.rustfs.yaml` only with `INGESTION=rustfs`, because that overlay needs the RustFS keys, so a stack brought up with `INGESTION=rustfs` must be stopped with it too or `rustfs` keeps running (and, with `VOLUMES=1`, `crosscodex-rustfs-data` stays).
 
-- **Image.** No ingestion image is published, so compose builds `crosscodex-ingestion:<commit>` from the ingestion repository at the commit pinned in `compose.ingestion.yaml`. The first build downloads the Docling models and takes a while (about 5 minutes and a 3.4 GB image on a fast link). Later builds fetch the repository again but reuse every cached layer.
+- **Image.** Compose pulls the published release, `ghcr.io/complytime-labs/crosscodex-ingestion:v0.0.1` by default. It is several GB (torch and the Docling models), so the first pull takes a while. `CROSSCODEX_INGESTION_IMAGE` (in `deploy/.env` or the environment) replaces the whole reference: another release, a mirror, a digest. To run an unreleased ingestion, set `CROSSCODEX_INGESTION_SOURCE` to a git URL with `#<ref>` or an absolute path to a checkout, together with `INGESTION=1` or `INGESTION=rustfs`: `task deploy:local INGESTION=1 CROSSCODEX_INGESTION_SOURCE='https://github.com/complytime-labs/crosscodex-ingestion.git#main'`. It is then built (`compose.ingestion-source.yaml`, tagged `crosscodex-ingestion:source`) instead of pulled, which downloads the Docling models and takes a while the first time; a value without `INGESTION` is refused rather than ignored.
+- **Compatibility.** crosscodex and crosscodex-ingestion are released separately, so any ingestion release works that meets the [compatibility requirements](../README.md#which-ingestion-service-to-run): a wire-compatible gRPC API and output schema 1.4 or later. An ingestion that writes another schema major is refused with `FailedPrecondition`, a message naming the accepted versions, and nothing stored.
 - **Cost.** The service is capped at 8g (`CROSSCODEX_INGESTION_MEM_LIMIT`) and converts one document at a time; ingestion's own documentation allows 6 GB or more per conversion and a 492-page PDF at over 13 minutes on CPU.
 - **mTLS.** `ingestion` serves gRPC on port 8080 inside the compose network (not published) with its own certificate from `crosscodex-local-certs-ingestion`, and accepts only the daemon's client certificate (CN `client`). `crosscodexd` gets `CROSSCODEX_INGESTION_ADDRESS=ingestion:8080` and dials with its global `tls` settings.
 - **Shared volume.** Ingestion writes each conversion under `/var/lib/crosscodex/objects/<tenant>/documents/` and returns its `file://` path; `crosscodexd` reads it from the same volume at the same path (its `storage.objects.base_path`). Both run as uid and gid 65532.
@@ -668,7 +685,7 @@ The stack has no purge credential and no retention archive unless you load `comp
 1. Set `CROSSCODEX_DATABASE_PURGE_DSN` in `deploy/.env` (see `.env.example`; a hex password from `openssl rand -hex 24`). `migrate` sets `purge_user`'s password from it.
 2. Load the overlay on every compose call, e.g. `task deploy:up COMPOSE_OVERLAY=compose.retention.yaml` and `task deploy:down COMPOSE_OVERLAY=compose.retention.yaml`. Compose refuses the overlay while the DSN is unset.
 
-The overlay passes the DSN to `migrate` and `crosscodexd` (`database.purge_dsn`), mounts `retention.config.yaml` as a `conf.d` drop-in that sets `retention.archive` to the local backend at `/var/lib/crosscodex/archive`, and adds the `crosscodex-archive` volume there. Tiers and the scan schedule keep their defaults, so nothing is purged until an admin runs a scan or a retire. A purge copies the data into the archive and then deletes it from the database and object store; [Data Retention & Legal Holds](../README.md#data-retention--legal-holds) describes the tiers. `task deploy:local RETENTION=1` does all of this for the local stack.
+The overlay passes the DSN to `migrate` and `crosscodexd` (`database.purge_dsn`), mounts `retention.config.yaml` as a `conf.d` drop-in that sets `retention.archive` to the local backend at `/var/lib/crosscodex/archive`, and adds the `crosscodex-archive` volume there. Tiers and the scan schedule keep their defaults, so nothing is purged until an admin runs a scan or a retire. A purge copies the data into the archive and then deletes it from the database and object store; [Data Retention & Legal Holds](../docs/retention-and-legal-holds.md) describes the tiers. `task deploy:local RETENTION=1` does all of this for the local stack.
 
 ## Tenant administration
 
@@ -702,7 +719,7 @@ docker compose -f compose.yaml -f compose.gateway-litellm.yaml cp crosscodexd:/t
 chmod 600 ./identity-audit.jsonl
 ```
 
-A deleted tenant is refused like a suspended one, and also by every service. `tenant restore` brings it back as `suspended`; run `admin tenant resume` to reactivate it. See [Tenant administration](../README.md#tenant-administration) for what each command does.
+A deleted tenant is refused like a suspended one, and also by every service. `tenant restore` brings it back as `suspended`; run `admin tenant resume` to reactivate it. See [Tenant administration](../docs/daemon-administration.md#tenant-administration) for what each command does.
 
 The gateway checks tenant status with one uncached database query per request or stream, on the same pool as application queries (`database.max_conns`, default 10). Suspension therefore takes effect on the next request. Under heavy concurrency, raise `database.max_conns`: an exhausted pool refuses requests with `Unavailable`.
 

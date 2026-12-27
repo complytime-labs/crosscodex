@@ -3,8 +3,7 @@
 This document describes how the retention engine works: its pipeline, the
 role-based purge carve-out, the archive-before-purge guarantee, the API-first
 design, and the tenant-isolation model. For operator/user instructions (CLI,
-config, cron) see the "Data Retention & Legal Holds" section of the top-level
-`README.md`.
+config, cron) see [Data Retention and Legal Holds](../retention-and-legal-holds.md).
 
 ## Overview
 
@@ -12,10 +11,11 @@ The retention engine enforces per-data-class lifecycle policy: expired data is
 archived to a secondary store and then purged from the primary store, unless a
 legal hold covers it. A scan is always scoped to exactly one tenant.
 
-The design rationale (why lifecycle enforcement is an API-first, per-tenant
-operation rather than a batch cron script that reaches directly into the
-database) is recorded in
-[`docs/superpowers/specs/2026-08-31-data-retention-lifecycle-design.md`](../superpowers/specs/2026-08-31-data-retention-lifecycle-design.md).
+Lifecycle enforcement is an API-first, per-tenant operation, not a batch cron
+script that reaches directly into the database: a scan runs with the caller's
+tenant in its context, so row-level security confines it to that tenant and the
+legal-hold check runs before anything is purged (see [Tenant Isolation
+Model](#tenant-isolation-model)).
 
 ## Engine Pipeline
 

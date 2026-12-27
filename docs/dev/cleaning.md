@@ -3,8 +3,7 @@
 This document describes how edge cleaning works: the signals, the finding
 lifecycle, the tokens that bind a write to what was read, the write order
 that makes graph changes resumable, and the audit record. For operator and
-user instructions (CLI, config, roles) see "Edge Cleaning" in the top-level
-`README.md`.
+user instructions (CLI, config, roles) see [Edge Cleaning](../edge-cleaning.md).
 
 Code: `pkg/cleaning` (detection, planning, store, engine, graph operations),
 `internal/cleaning` (the `EdgeCleaningService` handler),

@@ -2,8 +2,7 @@
 
 User documentation (how to run it, what the numbers mean, limits) is in the
 root README, "Evaluating crosswalk quality". This file explains how the
-package works and how to add a yardstick. Design and rationale:
-`docs/superpowers/specs/2026-11-07-crosswalk-eval-design.md`.
+package works and how to add a yardstick.
 
 ## Architecture
 
