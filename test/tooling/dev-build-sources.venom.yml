@@ -1,0 +1,38 @@
+name: dev:build rebuilds when anything compiled into the binaries changes
+
+vars:
+  root: "."
+
+# lib/dev-build-sources.sh runs the real dev:build twice in a scratch tree with
+# a stub go, making one change in between, and prints how often it built.
+testcases:
+  - name: an unchanged tree is not rebuilt
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/dev-build-sources.sh {{.root}} none
+        assertions:
+          - result.code ShouldEqual 0
+          - result.systemout ShouldContainSubstring first=built second=skipped
+
+  - name: a changed source, embedded prompt or embedded migration is rebuilt
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/dev-build-sources.sh {{.root}} {{.value}}
+        range:
+          - pkg/a/a.go
+          - internal/a/a.go
+          - cmd/crosscodexd/main.go
+          - api/gen/a.go
+          - pkg/prompt/defaults/a.yaml
+          - pkg/db/migrations/a.sql
+        assertions:
+          - result.code ShouldEqual 0
+          - result.systemout ShouldContainSubstring first=built second=built
+
+  - name: an unreadable directory left by an interrupted container build does not hide a change
+    steps:
+      - type: exec
+        script: UNREADABLE=1 bash {{.root}}/test/tooling/lib/dev-build-sources.sh {{.root}} pkg/a/a.go
+        assertions:
+          - result.code ShouldEqual 0
+          - result.systemout ShouldContainSubstring first=built second=built
