@@ -8,7 +8,7 @@
 #   llama3.2:1b          (~1.3 GB) — chat/completion
 #   granite-embedding:30m (~30 MB) — embeddings
 
-FROM docker.io/ollama/ollama:0.30.8@sha256:05b6fe5143ed006d6d4abd39bdd575f962a5822bdf81e6fbb5e6894eb984ab9c
+FROM docker.io/ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
 
 # hadolint ignore=DL3001
 RUN ollama serve & \
