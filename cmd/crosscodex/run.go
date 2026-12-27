@@ -164,6 +164,30 @@ latest run only; done never exceeds total. A stage without
 recorded progress (not started, or a job from before progress was recorded)
 has no row, and no "progress" object in --json.
 
+A stage with failed tasks is listed under "Failed tasks" with its failures
+counted by reason and by the model the task was sent to (the alias in the
+daemon's config; "default model" when the task named none):
+
+  requires  2 timeout (model panel-2)
+
+A line per listed stage then says what its failures mean. A stage that
+completed with failed tasks built its results from the others, so a
+completed job can lack answers: for example requires judged those pairs on
+the other votes. A stage that failed or was cancelled produced no results;
+the job's Error line says why. A truncated answer (output_truncated) always
+stops its stage. The reason is one of timeout, output_truncated,
+rate_limited, invalid_payload, audit_failed, tenant_mismatch, llm_error (the
+LLM call failed for another reason, such as a refused connection or an HTTP
+error), invalid_result (a worker's result could not be read),
+redispatch_failed (a retry could not be sent) or other (any other worker
+error; the daemon log has its error_category). In --json this is
+progress.failures, a list of {reason, model, count} ordered by count, then
+reason, then model, whose counts sum to tasks_failed; [] when none failed.
+When the daemon could not read a stage's stored breakdown, the row reads
+"N failed; breakdown unavailable (see the daemon log)" and --json has
+progress.failures_unavailable true and failures [], which then does not
+mean that no task failed.
+
 Jobs running at the same time take turns on the workers. A stage is seen
 waiting when, over a progress flush interval, the workers finished only
 other work (other jobs, of any user or tenant, or this job's other stages)

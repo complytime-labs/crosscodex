@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gbytes"
 
 	"github.com/complytime-labs/crosscodex/internal/analysis"
 	"github.com/complytime-labs/crosscodex/internal/pipeline"
@@ -1027,6 +1029,7 @@ var _ = Describe("PGStore stage progress", func() {
 			other := last.Add(time.Minute)
 			Expect(store.AddStageProgress(ctx, "job-1", "classify", analysis.ProgressDelta{
 				Total: 10, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last, LastWaitingAt: &other,
+				Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: "panel-2"}: 1},
 			})).To(Succeed())
 
 			Expect(mockDB.Tx.Execs()[0].Args).To(ConsistOf("tenant-1"), "enters the ctx tenant first")
@@ -1035,7 +1038,8 @@ var _ = Describe("PGStore stage progress", func() {
 			Expect(query).To(ContainSubstring("tasks_succeeded = CASE WHEN $12::boolean THEN 0 ELSE job_stage_progress.tasks_succeeded END + EXCLUDED.tasks_succeeded"))
 			Expect(query).To(ContainSubstring("GREATEST(CASE WHEN $12::boolean THEN NULL ELSE job_stage_progress.last_success_at END, EXCLUDED.last_success_at)"))
 			Expect(query).To(ContainSubstring("GREATEST(CASE WHEN $12::boolean THEN NULL ELSE job_stage_progress.last_waiting_at END, EXCLUDED.last_waiting_at)"))
-			Expect(args).To(Equal([]any{"tenant-1", "job-1", "classify", 10, 4, 3, 1, 2, 1, &last, &other, false}),
+			Expect(args).To(Equal([]any{"tenant-1", "job-1", "classify", 10, 4, 3, 1, 2, 1, &last, &other, false,
+				`[{"reason":"timeout","model":"panel-2","count":1}]`}),
 				"done is succeeded plus failed, and a delta without Replace adds")
 			Expect(mockDB.Tx.Commits()).To(Equal(1))
 		})
@@ -1052,9 +1056,82 @@ var _ = Describe("PGStore stage progress", func() {
 
 			Expect(store.AddStageProgress(ctx, "job-1", "classify", analysis.ProgressDelta{Total: 2, Succeeded: 2, Replace: true})).To(Succeed())
 
-			Expect(args[len(args)-1]).To(BeTrue())
+			Expect(args[11]).To(BeTrue())
 			Expect(mockDB.Tx.Commits()).To(Equal(1))
 		})
+
+		It("states in the upsert that the breakdown is summed per reason and model onto the stored one, or onto none when Replace is set, and stored in byte order", func() {
+			var query string
+			mockDB.Tx = &dbtest.Tx{
+				ExecFunc: acceptExec,
+				QueryRowFunc: func(_ context.Context, q string, _ ...any) db.Row {
+					query = q
+					return dbtest.Row(nil, "tenant-1")
+				},
+			}
+			Expect(store.AddStageProgress(ctx, "job-1", "classify", analysis.ProgressDelta{Total: 1})).To(Succeed())
+			Expect(query).To(ContainSubstring("jsonb_array_elements(CASE WHEN $12::boolean THEN '[]'::jsonb ELSE job_stage_progress.failures END || EXCLUDED.failures)"))
+			Expect(query).To(ContainSubstring("GROUP BY"))
+			Expect(query).To(ContainSubstring(`ORDER BY f.count DESC, f.reason COLLATE "C", f.model COLLATE "C"`))
+		})
+
+		DescribeTable("encodes the failure breakdown as a JSON array ordered by count, reason and model",
+			func(failures map[analysis.FailureKey]int, failed int, want string) {
+				var args []any
+				mockDB.Tx = &dbtest.Tx{
+					ExecFunc: acceptExec,
+					QueryRowFunc: func(_ context.Context, _ string, a ...any) db.Row {
+						args = a
+						return dbtest.Row(nil, "tenant-1")
+					},
+				}
+				Expect(store.AddStageProgress(ctx, "job-1", "requires", analysis.ProgressDelta{
+					Total: 9, Failed: failed, Failures: failures})).To(Succeed())
+				Expect(args[12]).To(Equal(want))
+			},
+			Entry("no failures", nil, 0, `[]`),
+			Entry("a failed LLM call",
+				map[analysis.FailureKey]int{{Reason: analysis.FailureLLMError, Model: "panel-2"}: 2}, 2,
+				`[{"reason":"llm_error","model":"panel-2","count":2}]`),
+			Entry("several reasons and models, an empty model among them",
+				map[analysis.FailureKey]int{
+					{Reason: analysis.FailureTimeout, Model: "panel-3"}:         1,
+					{Reason: analysis.FailureOutputTruncated, Model: "panel-2"}: 1,
+					{Reason: analysis.FailureTimeout, Model: "panel-2"}:         3,
+					{Reason: analysis.FailureRateLimited}:                       1,
+				}, 6,
+				`[{"reason":"timeout","model":"panel-2","count":3},`+
+					`{"reason":"output_truncated","model":"panel-2","count":1},`+
+					`{"reason":"rate_limited","model":"","count":1},`+
+					`{"reason":"timeout","model":"panel-3","count":1}]`),
+			Entry("a model with a quote, a separator and a newline, kept intact",
+				map[analysis.FailureKey]int{{Reason: analysis.FailureOther, Model: "a\",\"b|c\n"}: 1}, 1,
+				`[{"reason":"other","model":"a\",\"b|c\n","count":1}]`),
+		)
+
+		DescribeTable("refuses a delta whose failure breakdown the store cannot keep, before touching the database",
+			func(failures map[analysis.FailureKey]int, failed int, says string) {
+				err := store.AddStageProgress(ctx, "job-1", "requires", analysis.ProgressDelta{Total: 9, Failed: failed, Failures: failures})
+				Expect(err).To(MatchError(pipeline.ErrInvalidStageFailures))
+				Expect(err).To(MatchError(analysis.ErrInvalidFailureBreakdown), "the engine tells a rejected breakdown from a failed write by this")
+				Expect(err.Error()).To(ContainSubstring(says))
+				Expect(err.Error()).To(ContainSubstring(`"requires"`))
+				Expect(mockDB.Begins()).To(BeZero(), "nothing is written")
+			},
+			Entry("counts that do not sum to Failed",
+				map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout}: 1}, 2, "sum to 1, but tasks_failed is 2"),
+			Entry("failures without a breakdown", nil, 1, "sum to 0, but tasks_failed is 1"),
+			Entry("a reason outside the closed set",
+				map[analysis.FailureKey]int{{Reason: "boom"}: 1}, 1, `unknown reason "boom"`),
+			Entry("a zero count",
+				map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout}: 0}, 0, "count 0"),
+			Entry("a model over the bound",
+				map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: strings.Repeat("m", analysis.MaxFailureModelBytes+1)}: 1}, 1,
+				"model longer than 256 bytes"),
+			Entry("a model holding a NUL byte",
+				map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: "panel\x00-2"}: 1}, 1,
+				"model holding a NUL byte or invalid UTF-8"),
+		)
 
 		It("refuses a job the ctx tenant does not have, writing nothing", func() {
 			mockDB.Tx = &dbtest.Tx{
@@ -1100,8 +1177,8 @@ var _ = Describe("PGStore stage progress", func() {
 				QueryFunc: func(_ context.Context, _ string, a ...any) (db.Rows, error) {
 					args = a
 					return dbtest.Rows(nil,
-						[]any{"classify", 10, 4, 3, 1, 2, 1, &last, &other},
-						[]any{"requires", 5, 0, 0, 0, 0, 0, (*time.Time)(nil), (*time.Time)(nil)},
+						[]any{"classify", 10, 4, 3, 1, 2, 1, &last, &other, []byte(`[{"reason":"timeout","model":"panel-2","count":1}]`)},
+						[]any{"requires", 5, 0, 0, 0, 0, 0, (*time.Time)(nil), (*time.Time)(nil), []byte(`[]`)},
 					), nil
 				},
 			}
@@ -1110,10 +1187,52 @@ var _ = Describe("PGStore stage progress", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(args).To(Equal([]any{"job-1", "tenant-1"}))
 			Expect(got).To(Equal(map[string]pipeline.StageProgress{
-				"classify": {Total: 10, Done: 4, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last, LastWaitingAt: &other},
+				"classify": {Total: 10, Done: 4, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &last, LastWaitingAt: &other,
+					Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: "panel-2"}: 1}},
 				"requires": {Total: 5},
 			}))
 		})
+
+		DescribeTable("reads a stage whose stored failure breakdown is malformed with its counts, no breakdown and the breakdown marked unavailable, logging why once",
+			func(failed int, stored, says string) {
+				logs := gbytes.NewBuffer()
+				store.ExportSetLogger(slog.New(slog.NewTextHandler(logs, nil)))
+				mockDB.Tx = &dbtest.Tx{
+					ExecFunc: acceptExec,
+					QueryFunc: func(context.Context, string, ...any) (db.Rows, error) {
+						return dbtest.Rows(nil,
+							[]any{"requires", 4, failed, 0, failed, 0, 0, (*time.Time)(nil), (*time.Time)(nil), []byte(stored)},
+							[]any{"classify", 2, 1, 0, 1, 0, 0, (*time.Time)(nil), (*time.Time)(nil), []byte(`[{"reason":"timeout","model":"","count":1}]`)},
+						), nil
+					},
+				}
+				got, err := store.GetStageProgress(ctx, "job-1")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(got["requires"]).To(Equal(pipeline.StageProgress{Total: 4, Done: failed, Failed: failed, FailuresUnavailable: true}))
+				Expect(got["classify"]).To(Equal(pipeline.StageProgress{Total: 2, Done: 1, Failed: 1,
+					Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout}: 1}}), "another stage is unaffected")
+				log := string(logs.Contents())
+				Expect(strings.Count(log, "level=ERROR")).To(Equal(1))
+				Expect(log).To(ContainSubstring(says))
+				Expect(log).To(ContainSubstring("tenant_id=tenant-1"))
+				Expect(log).To(ContainSubstring("job_id=job-1"))
+				Expect(log).To(ContainSubstring("stage=requires"))
+			},
+			Entry("not JSON", 1, `{`, "not a JSON array"),
+			Entry("an object, not an array", 1, `{"timeout":{"panel-2":1}}`, "not a JSON array"),
+			Entry("an element missing its count", 1, `[{"reason":"timeout","model":"panel-2"}]`, "reason, model and count"),
+			Entry("an element missing its model", 1, `[{"reason":"timeout","count":1}]`, "reason, model and count"),
+			Entry("an element with an unknown field", 1, `[{"reason":"timeout","model":"","count":1,"x":1}]`, "not a JSON array"),
+			Entry("a fractional count", 1, `[{"reason":"timeout","model":"","count":0.5}]`, "not a JSON array"),
+			Entry("a negative count", 0, `[{"reason":"timeout","model":"","count":-1}]`, "count -1"),
+			Entry("a reason outside the closed set", 1, `[{"reason":"\u001b[2J","model":"","count":1}]`, "unknown reason"),
+			Entry("the same reason and model twice", 2,
+				`[{"reason":"timeout","model":"p","count":1},{"reason":"timeout","model":"p","count":1}]`, "twice"),
+			Entry("counts that do not sum to tasks_failed", 3, `[{"reason":"timeout","model":"","count":1}]`,
+				"sum to 1, but tasks_failed is 3"),
+			Entry("no breakdown for failed tasks, as an older daemon writes", 2, `[]`, "sum to 0, but tasks_failed is 2"),
+			Entry("JSON null", 0, `null`, "not a JSON array"),
+		)
 
 		It("returns an empty map for a job with no progress rows", func() {
 			mockDB.Tx = &dbtest.Tx{

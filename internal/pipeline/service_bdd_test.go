@@ -698,6 +698,36 @@ var _ = Describe("Service", func() {
 				Expect(stages[2].GetProgress()).To(BeNil())
 			})
 
+			It("returns a stage's failure breakdown ordered by count, then reason, then model", func() {
+				store.setStageProgress("job-progress", "relationship", pipeline.StageProgress{Total: 9, Done: 6, Failed: 6,
+					Failures: map[analysis.FailureKey]int{
+						{Reason: analysis.FailureTimeout, Model: "panel-3"}:         1,
+						{Reason: analysis.FailureOutputTruncated, Model: "panel-2"}: 1,
+						{Reason: analysis.FailureTimeout, Model: "panel-2"}:         3,
+						{Reason: analysis.FailureOther}:                             1,
+					}})
+				resp, err := svc.GetJob(ctx, connect.NewRequest(&pb.GetJobRequest{JobId: "job-progress"}))
+				Expect(err).NotTo(HaveOccurred())
+				stages := resp.Msg.GetJob().GetStages()
+				Expect(stages[0].GetProgress().GetFailures()).To(BeEmpty(), "classify has no breakdown")
+				Expect(proto.Equal(stages[1].GetProgress(), &pb.StageProgress{TasksTotal: 9, TasksDone: 6, TasksFailed: 6,
+					Failures: []*pb.StageFailure{
+						{Reason: "timeout", Model: "panel-2", Count: 3},
+						{Reason: "other", Model: "", Count: 1},
+						{Reason: "output_truncated", Model: "panel-2", Count: 1},
+						{Reason: "timeout", Model: "panel-3", Count: 1},
+					}})).To(BeTrue(), "relationship: %v", stages[1].GetProgress())
+			})
+
+			It("returns a stage whose stored breakdown could not be read with its counts and the breakdown marked unavailable", func() {
+				store.setStageProgress("job-progress", "relationship", pipeline.StageProgress{Total: 9, Done: 2, Failed: 2, FailuresUnavailable: true})
+				resp, err := svc.GetJob(ctx, connect.NewRequest(&pb.GetJobRequest{JobId: "job-progress"}))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(proto.Equal(resp.Msg.GetJob().GetStages()[1].GetProgress(),
+					&pb.StageProgress{TasksTotal: 9, TasksDone: 2, TasksFailed: 2, FailuresUnavailable: true})).To(BeTrue(),
+					"relationship: %v", resp.Msg.GetJob().GetStages()[1].GetProgress())
+			})
+
 			It("answers another tenant's job, which has progress rows, as it answers an unknown job", func() {
 				otherCtx, err := tenant.WithTenant(context.Background(), "other-tenant")
 				Expect(err).NotTo(HaveOccurred())

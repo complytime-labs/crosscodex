@@ -3,7 +3,9 @@ package analysis_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +38,9 @@ type recordingProgressStore struct {
 	mu    sync.Mutex
 	calls []progressCall
 	err   error
+	// rejectFailures makes it refuse, as invalid, every delta that carries a
+	// failure breakdown, as PGStore refuses one that breaks the contract.
+	rejectFailures bool
 }
 
 func (s *recordingProgressStore) AddStageProgress(ctx context.Context, jobID, stageName string, d analysis.ProgressDelta) error {
@@ -47,6 +52,9 @@ func (s *recordingProgressStore) AddStageProgress(ctx context.Context, jobID, st
 	defer s.mu.Unlock()
 	if s.err != nil {
 		return s.err
+	}
+	if s.rejectFailures && d.Failures != nil {
+		return fmt.Errorf("stage %q: %w", stageName, analysis.ErrInvalidFailureBreakdown)
 	}
 	s.calls = append(s.calls, progressCall{tenantID: tenantID, jobID: jobID, stage: stageName, delta: d})
 	return nil
@@ -65,8 +73,9 @@ func (s *recordingProgressStore) recorded() []progressCall {
 }
 
 // sum folds the recorded deltas of stage the way the store does: Total is
-// the last one's, every count is added, LastSuccessAt is the latest, and a
-// Replace delta discards what came before it.
+// the last one's, every count (and each failure breakdown count) is added,
+// LastSuccessAt is the latest, and a Replace delta discards what came before
+// it.
 func (s *recordingProgressStore) sum(stage string) analysis.ProgressDelta {
 	var out analysis.ProgressDelta
 	for _, c := range s.recorded() {
@@ -81,12 +90,23 @@ func (s *recordingProgressStore) sum(stage string) analysis.ProgressDelta {
 		out.Failed += c.delta.Failed
 		out.Retried += c.delta.Retried
 		out.CacheHits += c.delta.CacheHits
+		for k, n := range c.delta.Failures {
+			if out.Failures == nil {
+				out.Failures = map[analysis.FailureKey]int{}
+			}
+			out.Failures[k] += n
+		}
 		if c.delta.LastSuccessAt != nil && (out.LastSuccessAt == nil || c.delta.LastSuccessAt.After(*out.LastSuccessAt)) {
 			t := *c.delta.LastSuccessAt
 			out.LastSuccessAt = &t
 		}
 	}
 	return out
+}
+
+// timeoutOnPanel2 is a failure breakdown of n timeouts of model panel-2.
+func timeoutOnPanel2(n int) map[analysis.FailureKey]int {
+	return map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: "panel-2"}: n}
 }
 
 // flushOutcomes sums analysis.progress.flushes.total's points whose outcome
@@ -145,14 +165,14 @@ var _ = Describe("Stage progress", func() {
 		DeferCleanup(func() { _ = p.Finish(rig.ctx) })
 		p.TaskSucceeded()
 		p.TaskSucceeded()
-		p.TaskFailed()
+		p.TaskFailed(analysis.FailureTimeout, "panel-2")
 		p.TaskRetried()
 
 		Eventually(func() analysis.ProgressDelta {
 			d := rig.store.sum("classify")
 			d.LastSuccessAt = nil
 			return d
-		}).Should(Equal(analysis.ProgressDelta{Total: 5, Succeeded: 2, Failed: 1, Retried: 1}))
+		}).Should(Equal(analysis.ProgressDelta{Total: 5, Succeeded: 2, Failed: 1, Retried: 1, Failures: timeoutOnPanel2(1)}))
 		calls := rig.store.recorded()
 		Expect(calls[0].tenantID).To(Equal("progress-tenant"))
 		Expect(calls[0].jobID).To(Equal("job-p"))
@@ -162,7 +182,7 @@ var _ = Describe("Stage progress", func() {
 		p := rig.tracker(time.Hour)
 		p.Start(rig.ctx, 3, 0, 0)
 		p.TaskSucceeded()
-		p.TaskFailed()
+		p.TaskFailed(analysis.FailureTimeout, "panel-2")
 		Expect(rig.store.recorded()).To(BeEmpty())
 
 		Expect(p.Finish(rig.ctx)).To(Succeed())
@@ -181,7 +201,7 @@ var _ = Describe("Stage progress", func() {
 		p.TaskSucceeded()
 		Eventually(rig.store.recorded).ShouldNot(BeEmpty())
 		p.TaskSucceeded()
-		p.TaskFailed()
+		p.TaskFailed(analysis.FailureTimeout, "panel-2")
 		Expect(p.Finish(rig.ctx)).To(Succeed())
 
 		sum := rig.store.sum("classify")
@@ -216,13 +236,13 @@ var _ = Describe("Stage progress", func() {
 		Eventually(func() int64 { return flushOutcomes(rig.telemetry, "failed") }).Should(BeNumerically(">=", 1))
 
 		rig.store.failWith(nil)
-		p.TaskFailed()
+		p.TaskFailed(analysis.FailureTimeout, "panel-2")
 		Expect(p.Finish(rig.ctx)).To(Succeed())
 
 		calls := rig.store.recorded()
 		Expect(calls[0].delta.Replace).To(BeTrue())
 		Expect(rig.store.sum("classify")).To(Equal(analysis.ProgressDelta{
-			Total: 2, Succeeded: 1, Failed: 1, LastSuccessAt: rig.store.sum("classify").LastSuccessAt}))
+			Total: 2, Succeeded: 1, Failed: 1, Failures: timeoutOnPanel2(1), LastSuccessAt: rig.store.sum("classify").LastSuccessAt}))
 	})
 
 	It("shows a stage that runs again only its own attempt's counts", func() {
@@ -230,7 +250,7 @@ var _ = Describe("Stage progress", func() {
 		first.Start(rig.ctx, 3, 0, 0)
 		first.TaskSucceeded()
 		first.TaskSucceeded()
-		first.TaskFailed()
+		first.TaskFailed(analysis.FailureTimeout, "panel-2")
 		Expect(first.Finish(rig.ctx)).To(Succeed())
 
 		// The resumed run re-dispatches every task; the result cache answers
@@ -241,6 +261,115 @@ var _ = Describe("Stage progress", func() {
 
 		Expect(rig.store.sum("classify")).To(Equal(analysis.ProgressDelta{
 			Total: 3, Succeeded: 3, CacheHits: 3}))
+	})
+
+	Describe("the failure breakdown", func() {
+		It("counts final failures by reason and model, summing to Failed", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 5, 0, 0)
+			p.TaskFailed(analysis.FailureTimeout, "panel-2")
+			p.TaskFailed(analysis.FailureTimeout, "panel-2")
+			p.TaskFailed(analysis.FailureOutputTruncated, "panel-2")
+			p.TaskFailed(analysis.FailureTimeout, "panel-3")
+			p.TaskFailed(analysis.FailureRateLimited, "")
+			Expect(p.Finish(rig.ctx)).To(Succeed())
+
+			sum := rig.store.sum("classify")
+			Expect(sum.Failed).To(Equal(5))
+			Expect(sum.Failures).To(Equal(map[analysis.FailureKey]int{
+				{Reason: analysis.FailureTimeout, Model: "panel-2"}:         2,
+				{Reason: analysis.FailureOutputTruncated, Model: "panel-2"}: 1,
+				{Reason: analysis.FailureTimeout, Model: "panel-3"}:         1,
+				{Reason: analysis.FailureRateLimited}:                       1,
+			}))
+		})
+
+		It("adds each write's breakdown to the earlier ones, carrying in each write only what is new", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 4, 0, 0)
+			p.TaskFailed(analysis.FailureTimeout, "panel-2")
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			p.TaskFailed(analysis.FailureTimeout, "panel-2")
+			p.TaskSucceeded()
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+			Expect(p.ExportFlush(rig.ctx)).To(Succeed())
+
+			calls := rig.store.recorded()
+			Expect(calls).To(HaveLen(2))
+			Expect(calls[0].delta.Failures).To(Equal(timeoutOnPanel2(1)))
+			Expect(calls[1].delta.Failures).To(Equal(timeoutOnPanel2(1)))
+			Expect(rig.store.sum("classify").Failures).To(Equal(timeoutOnPanel2(2)))
+		})
+
+		It("leaves the breakdown nil in a write without failures", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 1, 0, 0)
+			p.TaskSucceeded()
+			Expect(p.Finish(rig.ctx)).To(Succeed())
+			Expect(rig.store.recorded()[0].delta.Failures).To(BeNil())
+		})
+
+		It("keeps a failed write's breakdown for the next write, merged with later failures, counting none twice", func() {
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 4, 0, 0)
+			p.TaskFailed(analysis.FailureTimeout, "panel-2")
+			rig.store.failWith(errors.New("database unavailable"))
+			Expect(p.ExportFlush(rig.ctx)).NotTo(Succeed())
+			Expect(rig.store.recorded()).To(BeEmpty())
+
+			rig.store.failWith(nil)
+			p.TaskFailed(analysis.FailureTimeout, "panel-2")
+			p.TaskFailed(analysis.FailureOutputTruncated, "panel-3")
+			Expect(p.Finish(rig.ctx)).To(Succeed())
+
+			calls := rig.store.recorded()
+			Expect(calls).To(HaveLen(1))
+			Expect(calls[0].delta.Replace).To(BeTrue())
+			Expect(calls[0].delta.Failed).To(Equal(3))
+			Expect(calls[0].delta.Failures).To(Equal(map[analysis.FailureKey]int{
+				{Reason: analysis.FailureTimeout, Model: "panel-2"}:         2,
+				{Reason: analysis.FailureOutputTruncated, Model: "panel-3"}: 1,
+			}))
+		})
+
+		It("drops a breakdown the store refuses as invalid, with its failed count, keeping the delta's other counts and logging it once", func() {
+			rig.store.mu.Lock()
+			rig.store.rejectFailures = true
+			rig.store.mu.Unlock()
+			p := rig.tracker(time.Hour)
+			p.Start(rig.ctx, 4, 0, 0)
+			p.TaskSucceeded()
+			p.TaskRetried()
+			p.TaskFailed(analysis.FailureTimeout, "panel-2")
+			p.TaskFailed(analysis.FailureOther, "")
+
+			Expect(p.Finish(rig.ctx)).To(Succeed(), "the rest of the delta is written at once, so the final write does not fail")
+
+			calls := rig.store.recorded()
+			Expect(calls).To(HaveLen(1))
+			d := calls[0].delta
+			d.LastSuccessAt = nil
+			Expect(d).To(Equal(analysis.ProgressDelta{Total: 4, Replace: true, Succeeded: 1, Retried: 1}))
+			Expect(strings.Count(string(rig.logs.Contents()), "dropped")).To(Equal(1))
+			Expect(string(rig.logs.Contents())).To(ContainSubstring("failed=2"))
+		})
+
+		It("starts the breakdown over when the stage runs again", func() {
+			first := rig.tracker(time.Hour)
+			first.Start(rig.ctx, 2, 0, 0)
+			first.TaskFailed(analysis.FailureTimeout, "panel-2")
+			first.TaskFailed(analysis.FailureTimeout, "panel-2")
+			Expect(first.Finish(rig.ctx)).To(Succeed())
+
+			second := rig.tracker(time.Hour)
+			second.Start(rig.ctx, 2, 1, 1)
+			second.TaskFailed(analysis.FailureRateLimited, "panel-3")
+			Expect(second.Finish(rig.ctx)).To(Succeed())
+
+			sum := rig.store.sum("classify")
+			Expect(sum.Failed).To(Equal(1))
+			Expect(sum.Failures).To(Equal(map[analysis.FailureKey]int{{Reason: analysis.FailureRateLimited, Model: "panel-3"}: 1}))
+		})
 	})
 
 	It("writes nothing on a tick with no new events", func() {
@@ -293,7 +422,7 @@ var _ = Describe("Stage progress", func() {
 			Expect(rig.store.recorded()).To(BeEmpty())
 
 			rig.store.failWith(nil)
-			p.TaskFailed()
+			p.TaskFailed(analysis.FailureTimeout, "panel-2")
 			Expect(p.Finish(rig.ctx)).To(Succeed())
 			sum := rig.store.sum("classify")
 			Expect(sum.Succeeded).To(Equal(1), "the event of the failed flush is written by a later one")
@@ -319,7 +448,7 @@ var _ = Describe("Stage progress", func() {
 		ctx, cancel := context.WithCancel(rig.ctx)
 		p := rig.tracker(time.Hour)
 		p.Start(ctx, 1, 0, 0)
-		p.TaskFailed()
+		p.TaskFailed(analysis.FailureTimeout, "panel-2")
 		cancel()
 
 		Expect(p.Finish(ctx)).To(Succeed())
@@ -448,7 +577,7 @@ var _ = Describe("Engine stage progress", func() {
 				}
 				if i == len(req.ExpectedIDs)-1 {
 					req.Progress.TaskRetried()
-					req.Progress.TaskFailed()
+					req.Progress.TaskFailed(analysis.FailureTimeout, "panel-2")
 					out[i].Error = errors.New("task failed")
 					continue
 				}
@@ -473,7 +602,7 @@ var _ = Describe("Engine stage progress", func() {
 		sum := rig.store.sum("classify")
 		Expect(sum.LastSuccessAt).NotTo(BeNil())
 		sum.LastSuccessAt = nil
-		Expect(sum).To(Equal(analysis.ProgressDelta{Total: 3, Succeeded: 2, Failed: 1, Retried: 1}))
+		Expect(sum).To(Equal(analysis.ProgressDelta{Total: 3, Succeeded: 2, Failed: 1, Retried: 1, Failures: timeoutOnPanel2(1)}))
 		Expect(rig.store.recorded()[0].jobID).To(Equal("job-e"))
 		Expect(res.Outputs["classify"].Metadata).NotTo(HaveKey("progress_stale"))
 	})

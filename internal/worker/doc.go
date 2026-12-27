@@ -93,9 +93,15 @@
 // # Error Handling
 //
 // Errors are published as results with an X-Error header, matching the
-// collector protocol. The X-Error value is a natsbus.ResultError* code
-// (output_truncated, timeout, rate_limited, invalid_payload) chosen by
-// errorCategory; the collector retries by that code. The worker never crashes on a bad task; it reports the
+// collector protocol. The X-Error value is chosen by errorCategory, or is
+// invalid_message or unsupported_task_type for a message the worker cannot
+// run. The natsbus.ResultError* codes (output_truncated, timeout,
+// rate_limited, invalid_payload, audit_failed, tenant_mismatch, llm_error)
+// are the classified ones; errorCategory's other values
+// (tenant_config_error, unknown) are not. The collector retries by the code,
+// and a task that fails for good is shown in `crosscodex run status` under
+// the code as its reason when it is a classified one, and as other when not
+// (analysis.FailureReason). The worker never crashes on a bad task; it reports the
 // error and moves on. See ErrInvalidMessage, ErrUnsupportedTaskType,
 // ErrInvalidPayload, ErrLLMCall, ErrTenantConfig.
 //

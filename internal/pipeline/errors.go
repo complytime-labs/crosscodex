@@ -70,6 +70,17 @@ var ErrAttestationInvalid = errors.New("attestation does not verify")
 // works.
 var ErrLLMUnavailable = errors.New("the model gateway did not complete a probe request before analysis")
 
+// ErrInvalidStageFailures reports a stage's failure breakdown
+// (job_stage_progress.failures) that breaks its contract: a reason outside
+// analysis.FailureReason, a model over analysis.MaxFailureModelBytes or one
+// PostgreSQL cannot hold, a count that is not positive, a (reason, model)
+// listed twice, or counts that do not sum to tasks_failed. AddStageProgress
+// refuses such a delta, writing nothing; it wraps
+// analysis.ErrInvalidFailureBreakdown, so the engine drops the breakdown
+// instead of retrying it. GetStageProgress reads such a stored value as
+// unavailable (StageProgress.FailuresUnavailable) and logs this error.
+var ErrInvalidStageFailures = fmt.Errorf("invalid stage failure breakdown: %w", analysis.ErrInvalidFailureBreakdown)
+
 // JobErrorClass classifies why a job failed, so RetryJob can refuse a retry
 // that cannot succeed. It is stored with the job (jobs.error_class), because
 // the stored error message is text and must not be matched.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/complytime-labs/crosscodex/internal/analysis"
 	"github.com/complytime-labs/crosscodex/internal/synthesis"
 	"github.com/complytime-labs/crosscodex/pkg/tenant"
 )
@@ -98,9 +99,15 @@ type SynthesisExecutor interface {
 // LastSuccessAt is the latest worker success, nil before the first one;
 // cache hits never set it. LastWaitingAt is when the stage was last seen
 // waiting while the workers ran other work (analysis.ProgressDelta), nil when
-// it has not been.
+// it has not been. Failures breaks Failed down by reason and model; its
+// counts sum to Failed, and it is nil when there are none.
+// FailuresUnavailable is set when the stored breakdown could not be read;
+// Failures is then nil, which does not mean no task failed, and Failed is
+// still the stored count.
 type StageProgress struct {
 	Total, Done, Succeeded, Failed, Retried, CacheHits int
 	LastSuccessAt                                      *time.Time
 	LastWaitingAt                                      *time.Time
+	Failures                                           map[analysis.FailureKey]int
+	FailuresUnavailable                                bool
 }

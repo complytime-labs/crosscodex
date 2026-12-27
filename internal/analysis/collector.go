@@ -81,7 +81,7 @@ func WithCollectorTelemetry(tp trace.TracerProvider, mp metric.MeterProvider) Co
 			)
 			c.failedCounter, _ = meter.Int64Counter(
 				"analysis.tasks.failed",
-				metric.WithDescription("Tasks that failed after all retries"),
+				metric.WithDescription("Tasks that failed for good, after any retries, by reason (the closed FailureReason set) and model (the alias the task was sent to, \"\" for the default model)"),
 			)
 			c.retriedCounter, _ = meter.Int64Counter(
 				"analysis.tasks.retried",
@@ -193,7 +193,7 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 	// Every redispatch failure ends its task this way: a retry after an error
 	// result and a re-send of a task whose result was lost.
 	var resultChan chan analyzer.TaskResult
-	redispatchFailed := func(t *analyzer.Task, err error) {
+	redispatchFailed := func(ctx context.Context, t *analyzer.Task, err error) {
 		c.logger.Error("redispatch failed", "task_id", t.TaskID, "error", err)
 		mu.Lock()
 		if !pending[t.TaskID] {
@@ -204,9 +204,7 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 		}
 		delete(pending, t.TaskID)
 		mu.Unlock()
-		if req.Progress != nil {
-			req.Progress.TaskFailed()
-		}
+		c.taskFailed(ctx, req.Progress, FailureRedispatchFailed, t)
 		resultChan <- analyzer.TaskResult{
 			TaskID:   t.TaskID,
 			TaskType: t.TaskType,
@@ -246,12 +244,13 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 		// Extract error from headers
 		errorMsg := getHeader(msg.Headers, "X-Error")
 		var taskErr error
+		var reason FailureReason
 		if errorMsg != "" {
 			c.logger.Error("task error received",
 				"task_id", taskID,
 				"raw_error", errorMsg,
 			)
-			taskErr = classifyResult(errorMsg)
+			reason, taskErr = classifyResult(errorMsg)
 		}
 
 		// Deserialize result payload
@@ -260,7 +259,7 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 			s := &structpb.Struct{}
 			if err := proto.Unmarshal(msg.Data, s); err != nil {
 				c.logger.Error("failed to unmarshal result", "task_id", taskID, "error", err)
-				taskErr = ErrTaskFailed
+				reason, taskErr = FailureInvalidResult, ErrTaskFailed
 			} else {
 				resultPayload = s
 			}
@@ -324,9 +323,7 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 				if task == nil {
 					c.logger.Error("missing original task for redispatch", "task_id", taskID)
 					delete(pending, taskID)
-					if req.Progress != nil {
-						req.Progress.TaskFailed()
-					}
+					c.taskFailed(handlerCtx, req.Progress, FailureRedispatchFailed, nil)
 					resultChan <- analyzer.TaskResult{
 						TaskID:   taskID,
 						TaskType: string(req.TaskType),
@@ -352,7 +349,7 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 						default:
 						}
 						if err := req.Dispatcher.Redispatch(redispatchCtx, *t, req.TaskType, req.JobID, collectionID, retry+1); err != nil {
-							redispatchFailed(t, err)
+							redispatchFailed(redispatchCtx, t, err)
 						}
 					case <-ctx.Done():
 						return
@@ -366,12 +363,7 @@ func (c *NATSCollector) PrepareCollect(ctx context.Context, req CollectRequest) 
 			}
 
 			// Retries exhausted
-			if c.failedCounter != nil {
-				c.failedCounter.Add(handlerCtx, 1)
-			}
-			if req.Progress != nil {
-				req.Progress.TaskFailed()
-			}
+			c.taskFailed(handlerCtx, req.Progress, reason, taskMap[taskID])
 
 			delete(pending, taskID)
 			var finalErr error
@@ -809,7 +801,7 @@ func (c *NATSCollector) resendLost(ctx context.Context, handle *CollectionHandle
 			"task_id", t.TaskID, "task_type", string(handle.Req.TaskType), "job_id", handle.Req.JobID,
 			"attempt", attempts[i], "max_retries", handle.Req.MaxRetries)
 		if err := handle.Req.Dispatcher.Redispatch(ctx, *t, handle.Req.TaskType, handle.Req.JobID, handle.CollectionID, attempts[i]); err != nil {
-			handle.redispatchFailed(t, err)
+			handle.redispatchFailed(ctx, t, err)
 		}
 	}
 	return true, false
@@ -851,26 +843,48 @@ const (
 	categoryTenantMismatch  = "task_tenant_mismatch"
 )
 
-// classifyResult maps a worker's X-Error code to the collector's error
-// category. It matches the code exactly and never carries the worker's text
-// into the error (CWE-209); an unknown code is ErrTaskFailed. The returned
-// error wraps the sentinel retryCause classifies on.
-func classifyResult(code string) error {
+// classifyResult maps a worker's X-Error code, untrusted text from the bus,
+// to the task's FailureReason should it fail for good and the collector's
+// error category. It matches the code exactly (an allowlist) and never
+// carries the worker's text into either (CWE-209): an unknown code is
+// ErrTaskFailed and FailureOther. The returned error wraps the sentinel
+// retryCause classifies on.
+func classifyResult(code string) (FailureReason, error) {
 	switch code {
 	case natsbus.ResultErrorOutputTruncated:
-		return fmt.Errorf("%s: %w", categoryOutputTruncated, llmclient.ErrOutputTruncated)
+		return FailureOutputTruncated, fmt.Errorf("%s: %w", categoryOutputTruncated, llmclient.ErrOutputTruncated)
 	case natsbus.ResultErrorTimeout:
-		return fmt.Errorf("%s: %w", categoryTimeout, llmclient.ErrTimeout)
+		return FailureTimeout, fmt.Errorf("%s: %w", categoryTimeout, llmclient.ErrTimeout)
 	case natsbus.ResultErrorRateLimited:
-		return fmt.Errorf("%s: %w", categoryRateLimited, llmclient.ErrRateLimitExceeded)
+		return FailureRateLimited, fmt.Errorf("%s: %w", categoryRateLimited, llmclient.ErrRateLimitExceeded)
 	case natsbus.ResultErrorAuditFailed:
-		return fmt.Errorf("%s: %w", categoryAuditFailed, llmclient.ErrAuditFailed)
+		return FailureAuditFailed, fmt.Errorf("%s: %w", categoryAuditFailed, llmclient.ErrAuditFailed)
 	case natsbus.ResultErrorInvalidPayload:
-		return ErrTaskInvalid
+		return FailureInvalidPayload, ErrTaskInvalid
 	case natsbus.ResultErrorTenantMismatch:
-		return ErrTenantMismatch
+		return FailureTenantMismatch, ErrTenantMismatch
+	case natsbus.ResultErrorLLMError:
+		// An unclassified failure for retries and the error category;
+		// named only as the task's reason.
+		return FailureLLMError, ErrTaskFailed
 	default:
-		return ErrTaskFailed
+		return FailureOther, ErrTaskFailed
+	}
+}
+
+// taskFailed records a task's final failure: analysis.tasks.failed by reason
+// and model, and the collection's progress observer, when it has one. task
+// is nil when the collection does not hold it; its model is then "".
+func (c *NATSCollector) taskFailed(ctx context.Context, progress ProgressObserver, reason FailureReason, task *analyzer.Task) {
+	model := failureModel(task)
+	if c.failedCounter != nil {
+		c.failedCounter.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("reason", string(reason)),
+			attribute.String("model", model),
+		))
+	}
+	if progress != nil {
+		progress.TaskFailed(reason, model)
 	}
 }
 

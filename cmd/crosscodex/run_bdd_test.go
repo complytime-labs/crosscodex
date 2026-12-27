@@ -424,7 +424,8 @@ var _ = Describe("run status", func() {
 			Expect(got.Stages).To(HaveLen(2))
 			Expect(got.Stages[0]).To(HaveKeyWithValue("progress", map[string]any{
 				"tasks_total": 10.0, "tasks_done": 9.0, "tasks_succeeded": 8.0, "tasks_failed": 1.0,
-				"tasks_retried": 3.0, "tasks_cache_hits": 2.0, "last_success_at": "2026-11-24T09:30:00Z", "last_waiting_at": ""}))
+				"tasks_retried": 3.0, "tasks_cache_hits": 2.0, "last_success_at": "2026-11-24T09:30:00Z", "last_waiting_at": "",
+				"failures": []any{}, "failures_unavailable": false}))
 			Expect(got.Stages[1]).NotTo(HaveKey("progress"))
 		})
 
@@ -474,6 +475,149 @@ var _ = Describe("run status", func() {
 				"Task progress:\n  "+intanalyzer.CleanDisplay("evil\x1b[2J\nfake", maxUntrustedDisplayBytes)+
 					"  RUNNING  0/0  ok 0  cached 0  failed 0  retried 0  last success never\n"),
 		)
+
+		Describe("failed tasks", func() {
+			const failedHeader = "Failed tasks:\n"
+			const timeoutPointer = "  For timeouts, see \"Tuning a self-hosted model server\" in deploy/README.md.\n"
+			stageWith := func(name string, status pb.JobStatus, failures ...*pb.StageFailure) *pb.JobStage {
+				var failed int32
+				for _, f := range failures {
+					failed += f.GetCount()
+				}
+				return &pb.JobStage{StageName: name, Status: status, Progress: &pb.StageProgress{
+					TasksTotal: 150, TasksDone: 150, TasksSucceeded: 150 - failed, TasksFailed: failed, Failures: failures}}
+			}
+			completed := func(name string, failures ...*pb.StageFailure) *pb.JobStage {
+				return stageWith(name, pb.JobStatus_JOB_STATUS_COMPLETED, failures...)
+			}
+			failedSection := func(stages ...*pb.JobStage) string {
+				var buf strings.Builder
+				writeProgressLines(&buf, stages, lastSuccess)
+				out := buf.String()
+				i := strings.Index(out, failedHeader)
+				if i < 0 {
+					return ""
+				}
+				return out[i:]
+			}
+
+			It("says a completed stage judged the pairs of its timed-out tasks without them, and where timeouts are tuned", func() {
+				Expect(failedSection(completed("requires", &pb.StageFailure{Reason: "timeout", Model: "panel-2", Count: 2}))).To(Equal(failedHeader +
+					"  requires  2 timeout (model panel-2)\n" +
+					"  requires: completed; the pairs of its failed tasks were judged on the other votes, " +
+					"or skipped where more than analysis.requires.max_error_rate of a pair's votes failed.\n" +
+					timeoutPointer))
+			})
+
+			It("says a failed stage stopped and produced no results, pointing at the job's error", func() {
+				Expect(failedSection(stageWith("relationship", pb.JobStatus_JOB_STATUS_FAILED,
+					&pb.StageFailure{Reason: "output_truncated", Model: "panel-2", Count: 1}))).To(Equal(failedHeader +
+					"  relationship  1 output_truncated (model panel-2)\n" +
+					"  relationship: stopped and produced no results; the job's Error line says why.\n"))
+			})
+
+			It("explains each listed stage by its own status and kind, and nothing for stages not listed", func() {
+				Expect(failedSection(
+					completed("classify", &pb.StageFailure{Reason: "rate_limited", Count: 1}),
+					completed("embedding", &pb.StageFailure{Reason: "llm_error", Model: "embed-1", Count: 2}),
+					completed("synthesis"),
+					stageWith("relationship", pb.JobStatus_JOB_STATUS_FAILED,
+						&pb.StageFailure{Reason: "output_truncated", Model: "panel-2", Count: 1},
+						&pb.StageFailure{Reason: "timeout", Model: "panel-3", Count: 1}),
+					stageWith("critique", pb.JobStatus_JOB_STATUS_CANCELLED, &pb.StageFailure{Reason: "timeout", Model: "panel-1", Count: 1}),
+					stageWith("artifacts", pb.JobStatus_JOB_STATUS_RUNNING, &pb.StageFailure{Reason: "other", Model: "panel-1", Count: 3}),
+				)).To(Equal(failedHeader +
+					"  classify      1 rate_limited (default model)\n" +
+					"  embedding     2 llm_error (model embed-1)\n" +
+					"  relationship  1 output_truncated (model panel-2), 1 timeout (model panel-3)\n" +
+					"  critique      1 timeout (model panel-1)\n" +
+					"  artifacts     3 other (model panel-1)\n" +
+					"  classify: completed; the controls of its failed tasks were left unclassified.\n" +
+					"  embedding: completed; the controls of its failed tasks have no vector from those models.\n" +
+					"  relationship: stopped and produced no results; the job's Error line says why.\n" +
+					"  critique: cancelled; it produced no results.\n" +
+					"  artifacts: still running; the answers of its failed tasks will be missing from its results.\n" +
+					timeoutPointer))
+			})
+
+			It("gives a completed critique and artifacts stage their own consequence", func() {
+				Expect(failedSection(
+					completed("critique", &pb.StageFailure{Reason: "other", Model: "panel-1", Count: 1}),
+					completed("artifacts", &pb.StageFailure{Reason: "other", Model: "panel-1", Count: 1}),
+					completed("relationship", &pb.StageFailure{Reason: "other", Model: "panel-1", Count: 1}),
+				)).To(HaveSuffix(
+					"  critique: completed; the verdicts of its failed tasks were critiqued on the other votes, " +
+						"or left uncritiqued where more than analysis.critique.max_error_rate of the votes failed.\n" +
+						"  artifacts: completed; the controls of its failed tasks were judged on the other models' votes.\n" +
+						"  relationship: completed; the pairs of its failed tasks were judged on the other models' votes.\n"))
+			})
+
+			It("prints no classify or embedding explanation when only requires failed", func() {
+				out := failedSection(completed("classify"), completed("requires", &pb.StageFailure{Reason: "other", Model: "panel-2", Count: 2}))
+				Expect(out).NotTo(ContainSubstring("classify"))
+				Expect(out).NotTo(ContainSubstring("embedding"))
+				Expect(out).NotTo(ContainSubstring("For timeouts"))
+			})
+
+			It("lists a stage whose breakdown is unavailable with its failed count, pointing at the daemon log", func() {
+				st := stageWith("requires", pb.JobStatus_JOB_STATUS_COMPLETED)
+				st.Progress.TasksFailed, st.Progress.TasksSucceeded, st.Progress.FailuresUnavailable = 2, 148, true
+				Expect(failedSection(st)).To(Equal(failedHeader +
+					"  requires  2 failed; breakdown unavailable (see the daemon log)\n" +
+					"  requires: completed; the pairs of its failed tasks were judged on the other votes, " +
+					"or skipped where more than analysis.requires.max_error_rate of a pair's votes failed.\n"))
+			})
+
+			It("prints the section after the task progress rows, leaving them unchanged", func() {
+				var buf strings.Builder
+				writeProgressLines(&buf, []*pb.JobStage{completed("requires", &pb.StageFailure{Reason: "timeout", Model: "panel-2", Count: 2})}, lastSuccess)
+				Expect(buf.String()).To(HavePrefix("Task progress:\n" +
+					"  requires  COMPLETED  150/150  ok 148  cached 0  failed 2  retried 0  last success never\n" + failedHeader))
+			})
+
+			It("omits the section when no stage has failed tasks", func() {
+				Expect(failedSection(completed("requires"), &pb.JobStage{StageName: "synthesis"})).To(BeEmpty())
+			})
+
+			It("cleans a stage name, a model and a reason holding terminal escapes and line breaks", func() {
+				name, model, reason := "evil\x1b[2J\nfake", "panel\x1b[2J\nfake  9 timeout", "time\rout\x1b]0;x\x07"
+				clean := func(s string) string { return intanalyzer.CleanDisplay(s, maxUntrustedDisplayBytes) }
+				Expect(failedSection(completed(name, &pb.StageFailure{Reason: reason, Model: model, Count: 1}))).
+					To(Equal(failedHeader + "  " + clean(name) + "  1 " + clean(reason) + " (model " + clean(model) + ")\n" +
+						"  " + clean(name) + ": completed; its results lack the answers of its failed tasks.\n"))
+			})
+
+			It("gives the breakdown in --json under the stage's progress, in the order received, and whether it was unavailable", func() {
+				job := jobWithStages("requires", "relationship")
+				job.Stages[0].Progress = &pb.StageProgress{TasksTotal: 4, TasksDone: 4, TasksSucceeded: 1, TasksFailed: 3,
+					Failures: []*pb.StageFailure{{Reason: "timeout", Model: "panel-2", Count: 2}, {Reason: "other", Count: 1}}}
+				job.Stages[1].Progress = &pb.StageProgress{TasksTotal: 4, TasksDone: 1, TasksFailed: 1, FailuresUnavailable: true}
+				var got struct {
+					Stages []map[string]any `json:"stages"`
+				}
+				Expect(json.Unmarshal([]byte(runStatus(job, "--json")), &got)).To(Succeed())
+				Expect(got.Stages[0]).To(HaveKeyWithValue("progress", And(
+					HaveKeyWithValue("failures", []any{
+						map[string]any{"reason": "timeout", "model": "panel-2", "count": 2.0},
+						map[string]any{"reason": "other", "model": "", "count": 1.0},
+					}),
+					HaveKeyWithValue("failures_unavailable", false))))
+				Expect(got.Stages[1]).To(HaveKeyWithValue("progress", And(
+					HaveKeyWithValue("failures", []any{}),
+					HaveKeyWithValue("failures_unavailable", true))))
+			})
+
+			It("states in its help what the failed tasks section shows", func() {
+				out, _, err := execute(newRunCmd(&cliState{}), "status", "--help")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(out).To(ContainSubstring("Failed tasks"))
+				Expect(out).To(ContainSubstring("progress.failures"))
+				Expect(out).To(ContainSubstring("failures_unavailable"))
+				Expect(out).To(ContainSubstring("redispatch_failed"))
+				Expect(out).To(ContainSubstring("llm_error"))
+				Expect(out).To(ContainSubstring("produced no results"))
+			})
+		})
 
 		Describe("waiting for workers", func() {
 			now := lastSuccess.Add(42 * time.Second)

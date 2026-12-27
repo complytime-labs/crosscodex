@@ -119,6 +119,14 @@
 // payload (ErrTaskInvalid) and a tenant mismatch (ErrTenantMismatch) never.
 // analysis.tasks.retried counts re-sends by cause.
 //
+// A task that fails for good is reported to CollectRequest.Progress
+// (ProgressObserver.TaskFailed) and counted in analysis.tasks.failed with its
+// FailureReason, a closed set (failure.go): the worker's code when it is a
+// classified one, other for any other code, invalid_result for a result body
+// that could not be read, and redispatch_failed for a retry or re-send the
+// collector could not send. The model is the one the task's payload names,
+// never parsed from the task ID, and "" when it names none.
+//
 // Error results reset the idle timer too, and so do the ticks they cause, so
 // a stage whose every LLM call fails (the model gateway is down) would grind
 // through its tasks until the stage cap. CollectRequest.SuccessTimeout

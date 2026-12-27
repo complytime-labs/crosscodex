@@ -30,6 +30,7 @@ import (
 
 	pb "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1/crosscodexv1connect"
+	"github.com/complytime-labs/crosscodex/internal/analysis"
 	intanalyzer "github.com/complytime-labs/crosscodex/internal/analyzer"
 	"github.com/complytime-labs/crosscodex/internal/gateway"
 	"github.com/complytime-labs/crosscodex/internal/gateway/backend"
@@ -998,10 +999,13 @@ var _ = Describe("GetJob in embedded mode", func() {
 		lastSuccess := time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC)
 		store := &failedJobStore{
 			job:    &pipeline.Job{JobID: "job-1", TenantID: "embedded", Status: pipeline.JobStatusRunning, Config: []byte(`{}`)},
-			stages: []*pipeline.Stage{{StageName: "classify"}, {StageName: "relationship"}, {StageName: "synthesis"}},
+			stages: []*pipeline.Stage{{StageName: "classify"}, {StageName: "relationship"}, {StageName: "synthesis"}, {StageName: "requires"}},
 			progress: map[string]pipeline.StageProgress{
-				"classify":     {Total: 10, Done: 9, Succeeded: 8, Failed: 1, Retried: 3, CacheHits: 2, LastSuccessAt: &lastSuccess},
-				"relationship": {Total: 4},
+				"classify": {Total: 10, Done: 9, Succeeded: 8, Failed: 1, Retried: 3, CacheHits: 2, LastSuccessAt: &lastSuccess,
+					Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout}: 1}},
+				"relationship": {Total: 4, Done: 3, Failed: 3, Failures: map[analysis.FailureKey]int{
+					{Reason: analysis.FailureTimeout, Model: "panel-3"}: 1, {Reason: analysis.FailureTimeout, Model: "panel-2"}: 2}},
+				"requires": {Total: 5, Done: 1, Failed: 1, FailuresUnavailable: true},
 			},
 		}
 		embedded, err := (&backendJobClient{backend: &localPipelineBackend{store: store}}).
@@ -1016,11 +1020,17 @@ var _ = Describe("GetJob in embedded mode", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		got, want := embedded.Msg.GetJob().GetStages(), fromDaemon.Msg.GetJob().GetStages()
-		Expect(got).To(HaveLen(3))
-		Expect(want).To(HaveLen(3))
+		Expect(got).To(HaveLen(4))
+		Expect(want).To(HaveLen(4))
 		Expect(proto.Equal(got[0].GetProgress(), &pb.StageProgress{TasksTotal: 10, TasksDone: 9, TasksSucceeded: 8,
-			TasksFailed: 1, TasksRetried: 3, TasksCacheHits: 2, LastSuccessAt: timestamppb.New(lastSuccess)})).
+			TasksFailed: 1, TasksRetried: 3, TasksCacheHits: 2, LastSuccessAt: timestamppb.New(lastSuccess),
+			Failures: []*pb.StageFailure{{Reason: "timeout", Count: 1}}})).
 			To(BeTrue(), "classify: %v", got[0].GetProgress())
+		Expect(proto.Equal(got[1].GetProgress(), &pb.StageProgress{TasksTotal: 4, TasksDone: 3, TasksFailed: 3,
+			Failures: []*pb.StageFailure{{Reason: "timeout", Model: "panel-2", Count: 2}, {Reason: "timeout", Model: "panel-3", Count: 1}}})).
+			To(BeTrue(), "relationship: %v", got[1].GetProgress())
+		Expect(proto.Equal(got[3].GetProgress(), &pb.StageProgress{TasksTotal: 5, TasksDone: 1, TasksFailed: 1, FailuresUnavailable: true})).
+			To(BeTrue(), "requires: %v", got[3].GetProgress())
 		Expect(got[2].GetProgress()).To(BeNil())
 		for i := range got {
 			Expect(proto.Equal(got[i].GetProgress(), want[i].GetProgress())).To(BeTrue(),

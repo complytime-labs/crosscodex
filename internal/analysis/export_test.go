@@ -11,6 +11,14 @@ import (
 // ExportStageErrorCategory exposes stageErrorCategory for specs.
 var ExportStageErrorCategory = stageErrorCategory
 
+// ExportFailureReasons returns every FailureReason, in a fixed order.
+func ExportFailureReasons() []FailureReason {
+	return append([]FailureReason(nil), failureReasons...)
+}
+
+// ExportClassifyResult exposes classifyResult for the fuzz target.
+var ExportClassifyResult = classifyResult
+
 // ExportComputeBackoff exposes computeBackoff for property testing.
 var ExportComputeBackoff = computeBackoff
 

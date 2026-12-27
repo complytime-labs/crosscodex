@@ -1403,6 +1403,14 @@ var _ = Describe("Database Integration", Ordered, Serial, func() {
 					Expect(err.Error()).To(ContainSubstring("job_stage_progress_tasks_succeeded_check"))
 				})
 
+				expectErrorAsTenant(conn, "prog-chk", func(tx *sql.Tx) {
+					_, err := tx.ExecContext(context.Background(),
+						`INSERT INTO job_stage_progress (tenant_id, job_id, stage_name, tasks_total, tasks_done, tasks_failed, failures)
+						 VALUES ($1, $2, 'relationship', 10, 1, 1, '{"timeout":{"panel-2":1}}')`, "prog-chk", "job-prog-chk")
+					Expect(err).To(HaveOccurred(), "a failure breakdown that is not a JSON array must be refused")
+					Expect(err.Error()).To(ContainSubstring("job_stage_progress_failures_check"))
+				})
+
 				execAsTenant(conn, "prog-chk", func(tx *sql.Tx) {
 					var count int
 					Expect(tx.QueryRowContext(context.Background(),

@@ -277,7 +277,8 @@ var _ = Describe("Recovering a task whose result is lost", func() {
 		Expect(got.results).To(HaveLen(1))
 		Expect(got.results[0].Error).To(MatchError(llmclient.ErrAuditFailed))
 		Expect(disp.recordedRedispatches()).To(HaveLen(1))
-		Expect(observer.snapshot()).To(Equal(observedProgress{failed: 1, retried: 1, results: 1}))
+		Expect(observer.snapshot()).To(Equal(observedProgress{
+			failures: map[analysis.FailureKey]int{{Reason: analysis.FailureAuditFailed}: 1}, retried: 1, results: 1}))
 	})
 
 	It("re-sends nothing when the job is cancelled while it waits", func() {
@@ -351,6 +352,7 @@ var _ = Describe("Recovering a task whose result is lost", func() {
 		Expect(results).To(HaveLen(1))
 		Expect(results[0].Error).To(MatchError(analysis.ErrRetryExhausted))
 		Expect(results[0].Error).To(MatchError(natsbus.ErrPublishFailed))
-		Expect(observer.snapshot()).To(Equal(observedProgress{failed: 1, retried: 1}))
+		Expect(observer.snapshot()).To(Equal(observedProgress{
+			failures: map[analysis.FailureKey]int{{Reason: analysis.FailureRedispatchFailed}: 1}, retried: 1}))
 	})
 })

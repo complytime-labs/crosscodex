@@ -3,6 +3,7 @@ package analysis_test
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -101,10 +102,17 @@ var _ = Describe("Property Specifications", Ordered, func() {
 						want.retried++
 					default:
 						s.done = true
-						want.failed++
+						reason := analysis.FailureAuditFailed
+						if kind == "retryable" {
+							reason = analysis.FailureOther
+						}
+						if want.failures == nil {
+							want.failures = map[analysis.FailureKey]int{}
+						}
+						want.failures[analysis.FailureKey{Reason: reason}]++
 					}
 				}
-				if got := observer.snapshot(); got != want {
+				if got := observer.snapshot(); !reflect.DeepEqual(got, want) {
 					t.Fatalf("observer counted %+v, the model %+v", got, want)
 				}
 			})

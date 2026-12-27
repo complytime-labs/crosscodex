@@ -398,7 +398,7 @@ func errorCategory(err error) string {
 	case errors.Is(err, llmclient.ErrRateLimitExceeded):
 		return natsbus.ResultErrorRateLimited
 	case errors.Is(err, ErrLLMCall):
-		return "llm_error"
+		return natsbus.ResultErrorLLMError
 	case errors.Is(err, ErrTenantConfig):
 		return "tenant_config_error"
 	default:

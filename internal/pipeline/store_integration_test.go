@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -670,13 +671,19 @@ var _ = Describe("PGStore stage progress integration", func() {
 		earlier := first.Add(-time.Minute)
 		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{
 			Total: 10, Succeeded: 3, Failed: 1, Retried: 2, CacheHits: 1, LastSuccessAt: &first, LastWaitingAt: &first,
+			Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: "panel-2"}: 1},
 		})).To(Succeed())
 		// A resumed stage: a new total, and a success and a wait older
 		// than the stored ones.
 		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{
 			Total: 8, Succeeded: 2, Failed: 2, Retried: 1, LastSuccessAt: &earlier, LastWaitingAt: &earlier,
+			Failures: map[analysis.FailureKey]int{
+				{Reason: analysis.FailureTimeout, Model: "panel-2"}:         1,
+				{Reason: analysis.FailureOutputTruncated, Model: "panel-3"}: 1,
+			},
 		})).To(Succeed())
-		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{Total: 8, Failed: 1})).To(Succeed())
+		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{Total: 8, Failed: 1,
+			Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureOther}: 1}})).To(Succeed())
 		Expect(store.AddStageProgress(ctx, job.JobID, "requires", analysis.ProgressDelta{Total: 4})).To(Succeed())
 
 		got, err := store.GetStageProgress(ctx, job.JobID)
@@ -691,7 +698,12 @@ var _ = Describe("PGStore stage progress integration", func() {
 		classify.LastWaitingAt = nil
 		Expect(classify).To(Equal(pipeline.StageProgress{
 			Total: 8, Done: 9, Succeeded: 5, Failed: 4, Retried: 3, CacheHits: 1,
-		}))
+			Failures: map[analysis.FailureKey]int{
+				{Reason: analysis.FailureTimeout, Model: "panel-2"}:         2,
+				{Reason: analysis.FailureOutputTruncated, Model: "panel-3"}: 1,
+				{Reason: analysis.FailureOther}:                             1,
+			},
+		}), "the breakdown is added per reason and model, and sums to tasks_failed")
 		Expect(got["requires"]).To(Equal(pipeline.StageProgress{Total: 4}))
 	})
 
@@ -704,6 +716,7 @@ var _ = Describe("PGStore stage progress integration", func() {
 		// A failed run: 1829 of 1830 tasks finished, one failed.
 		Expect(store.AddStageProgress(ctx, job.JobID, "requires", analysis.ProgressDelta{
 			Replace: true, Total: 1830, Succeeded: 1828, Failed: 1, Retried: 2, CacheHits: 5, LastSuccessAt: &earlier, LastWaitingAt: &earlier,
+			Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: "panel-2"}: 1},
 		})).To(Succeed())
 		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{Replace: true, Total: 3, Succeeded: 3})).To(Succeed())
 
@@ -718,7 +731,7 @@ var _ = Describe("PGStore stage progress integration", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got["requires"]).To(Equal(pipeline.StageProgress{
 			Total: 1830, Done: 1830, Succeeded: 1830, Retried: 1, CacheHits: 1830,
-		}), "done never exceeds total, last success and last wait are the new run's (none)")
+		}), "done never exceeds total, last success and last wait are the new run's (none), and so is the failure breakdown (none)")
 		Expect(got["classify"]).To(Equal(pipeline.StageProgress{Total: 3, Done: 3, Succeeded: 3}))
 	})
 
@@ -744,7 +757,8 @@ var _ = Describe("PGStore stage progress integration", func() {
 		store, suPool, tenantID, ctx := setupPGStore()
 		job := newITJob(tenantID)
 		Expect(store.CreateJob(ctx, job)).To(Succeed())
-		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{Total: 2, Succeeded: 1})).To(Succeed())
+		Expect(store.AddStageProgress(ctx, job.JobID, "classify", analysis.ProgressDelta{Total: 2, Succeeded: 1, Failed: 1,
+			Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: "panel-2"}: 1}})).To(Succeed())
 
 		otherTenant := fmt.Sprintf("pipeline-it-%s", uuid.New().String())
 		Expect(db.EnsureTenant(ctx, suPool, otherTenant, "pipeline-it-other")).To(Succeed())
@@ -755,7 +769,8 @@ var _ = Describe("PGStore stage progress integration", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got).To(BeEmpty())
 
-		err = store.AddStageProgress(otherCtx, job.JobID, "classify", analysis.ProgressDelta{Total: 99, Failed: 5})
+		err = store.AddStageProgress(otherCtx, job.JobID, "classify", analysis.ProgressDelta{Total: 99, Failed: 5,
+			Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureOther, Model: "tenant-b"}: 5}})
 		Expect(err).To(MatchError(pipeline.ErrNotFound))
 
 		var rows, failed int
@@ -763,10 +778,92 @@ var _ = Describe("PGStore stage progress integration", func() {
 			`SELECT count(*), COALESCE(sum(tasks_failed), 0) FROM job_stage_progress WHERE job_id = $1`, job.JobID).
 			Scan(&rows, &failed)).To(Succeed())
 		Expect(rows).To(Equal(1), "no row was written under the other tenant")
-		Expect(failed).To(BeZero())
+		Expect(failed).To(Equal(1))
 		own, err := store.GetStageProgress(ctx, job.JobID)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(own["classify"]).To(Equal(pipeline.StageProgress{Total: 2, Done: 1, Succeeded: 1}))
+		Expect(own["classify"]).To(Equal(pipeline.StageProgress{Total: 2, Done: 2, Succeeded: 1, Failed: 1,
+			Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: "panel-2"}: 1}}),
+			"the other tenant neither read nor changed the breakdown")
+	})
+
+	It("refuses a non-array breakdown by the table's check, and reads a malformed one as unavailable with the counts kept, as the restricted role", func() {
+		store, suPool, tenantID, ctx := setupPGStore()
+		job := newITJob(tenantID)
+		Expect(store.CreateJob(ctx, job)).To(Succeed())
+		Expect(store.AddStageProgress(ctx, job.JobID, "requires", analysis.ProgressDelta{Total: 2, Failed: 1,
+			Failures: map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: "panel-2"}: 1}})).To(Succeed())
+
+		err := suPool.Exec(ctx, `UPDATE job_stage_progress SET failures = '{"timeout":{"panel-2":1}}' WHERE job_id = $1`, job.JobID)
+		Expect(err).To(MatchError(ContainSubstring("job_stage_progress_failures_check")))
+		got, err := store.GetStageProgress(ctx, job.JobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got["requires"].Failures).To(Equal(map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout, Model: "panel-2"}: 1}),
+			"the refused update changed nothing")
+
+		Expect(suPool.Exec(ctx, `UPDATE job_stage_progress SET failures = '[{"reason":"bogus","model":"","count":1}]' WHERE job_id = $1`,
+			job.JobID)).To(Succeed())
+		got, err = store.GetStageProgress(ctx, job.JobID)
+		Expect(err).NotTo(HaveOccurred(), "a bad breakdown does not take the job's progress down")
+		Expect(got["requires"]).To(Equal(pipeline.StageProgress{Total: 2, Done: 1, Failed: 1, FailuresUnavailable: true}))
+
+		otherTenant := fmt.Sprintf("pipeline-it-%s", uuid.New().String())
+		Expect(db.EnsureTenant(ctx, suPool, otherTenant, "pipeline-it-other")).To(Succeed())
+		otherCtx, err := tenant.WithTenant(context.Background(), otherTenant)
+		Expect(err).NotTo(HaveOccurred())
+		others, err := store.GetStageProgress(otherCtx, job.JobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(others).To(BeEmpty(), "another tenant still sees nothing")
+	})
+
+	It("merges two concurrent writes' breakdowns of one stage without losing either, as the restricted role", func() {
+		store, _, tenantID, ctx := setupPGStore()
+		job := newITJob(tenantID)
+		Expect(store.CreateJob(ctx, job)).To(Succeed())
+
+		deltas := []analysis.ProgressDelta{
+			{Total: 6, Failed: 3, Failures: map[analysis.FailureKey]int{
+				{Reason: analysis.FailureTimeout, Model: "panel-2"}: 2, {Reason: analysis.FailureLLMError, Model: "panel-3"}: 1}},
+			{Total: 6, Failed: 2, Failures: map[analysis.FailureKey]int{
+				{Reason: analysis.FailureTimeout, Model: "panel-2"}: 1, {Reason: analysis.FailureOther}: 1}},
+		}
+		start := make(chan struct{})
+		errs := make([]error, len(deltas))
+		var wg sync.WaitGroup
+		for i, d := range deltas {
+			wg.Add(1)
+			go func() {
+				defer GinkgoRecover()
+				defer wg.Done()
+				<-start
+				errs[i] = store.AddStageProgress(ctx, job.JobID, "requires", d)
+			}()
+		}
+		close(start)
+		wg.Wait()
+		Expect(errs).To(HaveEach(Succeed()))
+
+		got, err := store.GetStageProgress(ctx, job.JobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got["requires"]).To(Equal(pipeline.StageProgress{Total: 6, Done: 5, Failed: 5, Failures: map[analysis.FailureKey]int{
+			{Reason: analysis.FailureTimeout, Model: "panel-2"}:  3,
+			{Reason: analysis.FailureLLMError, Model: "panel-3"}: 1,
+			{Reason: analysis.FailureOther}:                      1,
+		}}))
+	})
+
+	It("stores the breakdown ordered by count, then reason and model in byte order", func() {
+		store, suPool, tenantID, ctx := setupPGStore()
+		job := newITJob(tenantID)
+		Expect(store.CreateJob(ctx, job)).To(Succeed())
+		Expect(store.AddStageProgress(ctx, job.JobID, "requires", analysis.ProgressDelta{Total: 9, Failed: 4,
+			Failures: map[analysis.FailureKey]int{
+				{Reason: analysis.FailureTimeout, Model: "b"}: 1, {Reason: analysis.FailureTimeout, Model: "B"}: 1,
+				{Reason: analysis.FailureTimeout, Model: "a"}: 2}})).To(Succeed())
+
+		var stored string
+		Expect(suPool.QueryRow(ctx, `SELECT failures::text FROM job_stage_progress WHERE job_id = $1`, job.JobID).Scan(&stored)).To(Succeed())
+		Expect(stored).To(Equal(`[{"count": 2, "model": "a", "reason": "timeout"}, {"count": 1, "model": "B", "reason": "timeout"}, ` +
+			`{"count": 1, "model": "b", "reason": "timeout"}]`))
 	})
 
 	It("fails closed without a tenant", func() {
