@@ -1,0 +1,68 @@
+internal/analyzer/critique/group.go
+  s_a164c3468b64fd::t_d9a36e130d25c3 199-202,204-214,217-221,224
+  s_a164c3468b64fd::t_b957a93a9fd402 1-198,203,215-216,222-223,225-266
+internal/pipeline/render_prompt.go
+  s_a164c3468b64fd::t_d9a36e130d25c3 281,286,409-410,412,416,419,423,435,437,445,452
+  s_a164c3468b64fd::t_a7a2e2775f6a80 287-289
+internal/analysis/engine_bdd_test.go
+  s_a164c3468b64fd::t_4b0192453390a5 388-414
+  s_a164c3468b64fd::t_d9a36e130d25c3 8
+pkg/analyzer/types.go
+  s_a164c3468b64fd::t_e5ee324af141fa 39-44
+deploy/README.md
+  s_a164c3468b64fd::t_2f8e2f5e496418 500-501
+internal/analyzer/critique/critique_fuzz_test.go
+  s_a164c3468b64fd::t_2f8e2f5e496418 4,45-66
+  s_a164c3468b64fd::t_3aabffa04d0173 67-69
+docs/dev/prompt-render.md
+  s_a164c3468b64fd::t_2f8e2f5e496418 16
+internal/pipeline/render_prompt_bdd_test.go
+  s_a164c3468b64fd::t_1acd8062fa6132 241
+  s_a164c3468b64fd::t_d9a36e130d25c3 239-240,242-271
+pkg/prompt/prompt_bdd_test.go
+  s_a164c3468b64fd::t_4b0192453390a5 1212,1215-1216
+pkg/config/config_property_test.go
+  s_a164c3468b64fd::t_b957a93a9fd402 204
+pkg/config/defaults.go
+  s_a164c3468b64fd::t_e5ee324af141fa 179
+internal/analyzer/critique/critique.go
+  s_a164c3468b64fd::t_b957a93a9fd402 10,92-95,97,127-130,132-134,153-156,203,215-220,222-223,225,227-235,237-258,265-313,330-336,382-400,452-459,461,463-473,498-502,504,515,525-526,534-555,618-619,628
+  s_a164c3468b64fd::t_d9a36e130d25c3 96
+README.md
+  s_a164c3468b64fd::t_2f8e2f5e496418 458,850
+docs/dev/design-principles.md
+  s_a164c3468b64fd::t_2f8e2f5e496418 218
+internal/analysis/engine.go
+  s_a164c3468b64fd::t_b957a93a9fd402 642-653
+  s_a164c3468b64fd::t_d9a36e130d25c3 18
+internal/analyzer/critique/doc.go
+  s_a164c3468b64fd::t_2f8e2f5e496418 12-16
+pkg/config/config_critique_bdd_test.go
+  s_a164c3468b64fd::t_4b0192453390a5 67-68,150,190
+  s_a164c3468b64fd::t_e5ee324af141fa 27
+internal/analyzer/critique/group_bdd_test.go
+  s_a164c3468b64fd::t_4b0192453390a5 1-237
+pkg/config/critique.go
+  s_a164c3468b64fd::t_e5ee324af141fa 3-8,25-32
+  s_a164c3468b64fd::t_b957a93a9fd402 60-65,70
+pkg/prompt/defaults/critique_group.yaml
+  s_a164c3468b64fd::t_b957a93a9fd402 1-64
+internal/analyzer/critique/critique_property_test.go
+  s_a164c3468b64fd::t_2f8e2f5e496418 138-188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "424b08ea7d228202bad2c8634c85ad72d96fc160",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
