@@ -65,8 +65,16 @@ tasks:
       - mkdir -p {{.BUILD_DIR}} {{.ROOT_DIR}}/.go-tmp
       - go build -ldflags '{{.LDFLAGS}}' -o {{.BUILD_DIR}}/crosscodex {{.ROOT_DIR}}/cmd/crosscodex
       - go build -ldflags '{{.LDFLAGS}}' -o {{.BUILD_DIR}}/crosscodexd {{.ROOT_DIR}}/cmd/crosscodexd
+    # What the binaries compile in, embedded files included. Not ROOT_DIR/**:
+    # a directory Task cannot read (an interrupted container build leaves one
+    # in .test-output/buildtmp) makes it report every change as up to date.
     sources:
-      - "{{.ROOT_DIR}}/**/*.go"
+      - "{{.ROOT_DIR}}/cmd/**/*.go"
+      - "{{.ROOT_DIR}}/internal/**/*.go"
+      - "{{.ROOT_DIR}}/pkg/**/*.go"
+      - "{{.ROOT_DIR}}/api/**/*.go"
+      - "{{.ROOT_DIR}}/pkg/prompt/defaults/*.yaml"
+      - "{{.ROOT_DIR}}/pkg/db/migrations/*.sql"
       - "{{.ROOT_DIR}}/go.mod"
       - "{{.ROOT_DIR}}/go.sum"
     generates:

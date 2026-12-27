@@ -258,6 +258,19 @@ var _ = Describe("Retry Logic", func() {
 
 var _ = Describe("Options", func() {
 
+	Describe("default HTTP client", func() {
+		It("closes an idle connection before the gateway's 5 s keep-alive limit does", func() {
+			client, err := llmclient.NewClient(config.LLMConfig{GatewayURL: "http://litellm:4000"})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(client.Close)
+
+			tr := llmclient.ExportTransport(client)
+			Expect(tr).NotTo(BeNil())
+			Expect(tr.IdleConnTimeout).To(And(BeNumerically(">", 0), BeNumerically("<", 5*time.Second)))
+			Expect(tr.Proxy).NotTo(BeNil(), "the default transport's proxy support is kept")
+		})
+	})
+
 	Describe("WithTelemetry", func() {
 		It("injects tracer and meter into the client", func() {
 			tp, err := telemetrytest.NewTestProvider()

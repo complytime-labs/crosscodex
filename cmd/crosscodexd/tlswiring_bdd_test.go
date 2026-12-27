@@ -72,6 +72,15 @@ var _ = Describe("llmHTTPClient", func() {
 		Entry("a configured value is used in seconds", 45, 45*time.Second),
 	)
 
+	It("closes an idle https connection before the gateway's 5 s keep-alive limit does", func() {
+		cfg.LLM.GatewayURL = "https://litellm:4443"
+		c, err := llmHTTPClient(context.Background(), cfg)
+		Expect(err).NotTo(HaveOccurred())
+		tr, ok := c.Transport.(*http.Transport)
+		Expect(ok).To(BeTrue())
+		Expect(tr.IdleConnTimeout).To(And(BeNumerically(">", 0), BeNumerically("<", 5*time.Second)))
+	})
+
 	When("the gateway URL is http", func() {
 		It("returns nil so the default plaintext client is used", func() {
 			cfg.LLM.GatewayURL = "http://litellm:4000"

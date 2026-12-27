@@ -432,6 +432,9 @@ tasks:
       # Before deps, so a bad TAG or CROSSCODEX_IMAGE_PREFIX stops the task
       # before anything is built.
       IMAGE_CHECK: '{{if .IMAGE_REF_ERROR}}{{fail .IMAGE_REF_ERROR}}{{end}}'
+      # Before deps for the same reason: the image builds take minutes.
+      COMPOSE_CHECK: >-
+        {{if eq .COMPOSE_CMD "MISSING"}}{{fail (printf "no compose command found for CONTAINER_ENGINE=%s, so nothing was built or started. For podman, install podman-compose (pip install podman-compose); for docker, install the compose plugin (docker compose). Then rerun." .CONTAINER_ENGINE)}}{{end}}
       # The names of the deploy/.env keys that fail each precondition below,
       # space-separated (empty when none does). Computed here because go-task
       # shows a precondition's msg but not its output, so the messages template

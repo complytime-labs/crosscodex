@@ -42,6 +42,25 @@ testcases:
           - result.systemout ShouldContainSubstring actionable=yes
           - result.systemout ShouldContainSubstring traceback=no
 
+  # An engine the Taskfile does not know leaves the compose command unresolved,
+  # as a host with podman but no podman-compose does.
+  - name: deploy:up without a compose command says what to install and builds nothing
+    steps:
+      - type: exec
+        script: |
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cp {{.root}}/Taskfile.yml "$d/"
+          cp -r {{.root}}/.taskfiles "$d/"
+          mkdir "$d/deploy"
+          (cd "$d" && task deploy:up CONTAINER_ENGINE=no-such-engine >out.log 2>&1); echo "exit=$?"
+          cat "$d/out.log"
+        assertions:
+          - result.systemout ShouldNotContainSubstring exit=0
+          - result.systemout ShouldContainSubstring "no compose command found"
+          - result.systemout ShouldContainSubstring "podman-compose"
+          - result.systemout ShouldNotContainSubstring "no-such-engine build"
+
   # deploy-ingestion.sh runs the real deploy:up against stub podman, compose,
   # go and curl; "compose: ... up" in its output means the stack would start.
   - name: deploy:up refuses an unedited copy of deploy/.env.example, names the placeholders and starts nothing

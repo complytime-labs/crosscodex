@@ -35,8 +35,11 @@ func llmHTTPClient(ctx context.Context, cfg *config.Config) (*http.Client, error
 		timeout = llmclient.DefaultTimeout
 	}
 	return &http.Client{
-		Timeout:   timeout,
-		Transport: &http.Transport{TLSClientConfig: tlsCfg},
+		Timeout: timeout,
+		Transport: &http.Transport{
+			TLSClientConfig: tlsCfg,
+			IdleConnTimeout: llmclient.IdleConnTimeout,
+		},
 	}, nil
 }
 
