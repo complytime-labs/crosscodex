@@ -1,0 +1,15 @@
+# Opt-in overlay: build crosscodex-ingestion from source instead of pulling
+# the release compose.ingestion.yaml names, to run an unreleased ingestion.
+# deploy/local_up.sh (deploy:local, the smoke and ingestion tests) loads it
+# after compose.ingestion.yaml when CROSSCODEX_INGESTION_SOURCE is set:
+#   task deploy:local INGESTION=1 \
+#     CROSSCODEX_INGESTION_SOURCE='https://github.com/complytime-labs/crosscodex-ingestion.git#main'
+# The value is a compose build context: a git URL with #<branch, tag or
+# commit>, or an absolute path to a checkout. Building downloads the Docling
+# models (several GB) and takes a while the first time. The result is tagged
+# crosscodex-ingestion:source, never the published name.
+services:
+  ingestion:
+    image: crosscodex-ingestion:source
+    build:
+      context: "${CROSSCODEX_INGESTION_SOURCE:?CROSSCODEX_INGESTION_SOURCE required for compose.ingestion-source.yaml; set it to a git URL with #ref or an absolute path, or drop this overlay to run the published image}"

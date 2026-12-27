@@ -57,7 +57,7 @@ services:
       retries: 30
 
   storage:
-    image: docker.io/rustfs/rustfs:1.0.0-beta.3
+    image: docker.io/rustfs/rustfs:1.0.0-beta.3@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358
     container_name: crosscodex-backup-test-storage
     ports:
       - "29000:9000"
@@ -69,7 +69,7 @@ services:
   nats:
     # Same server line as deploy/compose.yaml, so the suite also covers jsm.go
     # against a pre-2.15 server (legacy stream.tar.s2 snapshot name).
-    image: docker.io/nats:2.11.17-alpine
+    image: docker.io/nats:2.11.17-alpine@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
     container_name: crosscodex-backup-test-nats
     ports:
       - "24222:4222"

@@ -23,6 +23,10 @@
 # LLM_GATEWAY=praxis also needs SMOKE_PRAXIS_PORT (compose.offline-praxis.yaml).
 # INGESTION_OVERLAYS (optional): space-separated compose files appended after
 # the offline overlay; the deploy:local task sets it from INGESTION.
+# CROSSCODEX_INGESTION_SOURCE (optional, needs INGESTION_OVERLAYS): build
+# crosscodex-ingestion from this compose build context (a git URL with #<ref>,
+# or an absolute path to a checkout) instead of pulling the release, by
+# appending compose.ingestion-source.yaml after the ingestion overlays.
 # LOCAL_OVERLAYS (optional): space-separated compose files appended after
 # those; the deploy:local task sets it (compose.local.yaml, plus
 # compose.retention.yaml with RETENTION=1).
@@ -33,6 +37,10 @@ ROOT_DIR="${ROOT_DIR:-$(git rev-parse --show-toplevel)}"
 : "${CERTS_DIR:?local_up.sh needs CERTS_DIR: the host dir for the PKI of this stack}"
 : "${OUT_DIR:?local_up.sh needs OUT_DIR: the host dir for the rendered gateway config}"
 export COMPOSE_PROJECT_NAME CERTS_DIR
+if [ -n "${CROSSCODEX_INGESTION_SOURCE:-}" ] && [ -z "${INGESTION_OVERLAYS:-}" ]; then
+	echo "local_up.sh: CROSSCODEX_INGESTION_SOURCE is set but no ingestion overlay is loaded, so it would be ignored. Add INGESTION=1 (or INGESTION=rustfs) to run ingestion built from it, or unset CROSSCODEX_INGESTION_SOURCE." >&2
+	exit 1
+fi
 mkdir -p "${OUT_DIR}"
 
 # Shared with the deploy:*:down tasks so every step acts on the same podman
@@ -199,6 +207,9 @@ bash "${ROOT_DIR}/scripts/generate-llm-gateway-config.sh" all \
 
 if [ -n "${INGESTION_OVERLAYS:-}" ]; then
 	COMPOSE_OVERLAY="${COMPOSE_OVERLAY} ${INGESTION_OVERLAYS}"
+	if [ -n "${CROSSCODEX_INGESTION_SOURCE:-}" ]; then
+		COMPOSE_OVERLAY="${COMPOSE_OVERLAY} ${ROOT_DIR}/deploy/compose.ingestion-source.yaml"
+	fi
 fi
 if [ -n "${LOCAL_OVERLAYS:-}" ]; then
 	COMPOSE_OVERLAY="${COMPOSE_OVERLAY} ${LOCAL_OVERLAYS}"

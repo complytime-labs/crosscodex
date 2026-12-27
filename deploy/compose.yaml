@@ -28,6 +28,12 @@
 # compose by hand needs both files, e.g.
 #   podman-compose -f compose.yaml -f compose.gateway-litellm.yaml up -d
 #
+# Images: <CROSSCODEX_IMAGE_PREFIX>crosscodexd:<TAG>, crosscodex-db and
+# crosscodex-litellm-tls. Unset, the prefix is empty and TAG is latest: the
+# images `task deploy:build` builds locally. To run a release instead, set
+# CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/ and TAG=<release> (e.g.
+# v0.0.1) in .env or the environment; compose then pulls them.
+#
 # Database roles: crosscodexd connects only as the restricted roles app_user
 # and graph_user, and refuses to start as a superuser or the schema owner.
 # The one-shot `migrate` service runs first as the `crosscodex` owner: it
@@ -39,7 +45,7 @@
 # Hardening baseline (issue #236), on every service in every compose file:
 # cap_drop ALL (each cap_add names the cap it needs and why),
 # no-new-privileges, a memory limit overridable from .env
-# (CROSSCODEX_*_MEM_LIMIT; README.md "Container hardening and resource
+# (CROSSCODEX_*_MEM_LIMIT; deploy/README.md "Container hardening and resource
 # limits") and a fixed pids limit. Every service except db-restore also runs
 # with a read-only root filesystem plus a tmpfs for each path it writes at
 # runtime. /tmp is declared even where nothing needs it: podman mounts one on
@@ -58,7 +64,7 @@ x-role-dsns: &role-dsns
 
 services:
   db:
-    image: crosscodex-db:${TAG:-latest}
+    image: ${CROSSCODEX_IMAGE_PREFIX:-}crosscodex-db:${TAG:-latest}
     restart: unless-stopped
     group_add: ["10001"]
     cap_drop: [ALL]
@@ -94,7 +100,7 @@ services:
       retries: 30
 
   nats:
-    image: docker.io/nats:2.11.17-alpine
+    image: docker.io/nats:2.11.17-alpine@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
     restart: unless-stopped
     group_add: ["10001"]
     # Stays root (uid 0): existing jetstream volumes hold root-owned files, and
@@ -135,7 +141,7 @@ services:
       retries: 15
 
   migrate:
-    image: crosscodexd:${TAG:-latest}
+    image: ${CROSSCODEX_IMAGE_PREFIX:-}crosscodexd:${TAG:-latest}
     restart: "no"
     group_add: ["10001"]
     cap_drop: [ALL]
@@ -157,7 +163,7 @@ services:
         condition: service_healthy
 
   crosscodexd:
-    image: crosscodexd:${TAG:-latest}
+    image: ${CROSSCODEX_IMAGE_PREFIX:-}crosscodexd:${TAG:-latest}
     restart: unless-stopped
     group_add: ["10001"]
     cap_drop: [ALL]

@@ -4,7 +4,7 @@
 # fragment adds the daemon's gateway dependency without restating the daemon.
 services:
   litellm:
-    image: docker.io/litellm/litellm:1.87.1
+    image: docker.io/litellm/litellm:1.87.1@sha256:9de33287d844a164f873479a04eebe065610e131d7e3aaf010f520fb5b4cfd7b
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -40,11 +40,10 @@ services:
       start_period: 15s
 
   litellm-tls:
-    image: crosscodex-litellm-tls:${TAG:-latest}
+    # Built by `task deploy:build` from litellm/Containerfile, or pulled from
+    # CROSSCODEX_IMAGE_PREFIX (see compose.yaml's header).
+    image: ${CROSSCODEX_IMAGE_PREFIX:-}crosscodex-litellm-tls:${TAG:-latest}
     restart: unless-stopped
-    build:
-      context: ./litellm
-      dockerfile: Containerfile
     group_add: ["10001"]
     network_mode: "service:litellm"
     cap_drop: [ALL]

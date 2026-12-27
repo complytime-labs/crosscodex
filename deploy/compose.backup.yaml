@@ -3,7 +3,7 @@
 # LLM gateway fragment you run (compose.gateway-praxis.yaml for praxis):
 #   docker compose -f compose.yaml -f compose.gateway-litellm.yaml -f compose.backup.yaml up -d
 # Needs backup.env (copy backup.env.example) and CROSSCODEX_BACKUP_DSN in .env.
-# Procedures: README.md, "Backups".
+# Procedures: deploy/README.md, "Backups"; maintainers: docs/dev/backup.md.
 #
 # Volume layout (local destination): /backup is owned by crosscodexd
 # (65532) and /backup/postgres by postgres (999), both group 10001 (the cert
@@ -20,7 +20,7 @@
 # destination's own files live under /backup/backup, so it never lists them.
 services:
   backup-init:
-    image: crosscodex-db:${TAG:-latest}
+    image: ${CROSSCODEX_IMAGE_PREFIX:-}crosscodex-db:${TAG:-latest}
     user: "0:0"
     # Measured with the command below on a fresh and on an existing volume:
     # CHOWN for chown; FOWNER to chmod directories it no longer owns;
@@ -77,7 +77,7 @@ services:
 
   db-restore:
     profiles: [restore]
-    image: crosscodex-db:${TAG:-latest}
+    image: ${CROSSCODEX_IMAGE_PREFIX:-}crosscodex-db:${TAG:-latest}
     user: postgres
     group_add: ["10001"]
     cap_drop: [ALL]

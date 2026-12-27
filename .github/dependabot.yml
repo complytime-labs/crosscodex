@@ -4,7 +4,42 @@ updates:
   # cannot resolve go.mod without the gitignored generated protobuf packages.
   # For the same reason its security updates open no Go pull requests; the
   # alerts still appear, and the weekly workflow picks up the fixed versions.
+  #
+  # cooldown: wait a week after a release before proposing it, so a
+  # compromised or broken release has time to be pulled first.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+
+  # Base images (FROM lines) and compose images are pinned as tag@sha256;
+  # Dependabot updates the tag and the digest together. Images named
+  # crosscodex* are built locally by the deploy and test tasks, not pulled.
+  # A golang bump fails `task test:tooling` until go.mod's go line matches it
+  # (test/tooling/deploy-config-copies.venom.yml): bump both in the same PR.
+  - package-ecosystem: docker
+    directories:
+      - /deploy
+      - /deploy/db
+      - /deploy/litellm
+      - /test/grpc
+      - /test/ollama
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "crosscodex*"
+
+  - package-ecosystem: docker-compose
+    directories:
+      - /deploy
+      - /test
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "crosscodex*"

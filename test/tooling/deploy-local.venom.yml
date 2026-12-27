@@ -58,9 +58,9 @@ testcases:
   - name: deploy:local keeps a tenant_admin DSN the operator set instead of generating one
     steps:
       - type: exec
-        script: CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=postgres://tenant_admin:operator-chosen@db:5432/crosscodex bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:local
+        script: CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=postgres://tenant_admin@operator-chosen-db:5432/crosscodex bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:local
         assertions:
-          - result.systemout ShouldContainSubstring CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=postgres://tenant_admin:operator-chosen@db:5432/crosscodex
+          - result.systemout ShouldContainSubstring CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=postgres://tenant_admin@operator-chosen-db:5432/crosscodex
 
   - name: deploy:local refuses a RETENTION value other than 0 or 1 before starting anything
     steps:

@@ -41,7 +41,9 @@ runs:
     - name: Load cached container image
       if: inputs.image-tar-path != '' && steps.image-cache.outputs.cache-hit == 'true'
       shell: bash
-      run: podman load -i ${{ inputs.image-tar-path }}
+      env:
+        IMAGE_TAR_PATH: ${{ inputs.image-tar-path }}
+      run: podman load -i "${IMAGE_TAR_PATH}"
 
     - name: Install podman-compose
       shell: bash

@@ -6,8 +6,16 @@
 #   podman-compose -f compose.yaml -f compose.gateway-litellm.yaml \
 #     -f compose.offline.yaml -f compose.ingestion.yaml up -d
 #
-# For local use and CI, not production: ingestion attestation is off (below)
-# and the image is built from source on first `up`.
+# For local use and CI, not production: ingestion attestation is off (below).
+#
+# Image: the published crosscodex-ingestion release below. Ingestion is
+# released on its own version, not in lockstep with crosscodex; any release
+# whose gRPC API stays wire-compatible with api/proto/crosscodex/v1/
+# ingestion.proto and common.proto works (`task dev:proto:wire-compat`
+# checks ingestion's main branch). CROSSCODEX_INGESTION_IMAGE, in .env or the
+# environment, replaces the whole reference (another release, a mirror, a
+# digest). To run an unreleased ingestion, set CROSSCODEX_INGESTION_SOURCE
+# instead: local_up.sh then adds compose.ingestion-source.yaml, which builds it.
 #
 # Storage: ingestion writes each conversion to <root>/<tenant>/documents/<id>/
 # and returns file://<absolute path>. crosscodexd reads that file through its
@@ -26,13 +34,8 @@
 # unset, so it inherits them).
 services:
   ingestion:
-    # No published image exists, so compose builds one from the ingestion
-    # repository pinned to a commit; the tag repeats the commit so a rebuild
-    # of another commit is a different image. Building it downloads the
-    # Docling models (several GB) and takes a while the first time.
-    image: crosscodex-ingestion:ad0090896f4b6d1a0ac801081cc8c5fa8487e1f9
-    build:
-      context: https://github.com/complytime-labs/crosscodex-ingestion.git#ad0090896f4b6d1a0ac801081cc8c5fa8487e1f9
+    # Several GB (torch and the Docling models); the first pull takes a while.
+    image: ${CROSSCODEX_INGESTION_IMAGE:-ghcr.io/complytime-labs/crosscodex-ingestion:v0.0.1}
     restart: unless-stopped
     user: "65532:65532"
     group_add: ["10001"]

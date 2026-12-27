@@ -26,6 +26,26 @@ testcases:
           - result.systemout ShouldContainSubstring task_exit=0
           - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.offline.yaml -f ROOT/deploy/compose.ingestion.yaml -f ROOT/deploy/compose.local.yaml up -d\""
           - result.systemout ShouldNotContainSubstring compose.rustfs.yaml
+          - result.systemout ShouldNotContainSubstring compose.ingestion-source.yaml
+
+  - name: CROSSCODEX_INGESTION_SOURCE adds the build-from-source overlay right after the ingestion overlays
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:local INGESTION=rustfs 'CROSSCODEX_INGESTION_SOURCE=https://example.invalid/ingestion.git#main'
+        assertions:
+          - result.systemout ShouldContainSubstring task_exit=0
+          - "result.systemout ShouldContainSubstring \"-f ROOT/deploy/compose.ingestion.yaml -f ROOT/deploy/compose.rustfs.yaml -f ROOT/deploy/compose.ingestion-source.yaml -f ROOT/deploy/compose.local.yaml up -d\""
+
+  - name: CROSSCODEX_INGESTION_SOURCE without INGESTION is refused before anything is built or started
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:local 'CROSSCODEX_INGESTION_SOURCE=/srv/crosscodex-ingestion'
+        assertions:
+          - result.systemout ShouldNotContainSubstring task_exit=0
+          - result.systemout ShouldContainSubstring "CROSSCODEX_INGESTION_SOURCE is set but no ingestion overlay is loaded"
+          - result.systemout ShouldContainSubstring "Add INGESTION=1"
+          - result.systemout ShouldNotContainSubstring "compose:"
+          - "result.systemout ShouldNotContainSubstring \"podman: build\""
 
   - name: INGESTION=rustfs loads the ingestion overlay, then the RustFS overlay
     steps:

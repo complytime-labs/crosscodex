@@ -177,7 +177,7 @@ key_absent() {
 		;;
 	esac
 }
-image="crosscodex-db:${TAG:-latest}"
+image="${CROSSCODEX_IMAGE_PREFIX:-}crosscodex-db:${TAG:-latest}"
 volume_files() {
 	"${engine}" run --rm --entrypoint sh -v "$1:/v:ro,z" "${image}" -c 'LC_ALL=C ls -A /v | tr "\n" " "'
 }
