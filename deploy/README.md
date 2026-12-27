@@ -514,6 +514,10 @@ The critique stage asks one model, through the gateway alias `critic` (`analysis
 
 #### Tuning a self-hosted model server
 
+Which models you run is your choice. For a starting point, the [2026-12-20 evaluation record](../test/eval/crosswalk/results/2026-12-20-typed-judges-and-held-out-pair.md#models) lists the models, quantizations, reasoning settings and answer budgets the project's published scores were measured with. Other models or quantizations can score differently, so [check your setup](../docs/validating-results.md).
+
+Changing how a model is served (quantization, inference settings, server version) can change its answers without changing its name, and the result cache can't see that. After such a change, set a new `llm.model_revisions` label for every alias that uses the model, or run once with `--no-cache`, so a job doesn't mix old and new answers.
+
 These settings apply to the smoke stack and to a production stack pointed at your own server (see [LLM gateway configuration](#llm-gateway-configuration)). Gateway settings are per alias, in `deploy/litellm/config.yaml` (the smoke stack renders `deploy/litellm/config.openai-compat.yaml.tmpl` instead). crosscodex settings are in `deploy/config.yaml`; restart `crosscodexd` after changing them.
 
 | Setting | Where | Default | Change it when |

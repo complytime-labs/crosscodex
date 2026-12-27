@@ -2,6 +2,10 @@
 
 Rules for coding agents in this Go monorepo. Rationale for the design rules below lives in `docs/dev/design-principles.md`; read it before changing an isolation boundary, a safety mechanism, the graph schema, or the relationship taxonomy.
 
+## Premise
+
+CrossCodex has to beat one careful human pass at mapping two standards, and show it by measurement (README "Goals"; `docs/dev/design-principles.md` "The Premise"). A change to analysis defaults (prompts, models, stages, thresholds) needs a crosswalk evaluation run that holds every bar already met; state the number of runs behind each figure, and never tune on the held-out catalog pair.
+
 ## Personas
 
 Design and review every user-facing change (API, CLI, output, defaults, docs) for each persona, and state in the spec what each gets:

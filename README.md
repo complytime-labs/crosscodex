@@ -4,6 +4,8 @@ A Go-first, multi-service compliance mapping platform that compares compliance s
 
 CrossCodex delivers composable microservices, provider-agnostic LLM integration, and multi-tenant security with defense-in-depth.
 
+The premise: a person mapping two standards by hand gets a large share of it wrong or misses it, and no two people agree fully. CrossCodex aims to do that first pass at least as well as a careful person does, on models a team can run itself, and to prove it with a recorded measurement on every release. [Goals](#goals) gives the bars and the evidence behind them.
+
 ______________________________________________________________________
 
 > LLM WARNING: This project was written with LLM (AI) assistance.
@@ -13,6 +15,7 @@ ______________________________________________________________________
 ## Contents
 
 - [Status](#status)
+- [Goals](#goals)
 - [Quick Start](#quick-start): [prerequisites](#prerequisites), [install](#1-get-the-binaries), [local stack](#2-start-the-local-stack), [import](#5-import-a-compliance-catalog), [analysis](#7-start-an-analysis), [results](#8-read-a-jobs-mappings), [crosswalks](#9-sharing-crosswalks), [embedded mode](#embedded-mode-no-daemon)
 - [Upgrading](#upgrading)
 - [Architecture](#architecture) and [Deployment Modes](#deployment-modes)
@@ -40,7 +43,56 @@ What is not supported yet:
 - Multi-host deployment is not supported or tested ([Deployment Modes](#deployment-modes)).
 - Some API methods exist in the protobuf definitions but return `Unimplemented` ([Unimplemented API methods](#unimplemented-api-methods)).
 
-Mappings are LLM output. Treat them as proposals for a human reviewer, not as compliance findings.
+Mappings are LLM output. Treat them as proposals for a human reviewer, not as compliance findings. To check how well your own models do, see [Checking your results](docs/validating-results.md).
+
+## Goals
+
+CrossCodex exists so that people review crosswalks instead of writing them. The aim is to remove about 90% of the manual mapping work: the pipeline proposes the mappings, says which ones it is sure of, and points a reviewer at the rest.
+
+The core premise is that a single human pass is the baseline to beat, and that beating it has to be shown, not asserted. Individual runs vary because the pipeline is built on language models; the claim is made about measured scores on fixed catalog pairs, which either meet the bar or do not.
+
+The work is measured against three targets, on at least three catalog pairs, one of them never used for tuning:
+
+| Target | Goal | v0.0.1 |
+| --- | --- | --- |
+| Accepted mappings that are correct | at least 80% | 88% to 100% |
+| Real mappings that are found and accepted | at least 80% | about a third to three-quarters |
+| Models | open-weight models on hardware a team can own, with no catalog text leaving it | met by the default panel and critic |
+
+Why 80%: published measurements of people doing comparable matching work in one pass range from below 60% to above 95%, depending on how tightly the task is defined. We found no study that measures experts mapping security controls directly, so the evidence is from neighbouring work:
+
+| Task | What one human pass achieved | Source |
+| --- | --- | --- |
+| Managed first-level legal document review, scored against a subject-matter expert | 64% recall, 39% precision; the same expert re-coding their own work later overlapped 0.60 to 0.81 with themselves | [1], 2026 |
+| Blinded re-curation of expert-built crosswalks between cell type vocabularies | 65% to 97% initial agreement across eight crosswalks | [2], 2026 |
+| Two annotators validating requirement trace links with written industrial guidelines | Cohen's kappa 0.96 before resolving disagreements | [3], 2025 |
+| Analysts vetting candidate requirement trace links | about 75% recall, under 60% precision | [4], 2012 |
+| Exhaustive manual legal document review | 59% recall, 32% precision on average; one assessor scored against another tops out near 65% on both | [5], 2011 |
+
+On this project's own evaluation pairs, two independent judges agreed on whether a pair is related at all for 68% to 93% of rows, depending on the catalog pair.
+
+Two things follow. 80% sits inside the range people reach, toward the upper end for loosely defined tasks, so it is a demanding bar for a single automated pass and not a trivial one. And people are not consistent either: agreement is highest where the task comes with precise written guidelines ([3]) and lowest where the judgement is left open ([1], [5]), which is why the relationship type definitions matter as much as the models.
+
+1. G. V. Cormack, M. R. Grossman and J. Pickens, "Comparing GenAI to Machine Learning and Manual Review for eDiscovery", 2026. <https://arxiv.org/abs/2610.16925>
+2. N. Vasilevsky et al., "Compiling, Validating, and Using Human Reference Atlas Cell Type Annotation Crosswalks", 2026. <https://arxiv.org/abs/2611.05888>
+3. F. Niu, R. Pan, L. C. Briand and H. Hu, "TVR: Automotive System Requirement Traceability Validation and Recovery Through Retrieval-Augmented Generation", 2025. <https://arxiv.org/abs/2504.15427>
+4. W.-K. Kong, J. H. Hayes, A. Dekhtyar and O. Dekhtyar, "Process Improvement for Traceability: A Study of Human Fallibility", IEEE RE 2012. <http://selab.netlab.uky.edu/homepage/publications/re2012-fallibility.pdf>
+5. M. R. Grossman and G. V. Cormack, "Technology-Assisted Review in E-Discovery Can Be More Effective and More Efficient Than Exhaustive Manual Review", Richmond Journal of Law and Technology 17(3), 2011. <https://jolt.richmond.edu/jolt-archive/v17i3/article11.pdf>
+
+How the project holds itself to this:
+
+- Every release records its scores for the targets above, on the same catalog pairs, under [`test/eval/crosswalk/results/`](test/eval/crosswalk/results/). The v0.0.1 column is the starting line.
+- A change to the analysis defaults (prompts, models, stages, thresholds) is adopted on measurement: it has to hold every bar already met and should move one that is not.
+- The bars only go up. Once a release clears 80% on a target, the next goal for that target is set above it.
+- The human figures are evidence, not a fixed number. When better measurements of people mapping controls appear, the table and the bars are updated to match.
+
+So the bars are a floor for a single run, not a ceiling. We expect further passes and more capable models to raise the figures, and will report it when measured.
+
+A mapping counts here when evidence for the target requirement counts toward the source requirement (`EQUIVALENT`, `SUPERSET_OF`, `SUBSET_OF`, `CONTRIBUTES_TO`). Requirements that belong together without one covering the other (`COMPLEMENTS`) are a separate, weaker signal.
+
+So v0.0.1 is a reviewer's first pass: what it accepts is reliable, but it does not yet find everything, and a person still has to look for the rest. Closing that gap is tracked in [#341](https://github.com/complytime-labs/crosscodex/issues/341) and [#342](https://github.com/complytime-labs/crosscodex/issues/342).
+
+Results are not identical from run to run. The pipeline is built on language models, so two runs over the same catalogs can accept slightly different rows, and scores move by a few points. Every result records the inputs, prompts and models that produced it; treat the output as suggestions to review, not as a deterministic answer. The v0.0.1 figures come from three catalog pairs judged by two independent models, counting only rows both agree on, and are recorded in [the 2026-12-20 results](test/eval/crosswalk/results/2026-12-20-typed-judges-and-held-out-pair.md). The second figure is a share of the mappings the pipeline proposed, so it overstates the share of all real mappings found. [Evaluating crosswalk quality](#evaluating-crosswalk-quality) describes the harness.
 
 ## Quick Start
 
@@ -1131,7 +1183,7 @@ task test:tooling
 
 ### Evaluating crosswalk quality
 
-`task eval:crosswalk` measures how well a deployment's crosswalk analysis finds the cross-framework references that an OSCAL catalog itself cites (for example, the SP 800-53 controls SSDF lists for each of its tasks). It runs a small, fixed set of source controls through a gateway you already run, so its cost is set by the profile and by the size of the catalogs, as the cost notes under Limits explain. It is for tuning models, prompts and retrieval settings; it is not a CI gate.
+`task eval:crosswalk` measures how well a deployment's crosswalk analysis finds the cross-framework references that an OSCAL catalog itself cites (for example, the SP 800-53 controls SSDF lists for each of its tasks). It runs a small, fixed set of source controls through a gateway you already run, so its cost is set by the profile and by the size of the catalogs, as the cost notes under Limits explain. It is for tuning models, prompts and retrieval settings; it is not a CI gate. For what scores to expect from your own models, and how to check your own catalogs, see [Checking that your setup gives reasonable results](docs/validating-results.md).
 
 ```bash
 task deploy:smoke:up OPENAI_COMPAT_HOST=<host:port>

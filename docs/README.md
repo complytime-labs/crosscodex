@@ -8,6 +8,7 @@ Start with the [project README](../README.md): what CrossCodex is, the Quick Sta
 |----------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
 | [Quick Start](../README.md#quick-start)                        | Install, bring up a local stack, import catalogs, run an analysis, read and export mappings        |
 | [Deploying the compose stack](../deploy/README.md)             | Setup, TLS certificates, LLM gateway choice, backups, tenants, troubleshooting                     |
+| [Checking your results](validating-results.md)                 | Test your models against known answers, what scores to expect, and how to sample your own mappings |
 | [OSCAL mapping export](oscal-mapping-export.md)                | What `results export --format oscal-mapping` writes, leaves out and refuses                        |
 | [Mapping feedback](mapping-feedback.md)                        | Reviewers vote on mappings and record determinations                                               |
 | [Edge cleaning](edge-cleaning.md)                              | Find and retire redundant, contradictory and stale verdicts                                        |

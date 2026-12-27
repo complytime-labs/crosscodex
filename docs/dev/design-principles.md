@@ -2,6 +2,18 @@
 
 Rationale behind the rules condensed in the root `AGENTS.md`. Read this when changing an isolation boundary, a safety mechanism, the graph schema, or the relationship taxonomy.
 
+## The Premise: Beat a Single Human Pass, Measurably
+
+CrossCodex exists so that people review crosswalks instead of writing them. The baseline it has to beat is one careful person mapping two standards in a single pass; the README's [Goals](../../README.md#goals) section gives the bars (at least 80% of accepted mappings correct, at least 80% of real mappings found) and the published human measurements behind them.
+
+This is the test every change to the analysis pipeline answers to:
+
+- **Measure, then decide.** A change to prompts, models, stages or thresholds is adopted because a crosswalk evaluation run shows it holds every bar already met and moves one that is not. A plausible argument is not enough; several plausible changes have measured worse.
+- **Score against the product's own definitions.** Judges and labels use the relationship type definitions the panel sees, never a paraphrase and never the critic's prompt. A label set written from the critic's wording agrees with the critic by construction and proves nothing.
+- **Keep a held-out pair.** At least one catalog pair is never used for tuning. A gain that appears only on the pairs a prompt was tuned on is not a gain.
+- **Runs vary; the claim is about recorded scores.** The pipeline is built on language models, so two runs differ. Say how many runs a figure comes from, and do not read a difference smaller than the run-to-run spread as an improvement.
+- **The bars only go up.** Each release records its scores under `test/eval/crosswalk/results/`. A cleared bar is raised, not retired.
+
 ## Graph Data Model
 
 CrossCodex is a property-graph-first system. The compliance knowledge graph is the central data representation — every analyzer builds toward it, every query consumes from it, and every compliance report is derived from it. Understanding the graph model is a prerequisite for working on any service.
