@@ -53,7 +53,7 @@ services:
 
   nats:
     profiles: [nats, grpc, all]
-    image: docker.io/nats:2.11-alpine@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
+    image: docker.io/nats:2.15-alpine@sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523
     container_name: crosscodex-test-nats
     ports:
       - "14222:4222"
