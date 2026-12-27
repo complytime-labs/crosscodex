@@ -73,6 +73,17 @@
 // (aggregates successes, flags incomplete). See ErrTaskTimeout,
 // ErrRetryExhausted, ErrAnalyzerFailed, ErrDependencyFailed.
 //
+// A task whose model gave no answer within max_tokens
+// (llmclient.ErrOutputTruncated) is a failed task like a timed-out one, so
+// long as no more than analysis.engine.max_truncated_rate of the stage's
+// dispatched tasks truncated: the stage aggregates the others, the failure
+// breakdown counts it as output_truncated, and the engine logs one warning
+// per stage. A model whose reasoning cannot be turned off truncates now and
+// then at random. When the share is strictly greater than the rate (with 0,
+// on any truncation), the budget or the model's reasoning is misconfigured,
+// and the stage fails with the llmclient.ErrOutputTruncated stage error and
+// its advice instead of aggregating.
+//
 // # Stall Detection
 //
 // CollectRequest.Timeout (analysis.engine.task_timeout) is an idle timeout
@@ -136,8 +147,9 @@
 // arriving (the latest within Timeout), it fails with a NoSuccessError
 // (ErrNoSuccessfulResult). The engine fails the stage with a StageError of
 // that class, which the pipeline classifies as llm_unavailable, or, when the
-// last failure was a truncated answer, with the llmclient.ErrOutputTruncated
-// stage error and its advice. Every error result counts, retried or not;
+// last failure was a truncated answer and more than
+// analysis.engine.max_truncated_rate of the results received were, with the
+// llmclient.ErrOutputTruncated stage error and its advice. Every error result counts, retried or not;
 // ticks and other collections' results never reset it. A collection whose
 // own results stop, starved behind another's queue or silent, is left to
 // Timeout and StageTimeout. A failure more than Timeout after the previous

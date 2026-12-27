@@ -586,10 +586,13 @@ func (e *Engine) executeAnalyzer(ctx context.Context, name string, req Execution
 			var nse *NoSuccessError
 			if errors.As(err, &nse) {
 				// Truncated answers are not an unanswering gateway: give
-				// them their own class and remedy. The collector returns
-				// every failed result it counted, the last one included.
+				// them their own class and remedy when more than
+				// max_truncated_rate of the results received were
+				// truncated, as a completed collection would. The
+				// collector returns every failed result it counted, the
+				// last one included.
 				if errors.Is(nse.LastError, llmclient.ErrOutputTruncated) {
-					if se := e.outputTruncated(ctx, name, req.JobID, collected); se != nil {
+					if _, se := e.outputTruncated(ctx, name, req.JobID, collected); se != nil {
 						stop(se)
 						return
 					}
@@ -606,10 +609,12 @@ func (e *Engine) executeAnalyzer(ctx context.Context, name string, req Execution
 			e.putResults(ctx, sc, collected)
 		}
 	}
-	if se := e.outputTruncated(ctx, name, req.JobID, results); se != nil {
+	truncated, se := e.outputTruncated(ctx, name, req.JobID, results)
+	if se != nil {
 		stop(se)
 		return
 	}
+	dispatched := len(results)
 	results = append(results, preBuiltResults...)
 
 	// Separate successful and failed results.
@@ -628,6 +633,14 @@ func (e *Engine) executeAnalyzer(ctx context.Context, name string, req Execution
 		stop(fmt.Errorf("analysis: analyzer %q: all %d tasks failed for job %q: %w",
 			name, failures, req.JobID, ErrAnalyzerFailed))
 		return
+	}
+
+	if truncated > 0 {
+		e.logger.WarnContext(ctx, "some tasks' models gave no answer within max_tokens, no more than "+
+			"analysis.engine.max_truncated_rate allows, so the stage completes without them, as with timed-out tasks. "+
+			"If this recurs, turn the model's reasoning off in the LLM gateway or raise the analyzer's max_tokens",
+			"analyzer", name, "job_id", req.JobID, "truncated_tasks", truncated, "tasks", dispatched,
+			"max_truncated_rate", e.cfg.MaxTruncatedRate)
 	}
 
 	// Aggregate: use only successful results when there are partial failures.
@@ -738,12 +751,16 @@ func (e *Engine) noSuccess(ctx context.Context, name, jobID string, nse *NoSucce
 		name, nse.Window, nse.Failures, nse.since(), nse.LastError, jobID, ref, nse.Window)}
 }
 
-// outputTruncated returns the stage error for results in which any task's
-// model gave no answer within max_tokens, or nil. Such a stage fails instead
-// of aggregating the answered tasks: the budget or the model's reasoning is
-// misconfigured for every task alike, and the unanswered ones would otherwise
-// be left out of the results without a trace.
-func (e *Engine) outputTruncated(ctx context.Context, name, jobID string, results []analyzer.TaskResult) *StageError {
+// outputTruncated returns how many of results' tasks got no answer from
+// their model within max_tokens and, when that share of results is
+// strictly greater than analysis.engine.max_truncated_rate, the stage
+// error, else nil. Above the rate the stage fails instead of aggregating
+// the answered tasks: the budget or the model's reasoning is misconfigured
+// for the tasks alike. At or below it, as when a model whose reasoning
+// cannot be turned off runs out of budget now and then, the truncated
+// tasks are failed tasks like timed-out ones, counted in the stage's
+// failure breakdown as output_truncated; the caller logs them.
+func (e *Engine) outputTruncated(ctx context.Context, name, jobID string, results []analyzer.TaskResult) (int, *StageError) {
 	var first error
 	truncated := 0
 	for _, r := range results {
@@ -754,8 +771,9 @@ func (e *Engine) outputTruncated(ctx context.Context, name, jobID string, result
 			truncated++
 		}
 	}
-	if truncated == 0 {
-		return nil
+	rate := e.cfg.MaxTruncatedRate
+	if truncated == 0 || float64(truncated)/float64(len(results)) <= rate {
+		return truncated, nil
 	}
 	setting, ok := config.AnalyzerSetting(name, "max_tokens")
 	if !ok {
@@ -763,14 +781,17 @@ func (e *Engine) outputTruncated(ctx context.Context, name, jobID string, result
 	}
 	e.logger.ErrorContext(ctx, "the model gave no answer within max_tokens, so the stage stopped. It spent the budget "+
 		"before answering, as reasoning models do: turn its reasoning off in the LLM gateway or raise the setting",
-		"analyzer", name, "job_id", jobID, "truncated_tasks", truncated, "tasks", len(results), "setting", setting, "error", first)
-	return &StageError{Analyzer: name, Sentinel: llmclient.ErrOutputTruncated, Cause: first, Message: fmt.Sprintf(
-		"Stage %q stopped: %d of %d tasks got no answer from the model within their max_tokens budget "+
+		"analyzer", name, "job_id", jobID, "truncated_tasks", truncated, "tasks", len(results), "setting", setting,
+		"max_truncated_rate", rate, "error", first)
+	return truncated, &StageError{Analyzer: name, Sentinel: llmclient.ErrOutputTruncated, Cause: first, Message: fmt.Sprintf(
+		"Stage %q stopped: %d of %d tasks got no answer from the model within their max_tokens budget, "+
+			"more than the %g share analysis.engine.max_truncated_rate allows "+
 			"(error class llm_output_truncated). The model spent the budget before answering, as reasoning models do. "+
 			"Turn the model's reasoning off in the LLM gateway (see \"llama.cpp, vLLM or another OpenAI-compatible server\" "+
-			"in deploy/README.md), or raise %s in the crosscodexd configuration and restart crosscodexd. Then resume the job "+
+			"in deploy/README.md), or raise %s in the crosscodexd configuration and restart crosscodexd; "+
+			"if the model only runs out of budget now and then, raise analysis.engine.max_truncated_rate instead. Then resume the job "+
 			"with \"crosscodex run retry --from-failure %s\", which keeps its completed stages. If this persists, give your operator %s.",
-		name, truncated, len(results), setting, jobID, TraceReference(ctx, jobID))}
+		name, truncated, len(results), rate, setting, jobID, TraceReference(ctx, jobID))}
 }
 
 // orderByModel returns a copy of tasks grouped by the model alias each

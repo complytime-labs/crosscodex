@@ -40,6 +40,7 @@ var _ = Describe("NaN in a float setting", func() {
 			Expect(err).To(MatchError(ContainSubstring(path + " NaN")))
 			expectOnlyFieldError(err, path)
 		},
+		Entry("engine max truncated rate", func(c *config.Config) { c.Analysis.Engine.MaxTruncatedRate = nan }, "analysis.engine.max_truncated_rate"),
 		Entry("classification temperature", func(c *config.Config) { c.Analysis.Classification.Temperature = nan }, "analysis.classification.temperature"),
 		Entry("relationship sampling temperature", func(c *config.Config) { c.Analysis.Relationship.SamplingTemperature = nan }, "analysis.relationship.sampling_temperature"),
 		Entry("relationship high confidence weight", func(c *config.Config) { c.Analysis.Relationship.ConfidenceWeights.High = nan }, "analysis.relationship.confidence_weights.high"),

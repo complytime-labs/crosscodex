@@ -479,6 +479,8 @@ var _ = Describe("run status", func() {
 		Describe("failed tasks", func() {
 			const failedHeader = "Failed tasks:\n"
 			const timeoutPointer = "  For timeouts, see \"Tuning a self-hosted model server\" in deploy/README.md.\n"
+			const truncatedPointer = "  For output_truncated, turn the model's reasoning off in the LLM gateway or raise the stage's max_tokens; " +
+				"see \"A stage stops: tasks got no answer from the model within their max_tokens budget\" in deploy/README.md.\n"
 			stageWith := func(name string, status pb.JobStatus, failures ...*pb.StageFailure) *pb.JobStage {
 				var failed int32
 				for _, f := range failures {
@@ -507,6 +509,15 @@ var _ = Describe("run status", func() {
 					"  requires: completed; the pairs of its failed tasks were judged on the other votes, " +
 					"or skipped where more than analysis.requires.max_error_rate of a pair's votes failed.\n" +
 					timeoutPointer))
+			})
+
+			It("says where truncated answers are fixed when a completed stage had some", func() {
+				Expect(failedSection(completed("relationship",
+					&pb.StageFailure{Reason: "output_truncated", Model: "panel-2", Count: 1},
+					&pb.StageFailure{Reason: "timeout", Model: "panel-3", Count: 1}))).To(Equal(failedHeader +
+					"  relationship  1 output_truncated (model panel-2), 1 timeout (model panel-3)\n" +
+					"  relationship: completed; the pairs of its failed tasks were judged on the other models' votes.\n" +
+					timeoutPointer + truncatedPointer))
 			})
 
 			It("says a failed stage stopped and produced no results, pointing at the job's error", func() {
@@ -557,6 +568,7 @@ var _ = Describe("run status", func() {
 				Expect(out).NotTo(ContainSubstring("classify"))
 				Expect(out).NotTo(ContainSubstring("embedding"))
 				Expect(out).NotTo(ContainSubstring("For timeouts"))
+				Expect(out).NotTo(ContainSubstring("For output_truncated"))
 			})
 
 			It("lists a stage whose breakdown is unavailable with its failed count, pointing at the daemon log", func() {

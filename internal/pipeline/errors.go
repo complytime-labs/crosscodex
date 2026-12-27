@@ -114,7 +114,8 @@ const (
 	// analysis.engine.success_timeout. Retryable.
 	JobErrorLLMUnavailable JobErrorClass = "llm_unavailable"
 	// JobErrorLLMOutputTruncated is llmclient.ErrOutputTruncated: a stage's
-	// model gave no answer within an analyzer's max_tokens. Retryable: once
+	// model gave no answer within an analyzer's max_tokens for more than
+	// analysis.engine.max_truncated_rate of its tasks. Retryable: once
 	// the model's reasoning is off in the gateway, or max_tokens is raised
 	// and crosscodexd restarted, the same job succeeds.
 	JobErrorLLMOutputTruncated JobErrorClass = "llm_output_truncated"

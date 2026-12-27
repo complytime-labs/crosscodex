@@ -660,7 +660,8 @@ type EngineConfig struct {
 	// SuccessTimeout is how long an analyzer stage may receive only failed
 	// task results, and no successful one, before it fails with error
 	// class llm_unavailable (or llm_output_truncated when the last failure
-	// was a truncated answer): the gateway or model server is not
+	// was a truncated answer and more than max_truncated_rate of the
+	// results received were): the gateway or model server is not
 	// answering, or the model's answers fail, so the remaining tasks would
 	// most likely fail too. Any error result counts as a failure
 	// (transport, timeout, parse, retries exhausted), including one that
@@ -700,6 +701,16 @@ type EngineConfig struct {
 	// Off by default: a timed-out call may already have been billed, so a
 	// re-send can bill it twice. Tenant-overridable.
 	RetryOnTimeout bool `yaml:"retry_on_timeout" json:"retry_on_timeout"`
+	// MaxTruncatedRate is the share of a stage's dispatched tasks whose
+	// model may give no answer within the analyzer's max_tokens before the
+	// stage stops with error class llm_output_truncated. A stage stops only
+	// when the share is strictly greater; at or below it, the truncated
+	// tasks are failed tasks like timed-out ones (the analyzer aggregates
+	// the others, and run status counts them as output_truncated). A model
+	// whose reasoning cannot be turned off truncates now and then at random;
+	// a budget too small for the model truncates nearly every task. 0 stops
+	// the stage on any truncated answer. Global only. Range [0.0, 1.0].
+	MaxTruncatedRate float64 `yaml:"max_truncated_rate" json:"max_truncated_rate"`
 	// TenantOverrides holds per-tenant settings, keyed by tenant ID. Only
 	// retry_on_timeout can be overridden.
 	TenantOverrides map[string]EngineOverride `yaml:"tenant_overrides" json:"tenant_overrides"`
@@ -772,6 +783,12 @@ func (c *EngineConfig) validate(tracker *sourceTracker) error {
 		p.add("analysis.engine.progress_flush_interval", "analysis.engine.progress_flush_interval %s%s must be in range (0, 1h]: "+
 			"it is how often a running stage's task progress is saved, so set a duration such as 10s: %w",
 			c.ProgressFlushInterval, formatSource(tracker, "analysis.engine.progress_flush_interval"), ErrInvalidConfig)
+	}
+	if math.IsNaN(c.MaxTruncatedRate) || c.MaxTruncatedRate < 0.0 || c.MaxTruncatedRate > 1.0 {
+		p.add("analysis.engine.max_truncated_rate", "analysis.engine.max_truncated_rate %g%s must be in range [0.0, 1.0]: "+
+			"it is the share of a stage's tasks that may get no answer within max_tokens before the stage stops, "+
+			"so set a fraction such as 0.05, or 0 to stop the stage on any truncated answer: %w",
+			c.MaxTruncatedRate, formatSource(tracker, "analysis.engine.max_truncated_rate"), ErrInvalidConfig)
 	}
 	if c.MaxRetries < 0 || c.MaxRetries > 10 {
 		p.add("analysis.engine.max_retries", "analysis.engine.max_retries %d%s must be in range [0, 10]: %w",

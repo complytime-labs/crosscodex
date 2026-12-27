@@ -174,8 +174,9 @@ A line per listed stage then says what its failures mean. A stage that
 completed with failed tasks built its results from the others, so a
 completed job can lack answers: for example requires judged those pairs on
 the other votes. A stage that failed or was cancelled produced no results;
-the job's Error line says why. A truncated answer (output_truncated) always
-stops its stage. The reason is one of timeout, output_truncated,
+the job's Error line says why. Truncated answers (output_truncated) stop
+their stage only when more of its tasks truncated than the daemon's
+analysis.engine.max_truncated_rate allows. The reason is one of timeout, output_truncated,
 rate_limited, invalid_payload, audit_failed, tenant_mismatch, llm_error (the
 LLM call failed for another reason, such as a refused connection or an HTTP
 error), invalid_result (a worker's result could not be read),

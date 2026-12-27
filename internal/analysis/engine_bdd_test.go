@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gbytes"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -382,7 +384,7 @@ var _ = Describe("Engine", func() {
 			Expect(result.Outputs["classify"].Metadata["failed_tasks"]).To(Equal("2"))
 		})
 
-		It("fails the analyzer, with an actionable message, when any task got no answer within max_tokens", func() {
+		It("fails the analyzer, with an actionable message, when any task got no answer within max_tokens and max_truncated_rate is 0", func() {
 			tasks := makeTasks("classify", 3)
 			stub := newStubWithTasks("classify", tasks)
 			Expect(analyzer.Register[*emptypb.Empty](registry, stub)).To(Succeed())
@@ -396,8 +398,9 @@ var _ = Describe("Engine", func() {
 				}, nil
 			}
 
-			engine := analysis.New(registry, dispatcher, collector,
-				validCfg(), allTaskTypes())
+			cfg := validCfg()
+			cfg.MaxTruncatedRate = 0
+			engine := analysis.New(registry, dispatcher, collector, cfg, allTaskTypes())
 
 			result, err := engine.Execute(ctx, analysis.ExecutionRequest{
 				JobID: "job-trunc",
@@ -419,6 +422,81 @@ var _ = Describe("Engine", func() {
 			Expect(se.Error()).To(ContainSubstring("reasoning"))
 			Expect(se.Error()).To(ContainSubstring("crosscodex run retry --from-failure job-trunc"))
 			Expect(se.Error()).NotTo(ContainSubstring("task_output_truncated"), "the message is written for the tenant")
+		})
+
+		Describe("analysis.engine.max_truncated_rate", func() {
+			truncated := fmt.Errorf("task_output_truncated: %w", llmclient.ErrOutputTruncated)
+
+			// run executes a classify stage of total tasks whose first
+			// truncatedTasks got no answer within max_tokens and the rest
+			// succeeded, at rate, and returns the result, the results the
+			// analyzer aggregated (nil when Aggregate was not called) and
+			// the engine's log.
+			run := func(total, truncatedTasks int, rate float64) (*analysis.ExecutionResult, []analyzer.TaskResult, string) {
+				stub := newStubWithTasks("classify", makeTasks("classify", total))
+				var aggregated []analyzer.TaskResult
+				stub.AggregateFunc = func(_ context.Context, results []analyzer.TaskResult) (*analyzer.Output, error) {
+					aggregated = append([]analyzer.TaskResult{}, results...)
+					return &analyzer.Output{AnalyzerName: "classify", Metadata: map[string]string{}}, nil
+				}
+				Expect(analyzer.Register[*emptypb.Empty](registry, stub)).To(Succeed())
+				collector.resultsFn = func(req analysis.CollectRequest) ([]analyzer.TaskResult, error) {
+					results := make([]analyzer.TaskResult, len(req.ExpectedIDs))
+					for i, id := range req.ExpectedIDs {
+						results[i] = analyzer.TaskResult{TaskID: id, TaskType: "classify"}
+						if i < truncatedTasks {
+							results[i].Error = truncated
+						}
+					}
+					return results, nil
+				}
+				cfg := validCfg()
+				cfg.MaxTruncatedRate = rate
+				logs := gbytes.NewBuffer()
+				engine := analysis.New(registry, dispatcher, collector, cfg, allTaskTypes(),
+					analysis.WithLogger(slog.New(slog.NewTextHandler(logs, nil))))
+				result, err := engine.Execute(ctx, analysis.ExecutionRequest{JobID: "job-rate", Input: &emptypb.Empty{}})
+				Expect(err).NotTo(HaveOccurred())
+				return result, aggregated, string(logs.Contents())
+			}
+
+			It("stops the stage, with an actionable message and no output, when more than the rate truncated", func() {
+				result, aggregated, _ := run(20, 2, 0.05)
+
+				Expect(result.Failed).To(ConsistOf("classify"))
+				Expect(result.Completed).To(BeEmpty())
+				Expect(result.Outputs).NotTo(HaveKey("classify"), "no partial output is kept")
+				Expect(aggregated).To(BeNil(), "the answered tasks are not aggregated")
+				stageErr := result.Errors["classify"]
+				Expect(stageErr).To(MatchError(llmclient.ErrOutputTruncated))
+				msg := stageErr.Error()
+				Expect(msg).To(ContainSubstring(`Stage "classify" stopped: 2 of 20 tasks got no answer from the model within their max_tokens budget`))
+				Expect(msg).To(ContainSubstring("more than the 0.05 share analysis.engine.max_truncated_rate allows"))
+				Expect(msg).To(ContainSubstring("analysis.classification.max_tokens"))
+				Expect(msg).To(ContainSubstring("crosscodex run retry --from-failure job-rate"))
+			})
+
+			It("completes the stage on the answered tasks, flagged incomplete, when exactly the rate truncated", func() {
+				result, aggregated, logs := run(20, 1, 0.05)
+
+				Expect(result.Failed).To(BeEmpty())
+				Expect(result.Completed).To(ConsistOf("classify"))
+				Expect(aggregated).To(HaveLen(19))
+				for _, r := range aggregated {
+					Expect(r.Error).NotTo(HaveOccurred())
+				}
+				Expect(result.Outputs["classify"].Metadata["incomplete"]).To(Equal("true"))
+				Expect(result.Outputs["classify"].Metadata["failed_tasks"]).To(Equal("1"))
+				Expect(logs).To(ContainSubstring("level=WARN"))
+				Expect(logs).To(ContainSubstring("analyzer=classify job_id=job-rate truncated_tasks=1 tasks=20 max_truncated_rate=0.05"))
+			})
+
+			It("logs nothing about truncation when no task truncated", func() {
+				result, _, logs := run(20, 0, 0.05)
+
+				Expect(result.Completed).To(ConsistOf("classify"))
+				Expect(logs).NotTo(ContainSubstring("truncated_tasks"))
+			})
 		})
 
 		It("marks analyzer as failed when all tasks fail", func() {
@@ -566,7 +644,9 @@ var _ = Describe("Engine", func() {
 				}
 			}
 
-			engine := analysis.New(registry, dispatcher, collector, validCfg(), allTaskTypes())
+			cfg := validCfg()
+			cfg.MaxTruncatedRate = 0.05
+			engine := analysis.New(registry, dispatcher, collector, cfg, allTaskTypes())
 			result, err := engine.Execute(ctx, analysis.ExecutionRequest{JobID: "job-trunc-dark", Input: &emptypb.Empty{}})
 
 			Expect(err).NotTo(HaveOccurred())
@@ -576,6 +656,37 @@ var _ = Describe("Engine", func() {
 			Expect(stageErr).NotTo(MatchError(analysis.ErrNoSuccessfulResult))
 			Expect(stageErr.Error()).To(ContainSubstring("2 of 2 tasks got no answer from the model within their max_tokens budget"))
 			Expect(stageErr.Error()).To(ContainSubstring("analysis.classification.max_tokens"))
+		})
+
+		It("fails the analyzer as llm_unavailable when the last failure before success_timeout was a truncated answer but no more than max_truncated_rate of the results were", func() {
+			tasks := makeTasks("classify", 25)
+			stub := newStubWithTasks("classify", tasks)
+			Expect(analyzer.Register[*emptypb.Empty](registry, stub)).To(Succeed())
+			truncated := fmt.Errorf("task_output_truncated: %w", llmclient.ErrOutputTruncated)
+			timedOut := fmt.Errorf("task_timeout: %w", llmclient.ErrTimeout)
+			collector.resultsFn = func(req analysis.CollectRequest) ([]analyzer.TaskResult, error) {
+				results := make([]analyzer.TaskResult, 20)
+				for i := range results {
+					results[i] = analyzer.TaskResult{TaskID: req.ExpectedIDs[i], TaskType: "classify", Error: timedOut}
+				}
+				results[19].Error = truncated
+				return results, &analysis.NoSuccessError{
+					JobID: req.JobID, Window: 10 * time.Minute, Failures: 20, LastError: truncated,
+				}
+			}
+
+			cfg := validCfg()
+			cfg.MaxTruncatedRate = 0.05
+			engine := analysis.New(registry, dispatcher, collector, cfg, allTaskTypes())
+			result, err := engine.Execute(ctx, analysis.ExecutionRequest{JobID: "job-dark-rare", Input: &emptypb.Empty{}})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Failed).To(ConsistOf("classify"))
+			Expect(result.Outputs).NotTo(HaveKey("classify"))
+			stageErr := result.Errors["classify"]
+			Expect(stageErr).To(MatchError(analysis.ErrNoSuccessfulResult))
+			Expect(stageErr).NotTo(MatchError(llmclient.ErrOutputTruncated))
+			Expect(stageErr.Error()).To(ContainSubstring("(error class llm_unavailable)"))
 		})
 
 		It("never collects a stage with no tasks, so success_timeout cannot fail it", func() {

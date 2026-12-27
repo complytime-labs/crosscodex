@@ -147,7 +147,8 @@ analysis:
   # reasoning models spend completion tokens before answering, and gpt-oss
   # at reasoning_effort low (the openai-compat smoke gateway's setting) has a
   # long tail: about 100 tokens typically, but one requires call used all of
-  # 1024, and a single truncated answer stops the whole stage. A model whose
+  # 1024, and a stage stops when more than analysis.engine.max_truncated_rate
+  # (default 0.05) of its answers are truncated. A model whose
   # reasoning cannot be turned off has a longer one: at reasoning_effort low
   # one typically used 500 to 1100 tokens, and one requires call used all of
   # 2048. llm.timeout above must cover this budget at the model's speed. A model that

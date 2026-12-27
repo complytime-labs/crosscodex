@@ -123,13 +123,15 @@ func writeProgressLines(w io.Writer, stages []*pb.JobStage, now time.Time) {
 // aligned row of its counts by reason and model in the order received (or
 // its failed count, marked unavailable). Then, for each listed stage in
 // turn, what its failed tasks mean for its results (failedMeaning), and,
-// when a task timed out, where timeouts are tuned. Nothing when no stage is
+// when a task timed out, where timeouts are tuned, and, when a completed
+// stage had truncated answers, how to fix them (a stopped stage's error
+// already says so). Nothing when no stage is
 // listed. Stage names, reasons and models are daemon text, cleaned for the
 // terminal; an empty model is the default one.
 func writeFailedLines(w io.Writer, stages []*pb.JobStage) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	var listed []*pb.JobStage
-	timedOut := false
+	timedOut, truncated := false, false
 	for _, st := range stages {
 		p := st.GetProgress()
 		if len(p.GetFailures()) == 0 && !p.GetFailuresUnavailable() {
@@ -149,6 +151,8 @@ func writeFailedLines(w io.Writer, stages []*pb.JobStage) {
 				}
 				parts[i] = fmt.Sprintf("%d %s (%s)", f.GetCount(), intanalyzer.CleanDisplay(f.GetReason(), maxUntrustedDisplayBytes), model)
 				timedOut = timedOut || f.GetReason() == string(analysis.FailureTimeout)
+				truncated = truncated || (f.GetReason() == string(analysis.FailureOutputTruncated) &&
+					st.GetStatus() == pb.JobStatus_JOB_STATUS_COMPLETED)
 			}
 			row = strings.Join(parts, ", ")
 		}
@@ -162,6 +166,10 @@ func writeFailedLines(w io.Writer, stages []*pb.JobStage) {
 	}
 	if timedOut {
 		fmt.Fprintf(w, "  For timeouts, see \"Tuning a self-hosted model server\" in deploy/README.md.\n")
+	}
+	if truncated {
+		fmt.Fprintf(w, "  For output_truncated, turn the model's reasoning off in the LLM gateway or raise the stage's max_tokens; "+
+			"see \"A stage stops: tasks got no answer from the model within their max_tokens budget\" in deploy/README.md.\n")
 	}
 }
 

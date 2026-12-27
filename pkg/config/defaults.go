@@ -126,6 +126,7 @@ analysis:
     max_retries: 3
     retry_backoff: 1s
     retry_on_timeout: false
+    max_truncated_rate: 0.05
   classification:
     enabled: true
     model: ""

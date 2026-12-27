@@ -1,16 +1,21 @@
 package analysis_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/structpb"
 	"pgregory.net/rapid"
 
 	"github.com/complytime-labs/crosscodex/internal/analysis"
 	"github.com/complytime-labs/crosscodex/pkg/analyzer"
+	"github.com/complytime-labs/crosscodex/pkg/llmclient"
+	"github.com/complytime-labs/crosscodex/pkg/tenant"
 )
 
 // drawBackoffInputs draws a retry attempt (0..10) and a base delay of
@@ -141,6 +146,57 @@ var _ = Describe("Property Specifications", Ordered, func() {
 						t.Fatalf("model %q reordered: %v", modelOf[id], gotIDs)
 					}
 					last[modelOf[id]] = n
+				}
+			})
+		})
+	})
+
+	Context("max_truncated_rate — when truncated answers stop a stage", func() {
+		It("stops the stage exactly when the truncated share of its tasks is above the rate", func() {
+			truncated := fmt.Errorf("task_output_truncated: %w", llmclient.ErrOutputTruncated)
+			ctx, err := tenant.WithTenant(context.Background(), "test-tenant")
+			if err != nil {
+				Fail(err.Error())
+			}
+			rapid.Check(GinkgoT(), func(t *rapid.T) {
+				total := rapid.IntRange(1, 60).Draw(t, "total")
+				// At least one task answers, so the stage never fails as "all tasks failed".
+				truncatedTasks := rapid.IntRange(0, total-1).Draw(t, "truncated")
+				rate := rapid.OneOf(rapid.Float64Range(0, 1),
+					rapid.Just(float64(truncatedTasks)/float64(total))).Draw(t, "rate")
+
+				registry := analyzer.NewRegistry()
+				if err := analyzer.Register[*emptypb.Empty](registry, newStubWithTasks("classify", makeTasks("classify", total))); err != nil {
+					t.Fatalf("register: %v", err)
+				}
+				collector := &engineTestCollector{resultsFn: func(req analysis.CollectRequest) ([]analyzer.TaskResult, error) {
+					results := make([]analyzer.TaskResult, len(req.ExpectedIDs))
+					for i, id := range req.ExpectedIDs {
+						results[i] = analyzer.TaskResult{TaskID: id, TaskType: "classify"}
+						if i < truncatedTasks {
+							results[i].Error = truncated
+						}
+					}
+					return results, nil
+				}}
+				cfg := validCfg()
+				cfg.MaxTruncatedRate = rate
+				engine := analysis.New(registry, &engineTestDispatcher{}, collector, cfg, allTaskTypes())
+				result, err := engine.Execute(ctx, analysis.ExecutionRequest{JobID: "job-prop", Input: &emptypb.Empty{}})
+				if err != nil {
+					t.Fatalf("Execute: %v", err)
+				}
+
+				wantStop := float64(truncatedTasks)/float64(total) > rate
+				stopped := slices.Contains(result.Failed, "classify")
+				if stopped != wantStop {
+					t.Fatalf("%d of %d truncated at rate %g: stopped=%v, want %v", truncatedTasks, total, rate, stopped, wantStop)
+				}
+				if stopped && !errors.Is(result.Errors["classify"], llmclient.ErrOutputTruncated) {
+					t.Fatalf("stopped with %v, want llm_output_truncated", result.Errors["classify"])
+				}
+				if !stopped && !slices.Contains(result.Completed, "classify") {
+					t.Fatalf("%d of %d truncated at rate %g: stage neither stopped nor completed", truncatedTasks, total, rate)
 				}
 			})
 		})
