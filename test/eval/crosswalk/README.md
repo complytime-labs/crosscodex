@@ -2,8 +2,7 @@
 
 User documentation (how to run it, what the numbers mean, limits) is in the
 root README, "Evaluating crosswalk quality". This file explains how the
-package works and how to add a yardstick. Design and rationale:
-`docs/superpowers/specs/2026-11-07-crosswalk-eval-design.md`.
+package works and how to add a yardstick.
 
 ## Architecture
 
@@ -168,7 +167,16 @@ when a change is judged by an eval, and name it `YYYY-MM-DD-<topic>.md`.
 Each record names the labels it was scored with, so rescore its runs before
 comparing them with a later labels file.
 
+Each record also lists the models behind every gateway alias, with their
+quantization, reasoning setting and answer budget, so readers can choose models
+of their own. Leave out hardware, addresses and file paths. Changing how a model
+is served can change its verdicts under the same model name, so compare two
+configurations only on one unchanged server setup, and rerun the baseline after
+any change to it.
+
 - [2026-11-14: independent panels, sceptical prompts and critique (#260)](results/2026-11-14-panel-skepticism.md)
+- [2026-12-19: one blind, reasoning critic that vetoes](results/2026-12-19-blind-reasoning-critic.md)
+- [2026-12-20: typed judges and a held-out catalog pair](results/2026-12-20-typed-judges-and-held-out-pair.md)
 
 ## Adding a profile
 

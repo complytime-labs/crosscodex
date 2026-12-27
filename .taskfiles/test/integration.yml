@@ -418,8 +418,9 @@ tasks:
   ingestion:
     desc: >-
       Run the document ingestion end-to-end tests: the deploy stack with deploy/compose.ingestion.yaml, once over the shared
-      object volume and once over RustFS, importing a real PDF through the gateway (no LLM). Needs deploy/.env, as deploy:smoke does;
-      the first run builds the ingestion image (several GB of models). The suite brings each stack up and tears it down itself.
+      object volume and once over RustFS, importing a real PDF through the gateway (no LLM). Needs deploy/.env, as deploy:smoke does.
+      Runs the published crosscodex-ingestion image (CROSSCODEX_INGESTION_IMAGE overrides it), or, with the environment variable
+      CROSSCODEX_INGESTION_SOURCE (git URL#ref or path), builds that unreleased one (several GB of models). The suite brings each stack up and tears it down itself.
     deps: [ensure-deps]
     preconditions:
       - sh: "test -f {{.ROOT_DIR}}/deploy/.env"

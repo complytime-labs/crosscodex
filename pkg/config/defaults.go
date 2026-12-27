@@ -126,6 +126,8 @@ analysis:
     max_retries: 3
     retry_backoff: 1s
     retry_on_timeout: false
+    max_truncated_rate: 0.05
+    sequential_stages: true
   classification:
     enabled: true
     model: ""
@@ -173,9 +175,7 @@ analysis:
   critique:
     enabled: true
     models:
-      - panel-1
-      - panel-2
-      - panel-3
+      - critic
     samples_per_model: 1
     allow_even_samples: false
     sampling_temperature: 0.3
@@ -184,8 +184,10 @@ analysis:
     max_error_rate: 0.34
     max_source_chars: 1500
     max_target_chars: 800
-    allow_shared_panel_models: false
-    veto: false
+    # The critique is a single-critic second pass, not a voting panel, so its
+    # single alias is deliberate; the flag guards the voting panels.
+    allow_shared_panel_models: true
+    veto: true
   artifacts:
     enabled: false
     models:

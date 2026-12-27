@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -32,7 +33,7 @@ var _ = Describe("Property Specifications", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 		})
 
-		It("writes every event exactly once, so stored done always equals succeeded plus failed", func() {
+		It("writes every event exactly once, so stored done always equals succeeded plus failed and the breakdown sums to failed", func() {
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 			rapid.Check(GinkgoT(), func(t *rapid.T) {
 				store := &recordingProgressStore{}
@@ -45,6 +46,8 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				p.Start(ctx, total, preBuilt, cacheHits)
 
 				var succeeded, failed, retried int
+				wantFailures := map[analysis.FailureKey]int{}
+				reasons := analysis.ExportFailureReasons()
 				ops := rapid.SliceOfN(rapid.IntRange(0, 4), 0, 200).Draw(t, "ops")
 				for _, op := range ops {
 					switch op {
@@ -52,7 +55,12 @@ var _ = Describe("Property Specifications", Ordered, func() {
 						p.TaskSucceeded()
 						succeeded++
 					case 1:
-						p.TaskFailed()
+						key := analysis.FailureKey{
+							Reason: rapid.SampledFrom(reasons).Draw(t, "reason"),
+							Model:  rapid.SampledFrom([]string{"", "panel-1", "panel-2"}).Draw(t, "model"),
+						}
+						p.TaskFailed(key.Reason, key.Model)
+						wantFailures[key]++
 						failed++
 					case 2:
 						p.TaskRetried()
@@ -74,6 +82,7 @@ var _ = Describe("Property Specifications", Ordered, func() {
 				}
 
 				var sumSucceeded, sumFailed, sumRetried, sumCache int
+				gotFailures := map[analysis.FailureKey]int{}
 				for _, c := range store.recorded() {
 					d := c.delta
 					if d.Total != total {
@@ -86,10 +95,24 @@ var _ = Describe("Property Specifications", Ordered, func() {
 					sumFailed += d.Failed
 					sumRetried += d.Retried
 					sumCache += d.CacheHits
+					breakdown := 0
+					for k, n := range d.Failures {
+						if n <= 0 {
+							t.Fatalf("delta breakdown count %d for %+v, want positive", n, k)
+						}
+						breakdown += n
+						gotFailures[k] += n
+					}
+					if breakdown != d.Failed {
+						t.Fatalf("delta breakdown sums to %d, want its Failed %d", breakdown, d.Failed)
+					}
 				}
 				if sumSucceeded != succeeded+preBuilt || sumFailed != failed || sumRetried != retried || sumCache != cacheHits {
 					t.Fatalf("stored succeeded=%d failed=%d retried=%d cache_hits=%d, want %d %d %d %d",
 						sumSucceeded, sumFailed, sumRetried, sumCache, succeeded+preBuilt, failed, retried, cacheHits)
+				}
+				if !maps.Equal(gotFailures, wantFailures) {
+					t.Fatalf("stored breakdown %v, want %v", gotFailures, wantFailures)
 				}
 				if done := sumSucceeded + sumFailed; done != succeeded+preBuilt+failed {
 					t.Fatalf("stored done %d, want %d tasks finished", done, succeeded+preBuilt+failed)

@@ -11,7 +11,8 @@
 # supported on the Praxis path (smoke_up.sh rejects a non-default OLLAMA_HOST).
 # panel-1..3 all map to the chat model unless OLLAMA_PANEL_MODELS lists three
 # names; with the default the daemon needs allow_shared_panel_models (set by
-# deploy/compose.offline-praxis.yaml).
+# deploy/compose.offline-praxis.yaml). critic (the critique stage) maps to
+# OLLAMA_CRITIC_MODEL, default panel-3's model.
 admin:
   metrics_address: "127.0.0.1:9901"
 body_limits:
@@ -83,6 +84,10 @@ filter_chains:
           - model: panel-3
             upstream: ollama
             target_model: "OLLAMA_PANEL_3_MODEL"
+            paths: [/v1/chat/completions]
+          - model: critic
+            upstream: ollama
+            target_model: "OLLAMA_CRITIC_ALIAS_MODEL"
             paths: [/v1/chat/completions]
           - model: embed
             upstream: ollama

@@ -19,37 +19,47 @@ exclude:
   - "./vendor/**"
   - "./node_modules/**"
 
-# Ignore vulnerabilities that are false positives or acceptable risks
+# Ignore vulnerabilities that are not exploitable here. Each rule names the
+# exact advisory, package and version, so a new advisory or a version change
+# is reported again and must be re-reviewed.
 ignore:
-  # Docker dependency vulnerabilities from golang-migrate/migrate/v4
-  # These vulnerabilities are in Docker v28.5.2+incompatible which is only used
-  # by golang-migrate for testing container databases, not at runtime.
-  # Our application does not directly use Docker and these vulnerabilities do not affect production systems.
-  - vulnerability: GHSA-pxq6-2prw-chj9
+  # github.com/docker/docker v28.5.2+incompatible: Moby daemon (dockerd)
+  # flaws. The module reaches this repo only through github.com/dhui/dktest,
+  # the container helper golang-migrate/migrate/v4 uses in its own
+  # database/postgres tests (`go mod why -m github.com/docker/docker`). No
+  # crosscodex package imports it, so it is in no binary or image this repo
+  # builds (govulncheck does not list it among the scanned modules), and the
+  # flawed code is daemon-side: nothing here runs dockerd. Grype finds it
+  # through go.sum, which keeps the hashes of dependencies' test imports.
+  # v28.5.2 is the last release on this module path, so no fixed version
+  # can be selected (grype: no fix versions).
+  - vulnerability: GO-2026-4887 # CVE-2026-34040: AuthZ plugin bypass with oversized request bodies
     package:
       name: github.com/docker/docker
+      version: v28.5.2+incompatible
       type: go-module
-  - vulnerability: GHSA-x744-4wpc-v9h2
+  - vulnerability: GHSA-6m9p-4h64-m6vh # Swarm encrypted overlay frame injection
     package:
       name: github.com/docker/docker
+      version: v28.5.2+incompatible
       type: go-module
-  - vulnerability: GHSA-rg2x-37c3-w2rh
+  - vulnerability: GHSA-pxq6-2prw-chj9 # CVE-2026-33997: off-by-one in plugin privilege validation
     package:
       name: github.com/docker/docker
+      version: v28.5.2+incompatible
       type: go-module
-  - vulnerability: GHSA-x86f-5xw2-fm2r
+  - vulnerability: GHSA-rg2x-37c3-w2rh # CVE-2026-42306: docker cp bind-mount redirection race
     package:
       name: github.com/docker/docker
+      version: v28.5.2+incompatible
       type: go-module
-  - vulnerability: GHSA-vp62-88p7-qqf5
+  - vulnerability: GHSA-vp62-88p7-qqf5 # CVE-2026-41568: docker cp empty-file creation via symlink swap
     package:
       name: github.com/docker/docker
+      version: v28.5.2+incompatible
       type: go-module
-  # GO-2026-5932 affects only the deprecated golang.org/x/crypto/openpgp
-  # subpackage, which this project does not import. No fixed version exists
-  # (openpgp is permanently deprecated). govulncheck confirms no reachable
-  # call path.
-  - vulnerability: GO-2026-5932
+  - vulnerability: GHSA-x86f-5xw2-fm2r # CVE-2026-41567: PUT /containers/{id}/archive runs a container binary on the host
     package:
-      name: golang.org/x/crypto
+      name: github.com/docker/docker
+      version: v28.5.2+incompatible
       type: go-module

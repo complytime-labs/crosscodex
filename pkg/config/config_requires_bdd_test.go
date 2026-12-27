@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -198,9 +199,10 @@ var _ = Describe("Requires Configuration", func() {
 
 var _ = Describe("deploy/config.yaml pair analyzers", func() {
 	// Agreement is meaningful when the samples come from different models, so
-	// the shipped config asks each of the three panel aliases once, for the
-	// relationship, requires and critique panels alike.
-	It("asks the three panel aliases once each for relationship, requires and critique", func() {
+	// the shipped config asks each of the three panel aliases once for the
+	// relationship and requires panels. The critique is a second pass by one
+	// critic whose rejection drops the verdict.
+	It("asks the three panel aliases once each for relationship and requires, and the critic once for critique", func() {
 		GinkgoT().Setenv("CROSSCODEX_LLM_DEFAULT_MODEL", "default")
 		GinkgoT().Setenv("CROSSCODEX_LLM_EMBEDDING_MODEL", "embed")
 
@@ -210,26 +212,50 @@ var _ = Describe("deploy/config.yaml pair analyzers", func() {
 		panel := []string{"panel-1", "panel-2", "panel-3"}
 		Expect(cfg.Analysis.Relationship.Models).To(Equal(panel))
 		Expect(cfg.Analysis.Requires.Models).To(Equal(panel))
-		Expect(cfg.Analysis.Critique.Models).To(Equal(panel))
+		Expect(cfg.Analysis.Critique.Models).To(Equal([]string{"critic"}))
 		Expect(cfg.Analysis.Relationship.SamplesPerModel).To(Equal(1))
 		Expect(cfg.Analysis.Requires.SamplesPerModel).To(Equal(1))
 		Expect(cfg.Analysis.Critique.SamplesPerModel).To(Equal(1))
 		Expect(cfg.Analysis.Critique.Enabled).To(BeTrue())
+		Expect(cfg.Analysis.Critique.AllowSharedPanelModels).To(BeTrue())
+		Expect(cfg.Analysis.Critique.Veto).To(BeTrue())
+		Expect(cfg.Analysis.Relationship.AllowSharedPanelModels).To(BeFalse())
+		Expect(cfg.Analysis.Requires.AllowSharedPanelModels).To(BeFalse())
 	})
 
 	// Reasoning models (gpt-oss at reasoning_effort low) spend completion
 	// tokens before answering; the compiled 300 truncated a third of them,
-	// and one requires call in the #260 crosswalk eval used all of 1024.
-	It("gives the relationship, requires and critique panels a 2048-token answer budget", func() {
+	// and one requires call in the #260 crosswalk eval used all of 1024. A
+	// model whose reasoning cannot be turned off used all of 2048 on one.
+	// The critic reasons before its verdict, so the critique gets twice that.
+	It("gives the relationship and requires panels a 4096-token answer budget and the critique critic 8192", func() {
 		GinkgoT().Setenv("CROSSCODEX_LLM_DEFAULT_MODEL", "default")
 		GinkgoT().Setenv("CROSSCODEX_LLM_EMBEDDING_MODEL", "embed")
 
 		cfg, err := config.NewLoader().Load(context.Background(),
 			config.WithConfigPath(filepath.Join(repoRoot, "deploy", "config.yaml")))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(cfg.Analysis.Relationship.MaxTokens).To(Equal(2048))
-		Expect(cfg.Analysis.Requires.MaxTokens).To(Equal(2048))
-		Expect(cfg.Analysis.Critique.MaxTokens).To(Equal(2048))
+		Expect(cfg.Analysis.Relationship.MaxTokens).To(Equal(4096))
+		Expect(cfg.Analysis.Requires.MaxTokens).To(Equal(4096))
+		Expect(cfg.Analysis.Critique.MaxTokens).To(Equal(8192))
+	})
+
+	// gateway_mode turns the client's retries off, so a call that outlasts
+	// llm.timeout fails its task: the timeout has to cover a reasoning model
+	// using the whole critique budget, and the probe timeout a cold model
+	// load. A call must also end within analysis.engine.task_timeout, or the
+	// stage re-sends every pending task as lost.
+	It("gives one LLM call 600 seconds within the engine's idle and success timeouts, and the model probe 180", func() {
+		GinkgoT().Setenv("CROSSCODEX_LLM_DEFAULT_MODEL", "default")
+		GinkgoT().Setenv("CROSSCODEX_LLM_EMBEDDING_MODEL", "embed")
+
+		cfg, err := config.NewLoader().Load(context.Background(),
+			config.WithConfigPath(filepath.Join(repoRoot, "deploy", "config.yaml")))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.LLM.Timeout).To(Equal(600))
+		Expect(cfg.LLM.ProbeTimeout).To(Equal(180))
+		Expect(cfg.Analysis.Engine.TaskTimeout).To(BeNumerically(">", time.Duration(cfg.LLM.Timeout)*time.Second))
+		Expect(cfg.Analysis.Engine.SuccessTimeout).To(BeNumerically(">", cfg.Analysis.Engine.TaskTimeout))
 	})
 })
 

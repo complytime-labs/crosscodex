@@ -53,8 +53,10 @@ const (
 // controls and groups is imported, as given (the source-ID path); the
 // returned meta then carries the catalog's title and version. It fails
 // closed, and nothing is stored on any refusal: role-less output below schema
-// 1.4 is refused with FailedPrecondition, because this server no longer
-// structures documents itself and a re-conversion fixes it; unstructured
+// 1.4, and output of an unsupported schema (ErrUnsupportedSchema), are refused
+// with FailedPrecondition, because a re-conversion by a compatible ingestion
+// service fixes them (role-less: this server no longer structures documents
+// itself); unstructured
 // output (schema 1.8, structure_method none) is handed to extractControls,
 // which returns the LLM extraction report with the tree; other output it
 // cannot read is an internal error (the converter, not the caller, produced
@@ -77,6 +79,11 @@ func (s *Service) structureIngestion(ctx context.Context, prov *oscal.Provenance
 	meta, err := AdaptIngestionOutput(data)
 	if errors.Is(err, ErrRolelessIngestionOutput) {
 		count(structureTierNone, "roleless")
+		return nil, meta, nil, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("cannot import document %q: %w. Nothing was stored", documentID, err))
+	}
+	if errors.Is(err, ErrUnsupportedSchema) {
+		count(structureTierNone, "unsupported_schema")
 		return nil, meta, nil, connect.NewError(connect.CodeFailedPrecondition,
 			fmt.Errorf("cannot import document %q: %w. Nothing was stored", documentID, err))
 	}

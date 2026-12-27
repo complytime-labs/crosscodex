@@ -99,7 +99,32 @@ llm:
   # carry no model), so CROSSCODEX_LLM_DEFAULT_MODEL still selects the LiteLLM
   # completion alias.
   api_key_ref: "env:CROSSCODEX_LLM_API_KEY"
+  # Seconds one LLM call may take (compiled default 30). gateway_mode turns
+  # crosscodex's own retries off, so a call that outlasts it fails its task.
+  # The pair panels allow 4096 answer tokens and the critique critic, which
+  # reasons before it answers, 8192 (analysis.*.max_tokens below); a reasoning
+  # model can use most of them, so size this for the largest budget at your
+  # slowest model's speed (budget / tokens per second), plus the time a
+  # request can queue at the server. Keep it below
+  # analysis.engine.task_timeout.
+  timeout: 600
+  # Seconds for the per-job model probe, the call that triggers a cold model
+  # load (compiled default 0: use timeout). Size it for the slowest cold load
+  # of a server that loads models on demand.
+  probe_timeout: 180
 analysis:
+  # A stage whose worker pool sends nothing for task_timeout re-sends every
+  # pending task as lost, so a single LLM call must end within it: keep it
+  # above llm.timeout. success_timeout (at least task_timeout) is how long a
+  # stage may see only failed calls; keep it well above llm.timeout too.
+  # sequential_stages (the default) runs stages that could run together, such
+  # as relationship and requires, one after another, so the model server is
+  # asked for one stage's models at a time; set it false only if the server
+  # can hold every stage's models at once.
+  engine:
+    task_timeout: 15m
+    success_timeout: 30m
+    sequential_stages: true
   # The compiled defaults target the Ollama-backed test stack, whose embedding
   # model is `snowflake-arctic-embed2`. This production stack routes embeddings
   # through LiteLLM, which only exposes the `embed` alias
@@ -132,11 +157,16 @@ analysis:
   # both analyzers; see "Cost" in the top-level README. Disable either with
   # `enabled: false`.
   #
-  # max_tokens (compiled default 300) is 2048 for the three panel analyzers:
+  # max_tokens (compiled default 300) is 4096 for the relationship and
+  # requires panels:
   # reasoning models spend completion tokens before answering, and gpt-oss
   # at reasoning_effort low (the openai-compat smoke gateway's setting) has a
   # long tail: about 100 tokens typically, but one requires call used all of
-  # 1024, and a single truncated answer stops the whole stage. A model that
+  # 1024, and a stage stops when more than analysis.engine.max_truncated_rate
+  # (default 0.05) of its answers are truncated. A model whose
+  # reasoning cannot be turned off has a longer one: at reasoning_effort low
+  # one typically used 500 to 1100 tokens, and one requires call used all of
+  # 2048. llm.timeout above must cover this budget at the model's speed. A model that
   # answers directly stops sooner, so the cost is only paid when used.
   # Changing it changes the requests, so earlier cached results are not reused.
   relationship:
@@ -148,7 +178,7 @@ analysis:
     # One sample per model: the three different models supply the agreement
     # that makes each mapping's confidence meaningful.
     samples_per_model: 1
-    max_tokens: 2048
+    max_tokens: 4096
   requires:
     enabled: true
     models:
@@ -158,24 +188,30 @@ analysis:
     # One sample per model, so a REQUIRES edge needs a majority
     # (consensus_threshold) of the three models' independent votes.
     samples_per_model: 1
-    max_tokens: 2048
+    max_tokens: 4096
   # Critique re-judges each mapping the relationship and requires panels
-  # produced, with the same three models. A pair the panel rejects
-  # (consensus_threshold, default 0.66) is kept and flagged with critique
-  # outcome "rejected"; `veto: true` drops it instead. Cost: one extra LLM
-  # call per model (here 3) for every accepted pair, so it adds roughly the
-  # call volume of one more pair analyzer; a failed critique call keeps the
-  # pair and notes it. To skip the extra calls and the delay, set
-  # `enabled: false`.
+  # produced, with one critic: the gateway alias critic, whose reasoning
+  # the gateway configs leave on (the panel aliases turn it off). It judges
+  # the pair from the two requirements alone and reasons before its verdict.
+  # A pair it rejects is vetoed: not a mapping and no graph edge, but kept
+  # with the critic's reason in `results export --stage analyzer
+  # --include-vetoed`. `veto: false` keeps it as a mapping flagged with
+  # critique outcome "rejected" instead. Cost: one extra LLM call for every
+  # accepted pair, each slower than a panel call because the critic
+  # reasons; a failed critique call keeps the pair and notes it. To skip the
+  # extra calls and the delay, set `enabled: false`.
   critique:
     enabled: true
     models:
-      - panel-1
-      - panel-2
-      - panel-3
+      - critic
     samples_per_model: 1
-    max_tokens: 2048
-    veto: false
+    # Room for the critic's reasoning plus its answer.
+    max_tokens: 8192
+    # A single critic is deliberate here: the critique is a second pass,
+    # not a voting panel, and the panel-independence check guards the
+    # voting panels above.
+    allow_shared_panel_models: true
+    veto: true
 worker:
   # Tasks this crosscodexd runs at once (default 1: one LLM call at a time,
   # across every job). Match it to the model server's parallel slots

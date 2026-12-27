@@ -73,6 +73,47 @@ tasks:
       - "{{.BUILD_DIR}}/crosscodex"
       - "{{.BUILD_DIR}}/crosscodexd"
 
+  build:release:
+    desc: >-
+      Cross-compile the release binaries (crosscodex and crosscodexd for every platform in PLATFORMS) into bin/release with
+      checksums.txt; RELEASE_VERSION names the version (default git describe). release.yml publishes them; CI runs it so a tag
+      finds no platform build break
+    deps: [deps, generate]
+    vars:
+      # Not VERSION: deploy.yml's global VERSION (default dev) shares the
+      # namespace and would win.
+      GIT_DESCRIBE:
+        sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+      RELEASE_VERSION: '{{.RELEASE_VERSION | default .GIT_DESCRIBE}}'
+      GIT_COMMIT:
+        sh: git rev-parse HEAD 2>/dev/null || echo unknown
+      BUILD_DATE:
+        sh: date -u +%Y-%m-%dT%H:%M:%SZ
+      PLATFORMS: '{{.PLATFORMS | default "linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"}}'
+      OUT_DIR: "{{.BUILD_DIR}}/release"
+      # RELEASE_VERSION reaches the shell below inside -ldflags, so refuse
+      # anything but a version-shaped string before any command runs.
+      VERSION_CHECK: >-
+        {{if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$" .RELEASE_VERSION)}}{{fail (printf "RELEASE_VERSION %q is not a version (letters, digits, . _ + - only). Pass a release tag such as v0.0.1." .RELEASE_VERSION)}}{{end}}
+      PLATFORMS_CHECK: >-
+        {{if not (regexMatch "^[a-z0-9]+/[a-z0-9]+( [a-z0-9]+/[a-z0-9]+)*$" .PLATFORMS)}}{{fail (printf "PLATFORMS %q is not a space-separated list of GOOS/GOARCH pairs such as \"linux/amd64 darwin/arm64\"." .PLATFORMS)}}{{end}}
+    env:
+      # Static binaries: no libc dependency, so one linux binary runs on any
+      # distribution, and the same setting as the container images.
+      CGO_ENABLED: "0"
+    cmds:
+      - rm -rf {{.OUT_DIR}} && mkdir -p {{.OUT_DIR}}
+      - for: {var: PLATFORMS, split: " "}
+        cmd: >-
+          GOOS={{splitList "/" .ITEM | first}} GOARCH={{splitList "/" .ITEM | last}} &&
+          export GOOS GOARCH &&
+          echo "Building ${GOOS}/${GOARCH}" &&
+          for bin in crosscodex crosscodexd; do
+          go build -ldflags '-s -w -X {{.MODULE}}/internal/version.Version={{.RELEASE_VERSION}} -X {{.MODULE}}/internal/version.GitCommit={{.GIT_COMMIT}} -X {{.MODULE}}/internal/version.BuildDate={{.BUILD_DATE}}'
+          -o "{{.OUT_DIR}}/${bin}-${GOOS}-${GOARCH}" "{{.ROOT_DIR}}/cmd/${bin}" || exit 1;
+          done
+      - cd {{.OUT_DIR}} && sha256sum crosscodex-* crosscodexd-* > checksums.txt
+
   lint:
     desc: Run linters
     deps: [deps, generate, lint:proto]
@@ -120,6 +161,76 @@ tasks:
     sources:
       - api/proto/**/*.proto
       - .protolintrc.yml
+
+  proto:wire-compat:
+    desc: >-
+      Check that api/proto's crosscodex/v1/common.proto and ingestion.proto stay wire-compatible with crosscodex-ingestion's
+      copies (INGESTION_PROTO, a buf input; default its main branch, subdir proto)
+    deps: [deps]
+    dir: "{{.ROOT_DIR}}"
+    vars:
+      INGESTION_PROTO: '{{.INGESTION_PROTO | default "https://github.com/complytime-labs/crosscodex-ingestion.git#branch=main,subdir=proto"}}'
+      # Each repo keeps its own copy of the two files and releases on its own
+      # version; the copies must stay wire-compatible, not identical. buf's
+      # WIRE category is that contract (field types and cardinalities by
+      # number, RPC request/response types and streaming, package), minus
+      # the rules that treat a field, enum value or reservation present in
+      # only one copy as a break: an addition on one side reads as a deletion
+      # from the other, and binary protobuf skips unknown fields. Renames and
+      # comments are not wire changes. buf cannot tell an enum value rename
+      # from a reuse of its number, so neither is flagged.
+      WIRE_RULES: >-
+        "use":["WIRE"],"except":["FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED","ENUM_VALUE_NO_DELETE_UNLESS_NUMBER_RESERVED",
+        "RESERVED_ENUM_NO_DELETE","RESERVED_MESSAGE_NO_DELETE"]
+    env:
+      INGESTION_PROTO: "{{.INGESTION_PROTO}}"
+      # crosscodex against ingestion: WIRE only.
+      CONFIG_SHARED: '{"version":"v2","breaking":{ {{- .WIRE_RULES -}} }}'
+      # ingestion against crosscodex: also every service and RPC crosscodex
+      # has must exist in ingestion, because crosscodex calls them.
+      CONFIG_SERVED: >-
+        {"version":"v2","breaking":{ {{- .WIRE_RULES | replace "\"use\":[\"WIRE\"]" "\"use\":[\"WIRE\",\"SERVICE_NO_DELETE\",\"RPC_NO_DELETE\"]" -}} }}
+    cmds:
+      - |
+        buf="$(go tool -n buf)" || exit 1
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "${tmp}"' EXIT
+        "${buf}" export "${INGESTION_PROTO}" -o "${tmp}/ingestion" || {
+          echo "Could not read crosscodex-ingestion's proto from ${INGESTION_PROTO} (error above). Check the network, or set INGESTION_PROTO to a local checkout's proto directory." >&2
+          exit 1
+        }
+        # Fail closed: buf compares only files present on both sides, so a
+        # moved or renamed file would otherwise pass unchecked.
+        for f in crosscodex/v1/common.proto crosscodex/v1/ingestion.proto; do
+          if [ ! -f "${tmp}/ingestion/${f}" ]; then
+            echo "crosscodex-ingestion's proto (${INGESTION_PROTO}) has no ${f}, so the wire contract cannot be checked. If ingestion moved it, point INGESTION_PROTO at its new location and update this task." >&2
+            exit 1
+          fi
+        done
+        # Both sides as plain directories holding only the two files: buf
+        # then compares exactly them, under the config given here.
+        (cd api/proto && "${buf}" export . --path crosscodex/v1/common.proto --path crosscodex/v1/ingestion.proto \
+          -o "${tmp}/crosscodex") || exit 1
+        failed=""
+        echo "crosscodex api/proto against crosscodex-ingestion:"
+        (cd "${tmp}/crosscodex" && "${buf}" breaking . --exclude-imports \
+          --config "${CONFIG_SHARED}" --against "${tmp}/ingestion") || failed=1
+        echo "crosscodex-ingestion against crosscodex api/proto (services and RPCs crosscodex calls):"
+        (cd "${tmp}/ingestion" && "${buf}" breaking . --exclude-imports \
+          --config "${CONFIG_SERVED}" --against "${tmp}/crosscodex") || failed=1
+        if [ -n "${failed}" ]; then
+          cat >&2 <<EOF
+        crosscodex and crosscodex-ingestion (${INGESTION_PROTO}) no longer agree on the gRPC wire contract; buf names each break above.
+        The two copies of crosscodex/v1/common.proto and ingestion.proto may differ by added fields, renamed fields and comments, but
+        never by a field number whose type or cardinality changed, a changed RPC request or response type or streaming mode, or an RPC
+        crosscodex calls that ingestion does not serve.
+        - If this change edited api/proto/crosscodex/v1/common.proto or ingestion.proto, fix it here: put new data under a new field
+          number and leave existing numbers and RPC signatures alone.
+        - Otherwise crosscodex-ingestion's copy broke the contract: fix it in crosscodex-ingestion.
+        EOF
+          exit 1
+        fi
+        echo "Wire-compatible."
 
   deps:
     desc: Download dependencies

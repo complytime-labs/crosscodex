@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -29,20 +30,33 @@ import (
 // LastWaitingAt is the latest time the stage was seen waiting: the end of a
 // flush interval in which the workers finished tasks that were not the
 // stage's and the stage got no result of its own (see stageProgress); nil
-// when the delta saw none.
+// when the delta saw none. Failures breaks Failed down by reason and model:
+// its counts are positive and sum to Failed, and it is nil when Failed is 0.
+// The store adds it per key like the other counts, and a Replace delta
+// replaces it.
 type ProgressDelta struct {
 	Total, Succeeded, Failed, Retried, CacheHits int
 	Replace                                      bool
 	LastSuccessAt                                *time.Time
 	LastWaitingAt                                *time.Time
+	Failures                                     map[FailureKey]int
 }
 
 // ProgressStore persists stage progress deltas. The tenant comes from ctx.
 // Implementations add each delta to the (tenant, job, stage) row, creating
-// it on the first write, and replace the row with a Replace delta.
+// it on the first write, and replace the row with a Replace delta. One that
+// refuses a delta's failure breakdown as breaking its contract (see
+// ProgressDelta) wraps ErrInvalidFailureBreakdown and writes nothing.
 type ProgressStore interface {
 	AddStageProgress(ctx context.Context, jobID, stageName string, d ProgressDelta) error
 }
+
+// ErrInvalidFailureBreakdown marks a ProgressStore's refusal of a delta's
+// failure breakdown: a reason outside FailureReason, a model the store
+// cannot hold, a count that is not positive, or counts that do not sum to
+// Failed. The same delta fails the same way every time, so the stage does
+// not keep it for the next write (see stageProgress.flush).
+var ErrInvalidFailureBreakdown = errors.New("invalid failure breakdown")
 
 // ProgressObserver receives a collection's task events (CollectRequest.Progress).
 // Methods are called from the collector's result handler and retry goroutines,
@@ -50,8 +64,10 @@ type ProgressStore interface {
 type ProgressObserver interface {
 	// TaskSucceeded reports a task's successful result.
 	TaskSucceeded()
-	// TaskFailed reports a task's final failure, after any retries.
-	TaskFailed()
+	// TaskFailed reports a task's final failure, after any retries: why
+	// (a member of the closed FailureReason set) and the model the task was
+	// sent to ("" when its payload names none).
+	TaskFailed(reason FailureReason, model string)
 	// TaskRetried reports one retry attempt of a task.
 	TaskRetried()
 	// WorkerResult reports a result message from a worker on the
@@ -193,10 +209,14 @@ func (p *stageProgress) TaskSucceeded() {
 	p.dirty = true
 }
 
-func (p *stageProgress) TaskFailed() {
+func (p *stageProgress) TaskFailed(reason FailureReason, model string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.pending.Failed++
+	if p.pending.Failures == nil {
+		p.pending.Failures = make(map[FailureKey]int)
+	}
+	p.pending.Failures[FailureKey{Reason: reason, Model: model}]++
 	p.dirty = true
 }
 
@@ -253,7 +273,8 @@ func (p *stageProgress) Finish(ctx context.Context) error {
 
 // flush writes the pending delta, if any. On success the delta is cleared;
 // on failure it is kept, merged with events that arrived meanwhile, and the
-// error is counted and returned. Only the ticker goroutine and, after
+// error is counted and returned. A failure breakdown the store refuses as
+// invalid is dropped instead (see the comment at the write). Only the ticker goroutine and, after
 // it has stopped, Finish call flush, so two writes never overlap.
 func (p *stageProgress) flush(ctx context.Context) error {
 	p.noteWaiting()
@@ -272,6 +293,18 @@ func (p *stageProgress) flush(ctx context.Context) error {
 	span.SetAttributes(attribute.String("job.id", p.jobID), attribute.String("stage.name", p.stage))
 	start := time.Now()
 	err := p.store.AddStageProgress(ctx, p.jobID, p.stage, d)
+	// A breakdown the store refused as invalid would be refused at every
+	// later write too, failing them all and leaving the stage's counts
+	// stale. Drop it with the failed count it breaks down (the store keeps
+	// tasks_failed equal to the breakdown's sum), say so once, and write the
+	// rest of the delta at once.
+	if errors.Is(err, ErrInvalidFailureBreakdown) {
+		p.logger.ErrorContext(ctx, "the store refused this stage's failure breakdown; it was dropped with its failed count, "+
+			"so the stage shows fewer failed tasks than it had and done may stay below total",
+			"analyzer", p.stage, "job_id", p.jobID, "failed", d.Failed, "error", err)
+		d.Failed, d.Failures = 0, nil
+		err = p.store.AddStageProgress(ctx, p.jobID, p.stage, d)
+	}
 	outcome := "ok"
 	if err != nil {
 		outcome = "failed"
@@ -297,6 +330,12 @@ func (p *stageProgress) flush(ctx context.Context) error {
 	p.pending.Failed += d.Failed
 	p.pending.Retried += d.Retried
 	p.pending.CacheHits += d.CacheHits
+	for k, n := range d.Failures {
+		if p.pending.Failures == nil {
+			p.pending.Failures = make(map[FailureKey]int, len(d.Failures))
+		}
+		p.pending.Failures[k] += n
+	}
 	if p.pending.LastSuccessAt == nil {
 		p.pending.LastSuccessAt = d.LastSuccessAt
 	}

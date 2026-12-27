@@ -144,10 +144,17 @@ func loadControlsDump(path string) (string, map[string]controlText, error) {
 	}
 	controls := make(map[string]controlText, len(d.Controls))
 	for _, x := range d.Controls {
-		if _, dup := controls[x.ControlID]; dup {
+		// The CLI prints the same "<catalog-id>/<control-id>" form here as in
+		// the candidates export, so both sides of the join are stripped alike.
+		bare, ok := strings.CutPrefix(x.ControlID, d.CatalogID+"/")
+		if !ok || bare == "" {
+			return "", nil, fmt.Errorf("controls dump %q: control_id %q is not %q followed by a control ID: pass the JSON output of `crosscodex catalog controls <id> --json` for one catalog",
+				path, x.ControlID, d.CatalogID+"/")
+		}
+		if _, dup := controls[bare]; dup {
 			return "", nil, fmt.Errorf("controls dump %q repeats control_id %q: the join with the candidates would be a guess", path, x.ControlID)
 		}
-		controls[x.ControlID] = controlText{title: x.Title, statement: x.Statement}
+		controls[bare] = controlText{title: x.Title, statement: x.Statement}
 	}
 	return d.CatalogID, controls, nil
 }

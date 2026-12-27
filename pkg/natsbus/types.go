@@ -56,6 +56,11 @@ const (
 	// before any LLM call. Never retried: the same message fails the same
 	// way, and it signals a misrouted or forged message, not a transient fault.
 	ResultErrorTenantMismatch = "tenant_mismatch"
+	// ResultErrorLLMError: the LLM call failed for a reason none of the
+	// codes above names (a refused connection, an HTTP error from the
+	// gateway or provider, an unusable response). Retried with backoff, up
+	// to analysis.engine.max_retries, like an unclassified failure.
+	ResultErrorLLMError = "llm_error"
 )
 
 // taskTypes lists every TaskType constant, in declaration order.

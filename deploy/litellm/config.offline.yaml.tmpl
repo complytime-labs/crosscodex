@@ -7,11 +7,12 @@
 # overlay's compose-network service name); a remote OLLAMA_HOST is used directly.
 #
 # This mirrors the production deploy/litellm/config.yaml aliases (default,
-# panel-1..3 + embed) so the daemon requests the same model names, but routes them to a
+# panel-1..3, critic + embed) so the daemon requests the same model names, but routes them to a
 # local Ollama instead of OpenAI — the smoke test needs no real API key.
 # panel-1..3 all map to the chat model unless OLLAMA_PANEL_MODELS lists three
 # names, so with the default the daemon needs allow_shared_panel_models (set by
-# deploy/compose.offline.yaml).
+# deploy/compose.offline.yaml). critic (the critique stage) maps to
+# OLLAMA_CRITIC_MODEL, default panel-3's model.
 #
 # Uses the openai/ provider prefix (not ollama/) so LiteLLM routes through the
 # httpx OpenAI client over plain HTTP; Ollama's /v1 endpoint is OpenAI-compatible.
@@ -38,6 +39,11 @@ model_list:
   - model_name: panel-3
     litellm_params:
       model: openai/OLLAMA_PANEL_3_MODEL
+      api_base: OLLAMA_API_BASE
+      api_key: "sk-unused"
+  - model_name: critic
+    litellm_params:
+      model: openai/OLLAMA_CRITIC_ALIAS_MODEL
       api_base: OLLAMA_API_BASE
       api_key: "sk-unused"
   - model_name: embed

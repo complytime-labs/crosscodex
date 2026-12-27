@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -79,6 +80,8 @@ type PGStore struct {
 	db       db.TenantConnection
 	systemDB db.Pool
 	tracer   trace.Tracer
+	// logger receives what a read withholds from its caller.
+	logger *slog.Logger
 
 	queryCounter metric.Int64Counter
 	queryLatency metric.Float64Histogram
@@ -105,6 +108,7 @@ func NewPGStore(conn db.TenantConnection, systemPool db.Pool, opts ...PGStoreOpt
 	s := &PGStore{
 		db:       conn,
 		systemDB: systemPool,
+		logger:   slog.Default(),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -1184,12 +1188,20 @@ var _ analysis.ProgressStore = (*PGStore)(nil)
 // and last_waiting_at keep the later of the stored and the delta's time. A
 // Replace delta (the first write of a run of the stage) adds to zero and
 // compares against no stored time instead, so the row then holds that run's
-// counts alone, in one statement that no concurrent delta can interleave. A job the ctx tenant
+// counts alone, in one statement that no concurrent delta can interleave.
+// The failure breakdown is merged the same way: each (reason, model) count
+// is added to the stored one, or to none on Replace. A delta whose
+// breakdown breaks its contract is ErrInvalidStageFailures and writes
+// nothing. A job the ctx tenant
 // does not have is ErrNotFound and writes nothing, so no row ever names
 // another tenant's job.
 func (s *PGStore) AddStageProgress(ctx context.Context, jobID, stageName string, d analysis.ProgressDelta) error {
 	if jobID == "" {
 		return fmt.Errorf("PGStore.AddStageProgress: %w", ErrInvalidJobID)
+	}
+	failures, err := encodeStageFailures(d.Failures, d.Failed)
+	if err != nil {
+		return fmt.Errorf("PGStore.AddStageProgress: stage %q of job %q: %w", stageName, jobID, err)
 	}
 	ctx, span := telemetry.StartSpan(s.tracer, ctx, "pipeline.store.add_stage_progress")
 	defer span.End()
@@ -1217,12 +1229,15 @@ func (s *PGStore) AddStageProgress(ctx context.Context, jobID, stageName string,
 
 	// The SELECT ... WHERE EXISTS inserts only for a job of this tenant (RLS
 	// on jobs hides the others): the foreign key alone would accept another
-	// tenant's job ID.
+	// tenant's job ID. failures is merged by unnesting the stored array (none
+	// on Replace) and the delta's, and summing the counts per (reason,
+	// model). It is stored in the order GetJob returns: count descending,
+	// then reason and model in byte order (COLLATE "C", as Go compares).
 	query := `
 		INSERT INTO job_stage_progress (tenant_id, job_id, stage_name, tasks_total, tasks_done,
-			tasks_succeeded, tasks_failed, tasks_retried, tasks_cache_hits, last_success_at, last_waiting_at, updated_at)
+			tasks_succeeded, tasks_failed, tasks_retried, tasks_cache_hits, last_success_at, last_waiting_at, failures, updated_at)
 		SELECT $1::text, $2::text, $3::text, $4::integer, $5::integer, $6::integer, $7::integer,
-			$8::integer, $9::integer, $10::timestamptz, $11::timestamptz, now()
+			$8::integer, $9::integer, $10::timestamptz, $11::timestamptz, $13::jsonb, now()
 		WHERE EXISTS (SELECT 1 FROM jobs WHERE job_id = $2 AND tenant_id = $1)
 		ON CONFLICT (tenant_id, job_id, stage_name) DO UPDATE SET
 			tasks_total = EXCLUDED.tasks_total,
@@ -1233,12 +1248,21 @@ func (s *PGStore) AddStageProgress(ctx context.Context, jobID, stageName string,
 			tasks_cache_hits = CASE WHEN $12::boolean THEN 0 ELSE job_stage_progress.tasks_cache_hits END + EXCLUDED.tasks_cache_hits,
 			last_success_at = GREATEST(CASE WHEN $12::boolean THEN NULL ELSE job_stage_progress.last_success_at END, EXCLUDED.last_success_at),
 			last_waiting_at = GREATEST(CASE WHEN $12::boolean THEN NULL ELSE job_stage_progress.last_waiting_at END, EXCLUDED.last_waiting_at),
+			failures = (
+				SELECT COALESCE(jsonb_agg(jsonb_build_object('reason', f.reason, 'model', f.model, 'count', f.count)
+					ORDER BY f.count DESC, f.reason COLLATE "C", f.model COLLATE "C"), '[]'::jsonb)
+				FROM (
+					SELECT e->>'reason' AS reason, e->>'model' AS model, sum((e->>'count')::integer)::integer AS count
+					FROM jsonb_array_elements(CASE WHEN $12::boolean THEN '[]'::jsonb ELSE job_stage_progress.failures END || EXCLUDED.failures) AS e
+					GROUP BY e->>'reason', e->>'model'
+				) AS f
+			),
 			updated_at = now()
 		RETURNING tenant_id
 	`
 	var written string
 	err = tx.QueryRow(ctx, query, tenantID, jobID, stageName, d.Total, d.Succeeded+d.Failed,
-		d.Succeeded, d.Failed, d.Retried, d.CacheHits, d.LastSuccessAt, d.LastWaitingAt, d.Replace).Scan(&written)
+		d.Succeeded, d.Failed, d.Retried, d.CacheHits, d.LastSuccessAt, d.LastWaitingAt, d.Replace, failures).Scan(&written)
 	if errors.Is(err, sql.ErrNoRows) {
 		span.SetStatus(codes.Error, "job not found")
 		return fmt.Errorf("PGStore.AddStageProgress: job %q: %w", jobID, ErrNotFound)
@@ -1267,7 +1291,11 @@ func (s *PGStore) AddStageProgress(ctx context.Context, jobID, stageName string,
 
 // GetStageProgress returns the ctx tenant's stored progress of the job's
 // stages, keyed by stage name. A stage without a row is absent; a job with
-// none, or another tenant's job, yields an empty map.
+// none, or another tenant's job, yields an empty map. A stage whose stored
+// failure breakdown breaks its contract (ErrInvalidStageFailures) is
+// returned with its counts, no breakdown and FailuresUnavailable set, and
+// the cause is logged here: an unreadable breakdown degrades the display of
+// one stage, it does not make the job's status unreadable.
 func (s *PGStore) GetStageProgress(ctx context.Context, jobID string) (map[string]StageProgress, error) {
 	if jobID == "" {
 		return nil, fmt.Errorf("PGStore.GetStageProgress: %w", ErrInvalidJobID)
@@ -1298,7 +1326,7 @@ func (s *PGStore) GetStageProgress(ctx context.Context, jobID string) (map[strin
 
 	rows, err := tx.Query(ctx, `
 		SELECT stage_name, tasks_total, tasks_done, tasks_succeeded, tasks_failed, tasks_retried,
-			tasks_cache_hits, last_success_at, last_waiting_at
+			tasks_cache_hits, last_success_at, last_waiting_at, failures
 		FROM job_stage_progress
 		WHERE job_id = $1 AND tenant_id = $2
 	`, jobID, tenantID)
@@ -1313,10 +1341,19 @@ func (s *PGStore) GetStageProgress(ctx context.Context, jobID string) (map[strin
 	for rows.Next() {
 		var name string
 		var p StageProgress
-		if err := rows.Scan(&name, &p.Total, &p.Done, &p.Succeeded, &p.Failed, &p.Retried, &p.CacheHits, &p.LastSuccessAt, &p.LastWaitingAt); err != nil {
+		var failures []byte
+		if err := rows.Scan(&name, &p.Total, &p.Done, &p.Succeeded, &p.Failed, &p.Retried, &p.CacheHits, &p.LastSuccessAt, &p.LastWaitingAt, &failures); err != nil {
 			span.RecordError(err)
 			span.SetStatus(codes.Error, err.Error())
 			return nil, fmt.Errorf("PGStore.GetStageProgress: scan failed: %w", err)
+		}
+		if p.Failures, err = decodeStageFailures(failures, p.Failed); err != nil {
+			// Logged once here: the caller sees only FailuresUnavailable.
+			s.logger.ErrorContext(ctx, "the stored failure breakdown of a stage could not be read; run status shows the stage's "+
+				"failed count without it. An older crosscodexd, which stored no breakdown, wrote the row, or it was changed "+
+				"outside crosscodexd; a later run of the stage in the same job (a retry or a resumed job) replaces it",
+				"tenant_id", tenantID, "job_id", jobID, "stage", name, "error", err)
+			p.FailuresUnavailable = true
 		}
 		out[name] = p
 	}

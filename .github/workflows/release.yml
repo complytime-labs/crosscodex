@@ -1,5 +1,14 @@
 name: Release
 
+# On a v* tag: test, build and attest the binaries into a draft release,
+# then build, push and attest the images, and publish the release only when
+# both succeeded. A failure leaves at most a draft (visible only to
+# maintainers) and, if it failed after a push, version-tagged images that no
+# published release points to. No moving tag (:latest) is pushed: deployments
+# name the release they run (deploy/.env.example, TAG).
+#
+# Verify an artifact: gh attestation verify <file or oci://image:tag> --repo complytime-labs/crosscodex
+
 on:
   push:
     tags: ["v*"]
@@ -7,11 +16,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  release:
+  binaries:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write # create the draft release
+      id-token: write # sign attestations (Sigstore)
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,56 +52,59 @@ jobs:
 
       - name: Build release binaries
         env:
-          VERSION: ${{ github.ref_name }}
-          GIT_COMMIT: ${{ github.sha }}
-          MODULE: github.com/complytime-labs/crosscodex
-        run: |
-          BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          LDFLAGS="-s -w -X ${MODULE}/internal/version.Version=${VERSION} -X ${MODULE}/internal/version.GitCommit=${GIT_COMMIT} -X ${MODULE}/internal/version.BuildDate=${BUILD_DATE}"
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: task dev:build:release
 
-          platforms=(
-            "linux/amd64"
-            "linux/arm64"
-            "darwin/amd64"
-            "darwin/arm64"
-          )
+      # SLSA build provenance for every binary, by the digests in checksums.txt.
+      - name: Attest binaries
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: bin/release/checksums.txt
 
-          for platform in "${platforms[@]}"; do
-            os="${platform%/*}"
-            arch="${platform#*/}"
-            echo "Building for ${os}/${arch}..."
-            GOOS="${os}" GOARCH="${arch}" go build -ldflags "${LDFLAGS}" -o ".build/crosscodex-${os}-${arch}" ./cmd/crosscodex
-            GOOS="${os}" GOARCH="${arch}" go build -ldflags "${LDFLAGS}" -o ".build/crosscodexd-${os}-${arch}" ./cmd/crosscodexd
-          done
-
-      - name: Generate checksums
-        run: |
-          cd .build
-          sha256sum crosscodex-* crosscodexd-* > checksums.txt
-
-      - name: Create GitHub release
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          gh release create "${TAG_NAME}" \
-            --generate-notes \
-            .build/crosscodex-linux-amd64 \
-            .build/crosscodexd-linux-amd64 \
-            .build/crosscodex-linux-arm64 \
-            .build/crosscodexd-linux-arm64 \
-            .build/crosscodex-darwin-amd64 \
-            .build/crosscodexd-darwin-amd64 \
-            .build/crosscodex-darwin-arm64 \
-            .build/crosscodexd-darwin-arm64 \
-            .build/checksums.txt
+          gh release create "${TAG_NAME}" --draft --verify-tag --generate-notes \
+            bin/release/crosscodex-* bin/release/crosscodexd-* bin/release/checksums.txt
 
   images:
     runs-on: ubuntu-latest
-    needs: release
+    needs: binaries
     permissions:
       contents: read
-      packages: write
+      packages: write # push images and their attestations
+      id-token: write # sign attestations (Sigstore)
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - image: crosscodexd
+            context: .
+            file: deploy/Dockerfile
+            target: crosscodexd
+            platforms: linux/amd64,linux/arm64
+          - image: crosscodex-cli
+            context: .
+            file: deploy/Dockerfile
+            target: crosscodex-cli
+            platforms: linux/amd64,linux/arm64
+          # amd64 only: its base, apache/age:release_PG16_1.5.0, is published
+          # for amd64 alone, so an arm64 build would label amd64 binaries arm64.
+          - image: crosscodex-db
+            context: deploy/db
+            file: deploy/db/Containerfile
+            target: ""
+            platforms: linux/amd64
+          - image: crosscodex-litellm-tls
+            context: deploy/litellm
+            file: deploy/litellm/Containerfile
+            target: ""
+            platforms: linux/amd64,linux/arm64
+    name: images (${{ matrix.image }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,58 +122,44 @@ jobs:
       - name: Compute build date
         run: echo "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
-      - name: Build and push crosscodexd
+      # BuildKit attaches its own provenance (mode=max) and an SPDX SBOM to
+      # the pushed image index. The build args are only used by deploy/Dockerfile.
+      - name: Build and push
+        id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
-          file: deploy/Dockerfile
-          target: crosscodexd
-          platforms: linux/amd64,linux/arm64
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: ${{ matrix.platforms }}
           push: true
+          provenance: mode=max
+          sbom: true
           build-args: |
             VERSION=${{ github.ref_name }}
             GIT_COMMIT=${{ github.sha }}
             BUILD_DATE=${{ env.BUILD_DATE }}
             MODULE=github.com/complytime-labs/crosscodex
-          tags: |
-            ghcr.io/complytime-labs/crosscodexd:${{ github.ref_name }}
-            ghcr.io/complytime-labs/crosscodexd:latest
+          tags: ghcr.io/complytime-labs/${{ matrix.image }}:${{ github.ref_name }}
 
-      - name: Build and push crosscodex-cli
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      # GitHub artifact attestation (SLSA provenance signed via Sigstore),
+      # verifiable with gh attestation verify, also pushed to the registry.
+      - name: Attest image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          context: .
-          file: deploy/Dockerfile
-          target: crosscodex-cli
-          platforms: linux/amd64,linux/arm64
-          push: true
-          build-args: |
-            VERSION=${{ github.ref_name }}
-            GIT_COMMIT=${{ github.sha }}
-            BUILD_DATE=${{ env.BUILD_DATE }}
-            MODULE=github.com/complytime-labs/crosscodex
-          tags: |
-            ghcr.io/complytime-labs/crosscodex-cli:${{ github.ref_name }}
-            ghcr.io/complytime-labs/crosscodex-cli:latest
+          subject-name: ghcr.io/complytime-labs/${{ matrix.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
-      - name: Build and push crosscodex-db
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: deploy/db
-          file: deploy/db/Containerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/complytime-labs/crosscodex-db:${{ github.ref_name }}
-            ghcr.io/complytime-labs/crosscodex-db:latest
-
-      - name: Build and push crosscodex-litellm-tls
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: deploy/litellm
-          file: deploy/litellm/Containerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/complytime-labs/crosscodex-litellm-tls:${{ github.ref_name }}
-            ghcr.io/complytime-labs/crosscodex-litellm-tls:latest
+  publish:
+    runs-on: ubuntu-latest
+    needs: [binaries, images]
+    permissions:
+      contents: write # publish the draft release
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: gh release edit "${TAG_NAME}" --draft=false

@@ -2,6 +2,10 @@
 
 Rules for coding agents in this Go monorepo. Rationale for the design rules below lives in `docs/dev/design-principles.md`; read it before changing an isolation boundary, a safety mechanism, the graph schema, or the relationship taxonomy.
 
+## Premise
+
+CrossCodex has to beat one careful human pass at mapping two standards, and show it by measurement (README "Goals"; `docs/dev/design-principles.md` "The Premise"). A change to analysis defaults (prompts, models, stages, thresholds) needs a crosswalk evaluation run that holds every bar already met; state the number of runs behind each figure, and never tune on the held-out catalog pair.
+
 ## Personas
 
 Design and review every user-facing change (API, CLI, output, defaults, docs) for each persona, and state in the spec what each gets:
@@ -15,10 +19,11 @@ Design and review every user-facing change (API, CLI, output, defaults, docs) fo
 
 Use `task` for everything; never run raw `go build` / `go test`.
 
-- `task dev:deps`, `task generate` (buf; output in gitignored `api/gen/`), `task build`, `task lint`, `task check` (lint, then unit tests, then `test:race`, sequentially)
+- `task dev:deps`, `task generate` (buf; output in gitignored `api/gen/`), `task build`, `task dev:build:release` (cross-compiles the release binaries into `bin/release/`; CI runs it), `task lint`, `task check` (lint, then unit tests, then `test:race`, sequentially)
 - `task test:unit`, `task test:property`, `task test:race` (`pkg/graphdb`, `internal/analysis`, `internal/worker`, `pkg/natsbus` and `internal/pipeline` with the race detector), `task test:integration:<name>` (see `task --list`), `task test:tooling` (Venom suites for repo scripts and Taskfile behaviour; run it after changing `test/e2e/*.sh` or `.taskfiles/`)
 - Fuzzing is human-only: agents never run `task test:fuzz` or `go test -fuzz` in any form. It fuzzes every target with a worker per core and saturates the machine. When a change needs fuzzing, ask the human to run it and name the targets. CI deliberately doesn't fuzz PRs or pushes (too slow); only `fuzz-nightly.yml` fuzzes, every target.
 - `FIPS=1` on any build/test task enables BoringCrypto FIPS mode.
+- `task dev:proto:wire-compat` (needs network): run after touching `api/proto/crosscodex/v1/common.proto` or `ingestion.proto`.
 - Proto changes: from `api/proto`, `go tool buf lint` and `go tool buf breaking --against '../../.git#branch=main,subdir=api/proto'` must introduce no new failures. No task or CI job runs these (`task dev:lint:proto` is protolint), and `buf lint` already has violations in `gateway.proto`.
 
 ## Imports
@@ -39,6 +44,11 @@ Use `task` for everything; never run raw `go build` / `go test`.
 - Catalogs, frameworks, models and servers named in an issue are samples, not the spec. Code never encodes their IDs, ID formats, link conventions, resource titles or model names; real ones appear only as data (config, profiles, test fixtures).
 - Derive formats from the data (e.g. resolve identifiers against the target catalog's IDs and `label` props, take hierarchy from the control tree). Where data can't decide, make the choice declarative and fail closed: report what didn't resolve or was ambiguous, never score it as a miss or guess.
 - Code that parses or matches catalog content is tested with fixtures covering at least two real encodings (SSDF and SP 800-171r3 cite SP 800-53 differently: link text vs back-matter title, `SA-15(7)` vs `AC-02(03)`).
+
+## Cross-repo contract
+
+- crosscodex and crosscodex-ingestion release independently and keep separate copies of `common.proto` and `ingestion.proto`. They must be wire-compatible, never identical: don't require matching copies or versions anywhere (code, deploy, docs). crosscodex accepts ingestion output schema major 1, minor ≥ 1.4 and refuses the rest with an actionable error.
+- Deploy never hard-codes an ingestion commit: it names a published release (`CROSSCODEX_INGESTION_IMAGE` overrides), or builds `CROSSCODEX_INGESTION_SOURCE`.
 
 ## Protobuf
 

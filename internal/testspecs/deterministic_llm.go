@@ -78,10 +78,11 @@ func (DeterministicLLM) Complete(_ context.Context, req *llmclient.CompletionReq
 		// vote_summaries rows; only the requires contribution reaches synthesis.
 		content = "RELATIONSHIP: NO_RELATIONSHIP\nSANITY_CHECK: PASS\nCONFIDENCE: HIGH"
 	case "critique":
-		// critique.ParseCritique needs "VERDICT: UPHOLD|REJECT" and a REASON;
-		// UPHOLD keeps every reviewed verdict, so suites see the pair
-		// analyzers' results unchanged.
-		content = "VERDICT: UPHOLD\nREASON: the shared obligation holds"
+		// critique.ParseCritique needs "VERDICT: UPHOLD|REJECT" and a REASON,
+		// here in the default prompt's order (reason first); UPHOLD keeps
+		// every reviewed verdict, so suites see the pair analyzers' results
+		// unchanged.
+		content = "REASON: the shared obligation holds\nVERDICT: UPHOLD"
 	case resultcache.ProbePromptName:
 		// The per-job model probe reads only resp.Model and resp.Deployment.
 		content = "OK"

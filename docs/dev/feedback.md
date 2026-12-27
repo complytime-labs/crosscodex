@@ -4,7 +4,7 @@ Maintainer guide to `internal/feedback`: reviewers' votes on a job's mappings,
 the review queue, and determinations that a mapping is valid or invalid
 (issue #230). The design record, with the rejected alternatives, is
 [feedback-cleaning-results-spec.md](feedback-cleaning-results-spec.md); the
-operator view is the README's "Mapping Feedback" section. Feedback reuses
+operator view is [Mapping Feedback](../mapping-feedback.md). Feedback reuses
 [cleaning](cleaning.md)'s graph operations and verdict read and nothing else.
 
 ## Mapping identity
@@ -62,7 +62,7 @@ job (the keyset position and filter are applied in memory, because
 paging through a job costs O(N²/page size). Push the position and filter into
 the store query, or cache the aggregation per job, if jobs grow large enough
 for this to show. The thresholds are `feedback.min_agreement` and
-`feedback.low_confidence`; see the README for the filters and their meaning.
+`feedback.low_confidence`; see [Mapping Feedback](../mapping-feedback.md) for the filters and their meaning.
 
 ## Determinations
 
@@ -146,7 +146,7 @@ stays `in_sync`. A `stale` review takes a new determination as the
 "none" row of the transition table does. A second run reports every review
 `in_sync`. A failure part-way leaves earlier reviews
 re-projected; run again to finish. The CLI runs both engines as dry runs first
-and writes nothing when either refuses (see the README).
+and writes nothing when either refuses (see [Edge Cleaning](../edge-cleaning.md)).
 
 ## Errors
 

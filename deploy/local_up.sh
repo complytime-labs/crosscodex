@@ -18,11 +18,16 @@
 #                               child `task deploy:up` and compose.yaml; unset,
 #                               they are the production stack's.
 # Provider knobs: LLM_GATEWAY, PRAXIS_MODELS_ENDPOINT, OLLAMA_HOST,
-# OLLAMA_{CHAT,EMBED,PANEL}_MODEL(S), OPENAI_COMPAT_HOST,
-# OPENAI_COMPAT_{CHAT,EMBED}_MODEL, OPENAI_COMPAT_PANEL_MODELS, CONTAINER_ENGINE.
+# OLLAMA_{CHAT,EMBED,PANEL,CRITIC}_MODEL(S), OPENAI_COMPAT_HOST,
+# OPENAI_COMPAT_{CHAT,EMBED,CRITIC}_MODEL, OPENAI_COMPAT_PANEL_MODELS,
+# OPENAI_COMPAT_THINKING_KWARGS, CONTAINER_ENGINE.
 # LLM_GATEWAY=praxis also needs SMOKE_PRAXIS_PORT (compose.offline-praxis.yaml).
 # INGESTION_OVERLAYS (optional): space-separated compose files appended after
 # the offline overlay; the deploy:local task sets it from INGESTION.
+# CROSSCODEX_INGESTION_SOURCE (optional, needs INGESTION_OVERLAYS): build
+# crosscodex-ingestion from this compose build context (a git URL with #<ref>,
+# or an absolute path to a checkout) instead of pulling the release, by
+# appending compose.ingestion-source.yaml after the ingestion overlays.
 # LOCAL_OVERLAYS (optional): space-separated compose files appended after
 # those; the deploy:local task sets it (compose.local.yaml, plus
 # compose.retention.yaml with RETENTION=1).
@@ -33,6 +38,10 @@ ROOT_DIR="${ROOT_DIR:-$(git rev-parse --show-toplevel)}"
 : "${CERTS_DIR:?local_up.sh needs CERTS_DIR: the host dir for the PKI of this stack}"
 : "${OUT_DIR:?local_up.sh needs OUT_DIR: the host dir for the rendered gateway config}"
 export COMPOSE_PROJECT_NAME CERTS_DIR
+if [ -n "${CROSSCODEX_INGESTION_SOURCE:-}" ] && [ -z "${INGESTION_OVERLAYS:-}" ]; then
+	echo "local_up.sh: CROSSCODEX_INGESTION_SOURCE is set but no ingestion overlay is loaded, so it would be ignored. Add INGESTION=1 (or INGESTION=rustfs) to run ingestion built from it, or unset CROSSCODEX_INGESTION_SOURCE." >&2
+	exit 1
+fi
 mkdir -p "${OUT_DIR}"
 
 # Shared with the deploy:*:down tasks so every step acts on the same podman
@@ -63,7 +72,9 @@ export LLM_GATEWAY PRAXIS_MODELS_ENDPOINT
 #   - Any other OpenAI-compatible server (llama.cpp, vLLM, ...): OPENAI_COMPAT_HOST,
 #     OPENAI_COMPAT_CHAT_MODEL, OPENAI_COMPAT_EMBED_MODEL.
 # The panel-1..3 aliases take OPENAI_COMPAT_PANEL_MODELS or OLLAMA_PANEL_MODELS
-# (three comma-separated names). generate-llm-gateway-config.sh reads them from
+# (three comma-separated names), the critic alias OPENAI_COMPAT_CRITIC_MODEL
+# or OLLAMA_CRITIC_MODEL (one name), and OPENAI_COMPAT_THINKING_KWARGS adjusts the
+# thinking kwargs per model. generate-llm-gateway-config.sh reads them from
 # the environment, validates them and applies the defaults.
 # The deploy:local and deploy:smoke:up tasks export these; the defaults below
 # keep a direct run offline too. Reuses the integration stack's rendered-config,
@@ -83,7 +94,7 @@ if [ -n "${OPENAI_COMPAT_HOST:-}" ]; then
 	fi
 	provider="openai-compat"
 	provider_host="${OPENAI_COMPAT_HOST}"
-	provider_chat_model="${OPENAI_COMPAT_CHAT_MODEL:-qwen3.8-flash-next}"
+	provider_chat_model="${OPENAI_COMPAT_CHAT_MODEL:-qwen4-35b-a3b}"
 	provider_embed_model="${OPENAI_COMPAT_EMBED_MODEL:-qwen3-embedding-8b}"
 	litellm_template="${ROOT_DIR}/deploy/litellm/config.openai-compat.yaml.tmpl"
 else
@@ -199,6 +210,9 @@ bash "${ROOT_DIR}/scripts/generate-llm-gateway-config.sh" all \
 
 if [ -n "${INGESTION_OVERLAYS:-}" ]; then
 	COMPOSE_OVERLAY="${COMPOSE_OVERLAY} ${INGESTION_OVERLAYS}"
+	if [ -n "${CROSSCODEX_INGESTION_SOURCE:-}" ]; then
+		COMPOSE_OVERLAY="${COMPOSE_OVERLAY} ${ROOT_DIR}/deploy/compose.ingestion-source.yaml"
+	fi
 fi
 if [ -n "${LOCAL_OVERLAYS:-}" ]; then
 	COMPOSE_OVERLAY="${COMPOSE_OVERLAY} ${LOCAL_OVERLAYS}"

@@ -30,11 +30,12 @@ var _ = Describe("LabelInput", func() {
 	)
 
 	// dump is a `catalog controls --json` document with one extra field, as a
-	// future CLI version might add.
+	// future CLI version might add. Like the CLI, it writes each control_id as
+	// "<catalog-id>/<control-id>".
 	dump := func(catalogID string, controls ...[3]string) string {
 		list := make([]map[string]string, len(controls))
 		for i, c := range controls {
-			list[i] = map[string]string{"control_id": c[0], "title": c[1], "statement": c[2]}
+			list[i] = map[string]string{"control_id": catalogID + "/" + c[0], "title": c[1], "statement": c[2]}
 		}
 		raw, err := json.Marshal(map[string]any{"catalog_id": catalogID, "controls": list, "future_field": 1})
 		Expect(err).NotTo(HaveOccurred())
@@ -128,7 +129,10 @@ var _ = Describe("LabelInput", func() {
 		Entry("a dump with no catalog_id", "controls-target.json",
 			dump("", [3]string{"t-1", "T", "x"}), "no catalog_id"),
 		Entry("a dump with a repeated control_id", "controls-source.json",
-			dump("cat-src", [3]string{"s-1", "A", "x"}, [3]string{"s-1", "B", "y"}), `repeats control_id "s-1"`),
+			dump("cat-src", [3]string{"s-1", "A", "x"}, [3]string{"s-1", "B", "y"}), `repeats control_id "cat-src/s-1"`),
+		Entry("a dump whose control is not under its catalog_id", "controls-source.json",
+			`{"catalog_id":"cat-src","controls":[{"control_id":"s-1","title":"A","statement":"x"}]}`,
+			`control_id "s-1" is not "cat-src/" followed by a control ID`),
 		Entry("a dump that is not JSON", "controls-source.json", "not json", "decoding"),
 		Entry("a candidates file with no job_id", "candidates.json", `{"candidates":[]}`, "no job_id"),
 	)

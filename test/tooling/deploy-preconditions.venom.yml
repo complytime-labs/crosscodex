@@ -1,4 +1,4 @@
-name: deploy tasks without deploy/.env fail once with an actionable message
+name: deploy tasks refuse a missing or unedited deploy/.env with an actionable message
 
 vars:
   root: "."
@@ -41,3 +41,50 @@ testcases:
           - result.systemout ShouldNotContainSubstring exit=0
           - result.systemout ShouldContainSubstring actionable=yes
           - result.systemout ShouldContainSubstring traceback=no
+
+  # deploy-ingestion.sh runs the real deploy:up against stub podman, compose,
+  # go and curl; "compose: ... up" in its output means the stack would start.
+  - name: deploy:up refuses an unedited copy of deploy/.env.example, names the placeholders and starts nothing
+    steps:
+      - type: exec
+        script: ENV_PLACEHOLDERS=1 bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:up
+        assertions:
+          - result.systemout ShouldNotContainSubstring task_exit=0
+          - "result.systemout ShouldContainSubstring \"change-me placeholder from deploy/.env.example in: POSTGRES_PASSWORD APP_USER_PASSWORD GRAPH_USER_PASSWORD\""
+          - result.systemout ShouldContainSubstring "openssl rand -hex 24"
+          - result.systemout ShouldContainSubstring "anyone could log in"
+          - result.systemout ShouldNotContainSubstring " up -d"
+          - result.systemout ShouldContainSubstring env_unchanged=yes
+
+  - name: deploy:up refuses an uncommented role DSN that still carries the change-me password
+    steps:
+      - type: exec
+        script: |
+          # The example's own commented-out line, uncommented as is.
+          dsn=$(sed -n 's/^# \(CROSSCODEX_DATABASE_TENANT_ADMIN_DSN=.*change-me.*\)/\1/p' {{.root}}/deploy/.env.example)
+          [ -n "$dsn" ] || { echo "deploy/.env.example has no commented tenant_admin DSN with change-me"; exit 1; }
+          ENV_EXTRA="$dsn" bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:up
+        assertions:
+          - result.systemout ShouldNotContainSubstring task_exit=0
+          - "result.systemout ShouldContainSubstring \"change-me placeholder from deploy/.env.example in: CROSSCODEX_DATABASE_TENANT_ADMIN_DSN\""
+          - result.systemout ShouldNotContainSubstring POSTGRES_PASSWORD
+          - result.systemout ShouldNotContainSubstring " up -d"
+          - result.systemout ShouldContainSubstring env_unchanged=yes
+
+  - name: deploy:up starts the stack once the placeholders are replaced
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:up
+        assertions:
+          - result.systemout ShouldContainSubstring task_exit=0
+          - "result.systemout ShouldContainSubstring \"compose: -f ROOT/deploy/compose.yaml -f ROOT/deploy/compose.gateway-litellm.yaml up -d\""
+
+  - name: deploy:up names a database password that is not URL-safe and starts nothing
+    steps:
+      - type: exec
+        script: ENV_EXTRA='APP_USER_PASSWORD=has@sign' bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:up
+        assertions:
+          - result.systemout ShouldNotContainSubstring task_exit=0
+          - "result.systemout ShouldContainSubstring \"not URL-safe: APP_USER_PASSWORD. Generate each with: openssl rand -hex 24\""
+          - result.systemout ShouldNotContainSubstring " up -d"
+          - result.systemout ShouldContainSubstring env_unchanged=yes

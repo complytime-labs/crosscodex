@@ -30,7 +30,9 @@ service PipelineService {
   // Retry failed job
   rpc RetryJob(RetryJobRequest) returns (RetryJobResponse);
 
-  // Get job execution trace
+  // Get job execution trace.
+  // NOT IMPLEMENTED: answers UNIMPLEMENTED. Read progress with GetJob;
+  // traces are in the OpenTelemetry backend.
   rpc GetJobTrace(GetJobTraceRequest) returns (GetJobTraceResponse);
 
   // Get the record a stage would be stored with if it ran now: its prompt
@@ -307,6 +309,58 @@ message StageProgress {
   // it says nothing about the other work but that it ran. Unset when the
   // stage has not been seen waiting.
   google.protobuf.Timestamp last_waiting_at = 8;
+  // Why tasks_failed failed: one entry per (reason, model) that has failed
+  // tasks. The counts sum to tasks_failed; empty when no task failed, or
+  // when failures_unavailable is set. Ordered by count descending, then
+  // reason, then model (byte order), so the order is the same on every read.
+  // Starts over with the counts when the stage runs again.
+  repeated StageFailure failures = 9;
+  // True when the daemon could not read the stage's stored failure
+  // breakdown (written by an older daemon, or changed outside crosscodexd;
+  // the daemon logs why). failures is then empty, which must not be read as
+  // "no task failed": tasks_failed is still the authoritative count.
+  bool failures_unavailable = 10;
+}
+
+// StageFailure counts a stage's tasks that failed for one reason on one
+// model, after their retries. What that means for the results depends on
+// the stage's status. A stage that completed with failed tasks aggregated
+// the others: a panel stage judged the failed tasks' pairs or controls on
+// the other votes (or skipped them past its max_error_rate), classify left
+// their controls unclassified, embedding left them without that model's
+// vector. A stage that failed or was cancelled produced no results at all;
+// the job's error says why. A stage stops when any task's answer was
+// truncated (output_truncated), when every task failed, or when its tasks
+// kept failing with no success for analysis.engine.success_timeout.
+message StageFailure {
+  // Why the tasks failed. A closed set; a client should show an unknown
+  // value as is, since later releases may add members:
+  //   "timeout": the call timed out: no answer within the LLM request
+  //     timeout (llm.timeout), or the gateway or provider timed out.
+  //   "output_truncated": the model gave no answer within the stage's
+  //     max_tokens.
+  //   "rate_limited": the provider rate-limited the call past every retry.
+  //   "invalid_payload": the worker refused the task's payload.
+  //   "audit_failed": the call completed but its audit record was not stored.
+  //   "tenant_mismatch": the worker refused a task routed under another
+  //     tenant.
+  //   "llm_error": the LLM call failed for another reason (a refused
+  //     connection, an HTTP error from the gateway or provider, an unusable
+  //     response).
+  //   "invalid_result": a worker's result could not be read.
+  //   "redispatch_failed": a retry or re-send of the task could not be sent.
+  //   "other": any other worker error (the daemon log has the worker's
+  //     error_category).
+  string reason = 1;
+  // The model the tasks were sent to, as crosscodex names it: the gateway
+  // alias from the analyzer's configuration (for example "panel-2"), not the
+  // upstream model the gateway resolved it to. Empty when the task named no
+  // model and went to the default one (llm.default_model, or
+  // llm.embedding_model for embedding). At most 256 bytes; treat it as
+  // untrusted text when displaying it.
+  string model = 2;
+  // Tasks that failed with this reason on this model; at least 1.
+  int32 count = 3;
 }
 
 // PanelProvenance is what the panel diversity check found for one panel

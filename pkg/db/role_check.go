@@ -170,6 +170,7 @@ var baselineColumns = []struct{ table, column string }{
 	{"edge_finding_decisions", "decision_id"},
 	{"edge_cleaning_runs", "plan_token"},
 	{"job_stage_progress", "last_waiting_at"},
+	{"job_stage_progress", "failures"},
 }
 
 // baselineFunctionColumns are result columns of set-returning functions

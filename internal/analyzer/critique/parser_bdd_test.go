@@ -23,6 +23,9 @@ var _ = Describe("ParseCritique", func() {
 		Entry("lowercase keys and value", "verdict: reject\nreason: no shared obligation", critique.VerdictReject, "no shared obligation"),
 		Entry("padded value and CRLF line endings", "VERDICT:  Uphold \r\nREASON: same duty\r\n", critique.VerdictUphold, "same duty"),
 		Entry("a repeated identical VERDICT line", "VERDICT: REJECT\nVERDICT: reject\nREASON: r", critique.VerdictReject, "r"),
+		Entry("REASON before VERDICT, the default prompt's order: UPHOLD", "REASON: The target performs the source's review.\nVERDICT: UPHOLD", critique.VerdictUphold, "The target performs the source's review."),
+		Entry("REASON before VERDICT, the default prompt's order: REJECT", "REASON: The target only documents it.\nVERDICT: REJECT\n", critique.VerdictReject, "The target only documents it."),
+		Entry("REASON before VERDICT after leading text", "The pair is checked below.\n\nREASON: no shared obligation\nVERDICT: reject", critique.VerdictReject, "no shared obligation"),
 	)
 
 	DescribeTable("treats anything else as an invalid vote",

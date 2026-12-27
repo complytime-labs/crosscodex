@@ -214,7 +214,7 @@ type CollectionHandle struct {
 	// by a test Collector, which then re-sends no lost task.
 	retryCounts      map[string]int
 	taskMap          map[string]*analyzer.Task
-	redispatchFailed func(t *analyzer.Task, err error)
+	redispatchFailed func(ctx context.Context, t *analyzer.Task, err error)
 	// resent is set when AwaitResults re-sent a task as lost: a copy may
 	// still wait in a worker queue after the collection completes, so the
 	// collection is abandoned even then. Only AwaitResults reads and writes it.

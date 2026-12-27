@@ -1,0 +1,74 @@
+name: deploy:up runs the locally built images by default and published ones only when asked
+
+# deploy-ingestion.sh runs the real deploy:up against stub podman and compose:
+# "podman: build ..." is an image build, "podman: run ..." the certs-volume
+# helper, and "compose_images:" the image settings compose received for `up`.
+
+vars:
+  root: "."
+
+testcases:
+  - name: By default deploy:up builds every image here as latest and compose runs them unprefixed
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:up
+        assertions:
+          - result.systemout ShouldContainSubstring task_exit=0
+          - result.systemout ShouldContainSubstring "-t crosscodexd:latest"
+          - result.systemout ShouldContainSubstring "-t crosscodex-cli:latest"
+          - result.systemout ShouldContainSubstring "-t crosscodex-db:latest"
+          - result.systemout ShouldContainSubstring "-t crosscodex-litellm-tls:latest"
+          - result.systemout ShouldContainSubstring "--entrypoint sh crosscodex-db:latest"
+          - "result.systemout ShouldContainSubstring \"compose_images: prefix= tag=latest\""
+
+  - name: With CROSSCODEX_IMAGE_PREFIX and TAG deploy:up builds nothing and compose runs the published release
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:up CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/ TAG=v0.0.1
+        assertions:
+          - result.systemout ShouldContainSubstring task_exit=0
+          - "result.systemout ShouldNotContainSubstring \"podman: build\""
+          - result.systemout ShouldContainSubstring "--entrypoint sh ghcr.io/complytime-labs/crosscodex-db:v0.0.1"
+          - "result.systemout ShouldContainSubstring \"compose_images: prefix=ghcr.io/complytime-labs/ tag=v0.0.1\""
+
+  - name: deploy:up reads CROSSCODEX_IMAGE_PREFIX and TAG from deploy/.env, as compose does
+    steps:
+      - type: exec
+        script: |
+          ENV_EXTRA="$(printf 'CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/\nTAG=v0.0.1')" \
+            bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:up
+        assertions:
+          - result.systemout ShouldContainSubstring task_exit=0
+          - "result.systemout ShouldNotContainSubstring \"podman: build\""
+          - "result.systemout ShouldContainSubstring \"compose_images: prefix=ghcr.io/complytime-labs/ tag=v0.0.1\""
+
+  - name: deploy:up refuses published images without a release TAG before building or starting anything
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:up CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/
+        assertions:
+          - result.systemout ShouldNotContainSubstring task_exit=0
+          - result.systemout ShouldContainSubstring "releases publish only version tags. Set TAG to the release to run, such as TAG=v0.0.1."
+          - result.systemout ShouldNotContainSubstring "podman:"
+          - result.systemout ShouldNotContainSubstring "compose:"
+          - result.systemout ShouldContainSubstring env_unchanged=yes
+
+  - name: deploy:up refuses a CROSSCODEX_IMAGE_PREFIX without the trailing slash before building or starting anything
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:up CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs TAG=v0.0.1
+        assertions:
+          - result.systemout ShouldNotContainSubstring task_exit=0
+          - result.systemout ShouldContainSubstring "CROSSCODEX_IMAGE_PREFIX is"
+          - result.systemout ShouldContainSubstring "a lowercase registry path ending in"
+          - result.systemout ShouldNotContainSubstring "podman:"
+          - result.systemout ShouldNotContainSubstring "compose:"
+
+  - name: deploy:build refuses a TAG that is not an image tag before building anything
+    steps:
+      - type: exec
+        script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:build 'TAG=v1;id'
+        assertions:
+          - result.systemout ShouldNotContainSubstring task_exit=0
+          - result.systemout ShouldContainSubstring "which is not an image tag"
+          - result.systemout ShouldNotContainSubstring "podman:"

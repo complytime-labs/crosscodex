@@ -75,16 +75,17 @@ lists the 107 controls and enhancements of families IA and PM from NIST's baseli
 The converter places the ID of IA-2(6) outside the ID column, so the mapping cannot read that row. The import
 carries the other 106 IDs, lists the row with the cause `unreadable`, and has the content-loss verdict `reported`.
 
-### Expectations that follow the ingestion pin
+### Expectations that follow the ingestion version
 
-The dropped entries, causes and content-loss verdict the suite expects describe the ingestion commit pinned in
-`deploy/compose.ingestion.yaml` and must be rechecked when that pin changes. At the current pin,
-`ad0090896f4b6d1a0ac801081cc8c5fa8487e1f9` (schema 1.8), the `nist-sp800-53b-pdf` mapping reads all 54 oracle IDs
+The dropped entries, causes and content-loss verdict the suite expects describe one ingestion build and must be
+rechecked when the ingestion the suite runs changes (the release `deploy/compose.ingestion.yaml` names, or
+`CROSSCODEX_INGESTION_SOURCE`). They were last checked against ingestion commit
+`ad0090896f4b6d1a0ac801081cc8c5fa8487e1f9` (schema 1.8). There the `nist-sp800-53b-pdf` mapping reads all 54 oracle IDs
 of the SP 800-53B excerpt. What it leaves out is three `furniture` entries (cause `page_furniture`) and one `row`
 entry (cause `rejoin_header`): a second header row on page 1, which holds no control. Both causes are routine, so
 the import's content-loss verdict is `not_reported`. The loss excerpt above leaves out the same kinds of entry (four `furniture`, one `rejoin_header` row) and one
 `unreadable` row, IA-2(6).
 
-Up to pin `ad7b65f463207459a6a4b0baa1b118eafe2972d2` the mapping dropped the PM-1 to PM-27 table whole, and a
+Up to ingestion commit `ad7b65f463207459a6a4b0baa1b118eafe2972d2` the mapping dropped the PM-1 to PM-27 table whole, and a
 `nist-sp800-53b-mapping-excerpt.lost-ids.json` file here listed its 31 IDs. That file is removed. The captured
-output of that pin, with the dropped table, stays in `internal/catalog/testdata/ingestion/` for the unit specs.
+output of that commit, with the dropped table, stays in `internal/catalog/testdata/ingestion/` for the unit specs.

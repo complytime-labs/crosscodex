@@ -232,7 +232,7 @@ var _ = Describe("RenderPrompt", func() {
 				GenerateWork(ctx, &pb.Control{}, analyzer.AnalyzerConfig{Parameters: jobParams()}))
 			Expect(resp.Msg.GetMessages()[0].GetContent()).To(Equal(want[0].GetContent()))
 			Expect(resp.Msg.GetMessages()[1].GetContent()).To(Equal(want[1].GetContent()))
-			Expect(resp.Msg.GetMessages()[1].GetContent()).To(ContainSubstring("SUBSET_OF"))
+			Expect(resp.Msg.GetMessages()[1].GetContent()).To(ContainSubstring("CLAIM UNDER REVIEW: a relationship between the two requirements"))
 			Expect(resp.Msg.GetMessages()[1].GetContent()).NotTo(ContainSubstring("Both define </justification>"))
 		})
 

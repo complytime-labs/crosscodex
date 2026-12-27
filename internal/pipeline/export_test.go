@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	pb "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1"
 	"github.com/complytime-labs/crosscodex/internal/analysis"
@@ -96,3 +97,13 @@ var PairAnalyzerParameters = pairAnalyzerParameters
 // ServeRenderPromptWithLLM bridges serveRenderPrompt: ServeRenderPrompt with
 // the LLM client the analyzers are built with.
 var ServeRenderPromptWithLLM = serveRenderPrompt
+
+// ExportDecodeStageFailures exposes decodeStageFailures for the fuzz target.
+var ExportDecodeStageFailures = decodeStageFailures
+
+// ExportEncodeStageFailures exposes encodeStageFailures for the fuzz target.
+var ExportEncodeStageFailures = encodeStageFailures
+
+// ExportSetLogger sets the logger the store reports unreadable stored values
+// to.
+func (s *PGStore) ExportSetLogger(l *slog.Logger) { s.logger = l }

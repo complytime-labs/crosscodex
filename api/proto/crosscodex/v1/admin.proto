@@ -12,21 +12,31 @@ option go_package = "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex
 // AdminService provides system administration.
 //
 // SECURITY: Admin-only endpoints, enforced by gateway RBAC
+//
+// IMPLEMENTED: only the retention and legal-hold RPCs (ApplyRetentionPolicy,
+// GetRetentionStats, ScanRetention, CreateHold, ReleaseHold, ListHolds). Every
+// other RPC below is declared but not implemented: it answers UNIMPLEMENTED.
+// Tenants and reviewers are managed on the host with `crosscodexd admin
+// tenant` and `crosscodexd admin identity`, health is the gateway's
+// GatewayService.Health, and certificates come from the deploy tooling.
 service AdminService {
-  // Tenant management
+  // Tenant management. NOT IMPLEMENTED: all five RPCs answer UNIMPLEMENTED;
+  // use `crosscodexd admin tenant` on the host.
   rpc CreateTenant(CreateTenantRequest) returns (CreateTenantResponse);
   rpc GetTenant(GetTenantRequest) returns (GetTenantResponse);
   rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse);
   rpc UpdateTenant(UpdateTenantRequest) returns (UpdateTenantResponse);
   rpc DeleteTenant(DeleteTenantRequest) returns (DeleteTenantResponse);
 
-  // Health checks
+  // Health checks. NOT IMPLEMENTED: answers UNIMPLEMENTED; use
+  // GatewayService.Health.
   rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
-  // Get service status
+  // Get service status. NOT IMPLEMENTED: answers UNIMPLEMENTED.
   rpc GetServiceStatus(GetServiceStatusRequest)
       returns (GetServiceStatusResponse);
 
-  // PKI management (for mTLS)
+  // PKI management (for mTLS). NOT IMPLEMENTED: all three RPCs answer
+  // UNIMPLEMENTED; certificates come from the deploy tooling.
   // Issue certificate
   rpc IssueCertificate(IssueCertificateRequest)
       returns (IssueCertificateResponse);

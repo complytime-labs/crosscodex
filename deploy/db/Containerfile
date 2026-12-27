@@ -6,7 +6,7 @@
 # TLS: The image bundles pg_hba.conf requiring client certificates for TCP
 # connections. SSL certs are mounted at runtime from .test-output/certs/.
 
-FROM docker.io/apache/age:release_PG16_1.5.0
+FROM docker.io/apache/age:release_PG16_1.5.0@sha256:1a11a7035ca1585ebc56e649f9a000c49178ef250041ac7e6d69b23c0c58e678
 
 USER 0
 

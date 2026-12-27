@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -325,6 +328,13 @@ var _ = Describe("NATSCollector", func() {
 				Expect(redispatches).To(BeZero())
 				Expect(taskErr).To(MatchError(llmclient.ErrAuditFailed))
 				Expect(taskErr.Error()).To(ContainSubstring("task_audit_failed"))
+			})
+
+			It("redispatches a failed LLM call, as any unclassified failure, up to max_retries", func() {
+				redispatches, taskErr := collectWith(collector, false, 1, natsbus.ResultErrorLLMError, natsbus.ResultErrorLLMError)
+				Expect(redispatches).To(Equal(1))
+				Expect(taskErr).To(MatchError(analysis.ErrRetryExhausted))
+				Expect(taskErr).To(MatchError(analysis.ErrTaskFailed))
 			})
 
 			It("does not echo an unknown error code back", func() {
@@ -854,12 +864,172 @@ var _ = Describe("NATSCollector", func() {
 			Expect(observer.snapshot()).To(Equal(want))
 		},
 		Entry("a success", nil, []string{""}, observedProgress{succeeded: 1, results: 1}),
-		Entry("a retry, then a success", nil, []string{"worker error", ""}, observedProgress{succeeded: 1, retried: 1, results: 2}),
+		Entry("a retry, then a success, recording no failure", nil, []string{"worker error", ""}, observedProgress{succeeded: 1, retried: 1, results: 2}),
 		Entry("a retry, then a failure with retries exhausted", nil, []string{"worker error", "worker error"},
-			observedProgress{failed: 1, retried: 1, results: 2}),
+			observedProgress{failures: map[analysis.FailureKey]int{{Reason: analysis.FailureOther}: 1}, retried: 1, results: 2}),
 		Entry("a retry whose redispatch fails", errors.New("bus down"), []string{"worker error"},
-			observedProgress{failed: 1, retried: 1, results: 1}),
+			observedProgress{failures: map[analysis.FailureKey]int{{Reason: analysis.FailureRedispatchFailed}: 1}, retried: 1, results: 1}),
 	)
+
+	Describe("the reason and model of a task's final failure", func() {
+		// failOnce collects one task, sent to model under a task ID that
+		// names another model, whose worker answers with each of results in
+		// turn (an X-Error code, or a raw body when the code is ""), and
+		// returns what the observer recorded. Each retry waits for the
+		// collector's redispatch first.
+		var (
+			observer *recordingObserver
+			tp       *telemetrytest.TestProvider
+		)
+		BeforeEach(func() {
+			observer = &recordingObserver{}
+			var err error
+			tp, err = telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+			collector = analysis.NewNATSCollector(fakeNATS, analysis.WithCollectorTelemetry(tp.TracerProvider(), tp.MeterProvider()))
+		})
+		const taskID = "requires-AC-2--AC-3-panel-3-s0"
+		collect := func(tasks []analyzer.Task, maxRetries int, codes ...string) {
+			req := analysis.CollectRequest{
+				TaskType:       natsbus.TaskRequires,
+				JobID:          "job-1",
+				ExpectedIDs:    []string{taskID},
+				Tasks:          tasks,
+				Timeout:        5 * time.Second,
+				StageTimeout:   time.Hour,
+				SuccessTimeout: time.Hour,
+				MaxRetries:     maxRetries,
+				Backoff:        time.Millisecond,
+				Dispatcher:     fakeDisp,
+				Progress:       observer,
+			}
+			handle, err := collector.PrepareCollect(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			go func() {
+				defer GinkgoRecover()
+				for i, code := range codes {
+					if i > 0 {
+						Eventually(fakeDisp.recordedRedispatches).Should(HaveLen(i))
+					}
+					deliverResult(fakeNATS, taskID, nil, code)
+				}
+			}()
+			results, err := collector.AwaitResults(ctx, handle)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results).To(HaveLen(1))
+		}
+		taskFor := func(model string) []analyzer.Task {
+			payload, err := structpb.NewStruct(map[string]any{"model": model, "source_control_id": "AC-2"})
+			Expect(err).NotTo(HaveOccurred())
+			return []analyzer.Task{{TaskID: taskID, TaskType: "requires", Payload: payload}}
+		}
+		// failedByAttrs sums analysis.tasks.failed by its reason and model
+		// attributes.
+		failedByAttrs := func() map[analysis.FailureKey]int64 {
+			m := telemetrytest.FindMetric(tp.GetMetrics(), "analysis.tasks.failed")
+			Expect(m).NotTo(BeNil())
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			Expect(ok).To(BeTrue())
+			out := map[analysis.FailureKey]int64{}
+			for _, dp := range sum.DataPoints {
+				reason, ok := dp.Attributes.Value(attribute.Key("reason"))
+				Expect(ok).To(BeTrue(), "every failure carries a reason attribute")
+				model, ok := dp.Attributes.Value(attribute.Key("model"))
+				Expect(ok).To(BeTrue(), "every failure carries a model attribute")
+				out[analysis.FailureKey{Reason: analysis.FailureReason(reason.AsString()), Model: model.AsString()}] += dp.Value
+			}
+			return out
+		}
+
+		DescribeTable("names the worker's code when it is a known one, and other for anything else, for the model in the task's payload",
+			func(code string, want analysis.FailureReason) {
+				collect(taskFor("panel-2"), 0, code)
+				key := analysis.FailureKey{Reason: want, Model: "panel-2"}
+				Expect(observer.snapshot().failures).To(Equal(map[analysis.FailureKey]int{key: 1}))
+				Expect(failedByAttrs()).To(Equal(map[analysis.FailureKey]int64{key: 1}))
+			},
+			Entry("a timeout", natsbus.ResultErrorTimeout, analysis.FailureTimeout),
+			Entry("a truncated answer", natsbus.ResultErrorOutputTruncated, analysis.FailureOutputTruncated),
+			Entry("a rate limit", natsbus.ResultErrorRateLimited, analysis.FailureRateLimited),
+			Entry("an invalid payload", natsbus.ResultErrorInvalidPayload, analysis.FailureInvalidPayload),
+			Entry("an unstored audit record", natsbus.ResultErrorAuditFailed, analysis.FailureAuditFailed),
+			Entry("a tenant mismatch", natsbus.ResultErrorTenantMismatch, analysis.FailureTenantMismatch),
+			Entry("a failed LLM call", natsbus.ResultErrorLLMError, analysis.FailureLLMError),
+			Entry("a failed LLM call, spelled as the worker sends it", "llm_error", analysis.FailureLLMError),
+			Entry("the worker's tenant_config_error", "tenant_config_error", analysis.FailureOther),
+			Entry("the worker's unknown", "unknown", analysis.FailureOther),
+			Entry("the worker's invalid_message", "invalid_message", analysis.FailureOther),
+			Entry("the worker's unsupported_task_type", "unsupported_task_type", analysis.FailureOther),
+			Entry("a code spelled with other case", "TIMEOUT", analysis.FailureOther),
+			Entry("a member of the reason set no worker sends", string(analysis.FailureRedispatchFailed), analysis.FailureOther),
+			Entry("a long code", strings.Repeat("timeout", 1000), analysis.FailureOther),
+			Entry("a code with control characters", "timeout\x1b[2J\nrate_limited", analysis.FailureOther),
+			Entry("another tenant's ID", "tenant-b", analysis.FailureOther),
+		)
+
+		It("takes the model from the task's payload, never from its ID", func() {
+			collect(taskFor("panel-2"), 0, natsbus.ResultErrorTimeout)
+			Expect(observer.snapshot().failures).To(HaveKey(analysis.FailureKey{Reason: analysis.FailureTimeout, Model: "panel-2"}))
+		})
+
+		It("records an empty model for a task whose payload names none, which the worker sends to its default model", func() {
+			collect([]analyzer.Task{{TaskID: taskID, TaskType: "classify", Payload: &structpb.Struct{}}}, 0, natsbus.ResultErrorTimeout)
+			Expect(observer.snapshot().failures).To(Equal(map[analysis.FailureKey]int{{Reason: analysis.FailureTimeout}: 1}))
+		})
+
+		It("bounds the model at MaxFailureModelBytes of valid UTF-8 without NUL bytes", func() {
+			long := "\x00bad\xff" + strings.Repeat("é", analysis.MaxFailureModelBytes)
+			// Built directly: structpb.NewStruct refuses invalid UTF-8.
+			payload := &structpb.Struct{Fields: map[string]*structpb.Value{"model": structpb.NewStringValue(long)}}
+			collect([]analyzer.Task{{TaskID: taskID, TaskType: "requires", Payload: payload}}, 0, natsbus.ResultErrorTimeout)
+			failures := observer.snapshot().failures
+			Expect(failures).To(HaveLen(1))
+			for key := range failures {
+				Expect(len(key.Model)).To(BeNumerically("<=", analysis.MaxFailureModelBytes))
+				Expect(utf8.ValidString(key.Model)).To(BeTrue())
+				Expect(key.Model).NotTo(ContainSubstring("\x00"))
+				Expect(key.Model).To(HavePrefix("bad\uFFFDé"))
+			}
+		})
+
+		It("counts a task retried and then failed once, with its final reason", func() {
+			collect(taskFor("panel-2"), 2, natsbus.ResultErrorRateLimited, natsbus.ResultErrorOutputTruncated)
+			got := observer.snapshot()
+			Expect(got.retried).To(Equal(1))
+			Expect(got.failures).To(Equal(map[analysis.FailureKey]int{{Reason: analysis.FailureOutputTruncated, Model: "panel-2"}: 1}))
+		})
+
+		It("names an unreadable result body invalid_result", func() {
+			handle, err := collector.PrepareCollect(ctx, analysis.CollectRequest{
+				TaskType: natsbus.TaskRequires, JobID: "job-1", ExpectedIDs: []string{taskID}, Tasks: taskFor("panel-2"),
+				Timeout: 5 * time.Second, StageTimeout: time.Hour, SuccessTimeout: time.Hour,
+				Dispatcher: fakeDisp, Progress: observer,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			subs := fakeNATS.Subscriptions()
+			Expect(fakeNATS.Deliver(&natsbus.Message{Subject: subs[0].Subject, Data: []byte{0xff, 0xff, 0xff},
+				Headers: map[string][]string{analysis.ExportHeaderTaskID: {taskID}}})).To(Succeed())
+			_, err = collector.AwaitResults(ctx, handle)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(observer.snapshot().failures).To(Equal(map[analysis.FailureKey]int{{Reason: analysis.FailureInvalidResult, Model: "panel-2"}: 1}))
+		})
+
+		It("names a task whose retry could not be published redispatch_failed, for its model", func() {
+			fakeDisp.redispatchFn = func(context.Context, analyzer.Task, natsbus.TaskType, string, int) error {
+				return errors.New("bus down")
+			}
+			collect(taskFor("panel-2"), 1, natsbus.ResultErrorRateLimited)
+			key := analysis.FailureKey{Reason: analysis.FailureRedispatchFailed, Model: "panel-2"}
+			Expect(observer.snapshot().failures).To(Equal(map[analysis.FailureKey]int{key: 1}))
+			Expect(failedByAttrs()).To(Equal(map[analysis.FailureKey]int64{key: 1}))
+		})
+
+		It("names a task that cannot be retried because the collection lacks it redispatch_failed, with no model", func() {
+			collect(nil, 1, natsbus.ResultErrorRateLimited)
+			Expect(observer.snapshot().failures).To(Equal(map[analysis.FailureKey]int{{Reason: analysis.FailureRedispatchFailed}: 1}))
+		})
+	})
 
 	It("reports every worker result on its subject and every worker progress tick, its own or another's, to the observer", func() {
 		observer := &recordingObserver{}
@@ -893,8 +1063,12 @@ var _ = Describe("NATSCollector", func() {
 	})
 })
 
-// observedProgress counts the calls a recordingObserver received.
-type observedProgress struct{ succeeded, failed, retried, results, ticks int }
+// observedProgress counts the calls a recordingObserver received; failures
+// counts TaskFailed calls by their reason and model, nil when there was none.
+type observedProgress struct {
+	succeeded, retried, results, ticks int
+	failures                           map[analysis.FailureKey]int
+}
 
 // recordingObserver is an analysis.ProgressObserver that counts its calls.
 type recordingObserver struct {
@@ -903,15 +1077,27 @@ type recordingObserver struct {
 }
 
 func (o *recordingObserver) TaskSucceeded() { o.mu.Lock(); o.got.succeeded++; o.mu.Unlock() }
-func (o *recordingObserver) TaskFailed()    { o.mu.Lock(); o.got.failed++; o.mu.Unlock() }
 func (o *recordingObserver) TaskRetried()   { o.mu.Lock(); o.got.retried++; o.mu.Unlock() }
 func (o *recordingObserver) WorkerResult()  { o.mu.Lock(); o.got.results++; o.mu.Unlock() }
 func (o *recordingObserver) WorkerTick()    { o.mu.Lock(); o.got.ticks++; o.mu.Unlock() }
 
+func (o *recordingObserver) TaskFailed(reason analysis.FailureReason, model string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.got.failures == nil {
+		o.got.failures = map[analysis.FailureKey]int{}
+	}
+	o.got.failures[analysis.FailureKey{Reason: reason, Model: model}]++
+}
+
 func (o *recordingObserver) snapshot() observedProgress {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.got
+	got := o.got
+	if o.got.failures != nil {
+		got.failures = maps.Clone(o.got.failures)
+	}
+	return got
 }
 
 var _ = DescribeTable("a stage event names its error with the collector's fixed category",

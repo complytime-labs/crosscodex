@@ -153,7 +153,7 @@ var _ = Describe("AdaptIngestionOutput", func() {
 			catalog.ErrUnsupportedSchema, `schema_version "2.0" has major 2, but this server reads major 1`),
 		Entry("an unsupported major says to re-run conversion",
 			ingestionDoc("2.0", heading("e-1", 1, nil, "Scope")),
-			catalog.ErrUnsupportedSchema, "re-run conversion with a matching ingestion version"),
+			catalog.ErrUnsupportedSchema, "schema 1.4 or later within major 1"),
 		Entry("a schema_version that is not MAJOR.MINOR",
 			ingestionDoc("v1", heading("e-1", 1, nil, "Scope")),
 			catalog.ErrUnsupportedSchema, "is not MAJOR.MINOR"),

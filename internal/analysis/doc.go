@@ -49,11 +49,21 @@
 // Only the queue order changes: the collection expects the same tasks, and
 // results are collected in arrival order as before.
 //
-// Two orders are not grouped. Retries are redispatched one at a time by the
-// Collector, after a backoff, as each failure arrives, so there is no batch
-// to order. Stages at the same DAG level run concurrently and share the
-// worker queue, so their tasks still interleave; each stage's own tasks are
-// grouped, but the queue as a whole is not.
+// Retries are not grouped: the Collector redispatches them one at a time,
+// after a backoff, as each failure arrives, so there is no batch to order.
+//
+// Stages at the same DAG level (relationship and requires both follow
+// embedding, say) share the worker queue. With
+// analysis.engine.sequential_stages (the default) the Engine runs them one
+// after another, in the level's alphabetical order (analyzer.DAG.Levels),
+// each to the end of its collection, so the queue holds one stage's model
+// batches at a time and a server that holds one large model at a time keeps
+// one model loaded per batch. A failed stage does not stop the next; a
+// cancelled job skips the stages not yet started. With it off they run
+// concurrently and their tasks interleave: each stage's own tasks are
+// grouped, but the queue as a whole is not, which suits a server that can
+// hold every stage's models at once. Either way, other jobs' tasks take
+// turns in the same queue.
 //
 // Grouping changes one stage outcome, deliberately. A panel model that fails
 // every call now returns its failures back to back, with no success from the
@@ -72,6 +82,17 @@
 // failure (marks stage failed, skips dependents), and partial results
 // (aggregates successes, flags incomplete). See ErrTaskTimeout,
 // ErrRetryExhausted, ErrAnalyzerFailed, ErrDependencyFailed.
+//
+// A task whose model gave no answer within max_tokens
+// (llmclient.ErrOutputTruncated) is a failed task like a timed-out one, so
+// long as no more than analysis.engine.max_truncated_rate of the stage's
+// dispatched tasks truncated: the stage aggregates the others, the failure
+// breakdown counts it as output_truncated, and the engine logs one warning
+// per stage. A model whose reasoning cannot be turned off truncates now and
+// then at random. When the share is strictly greater than the rate (with 0,
+// on any truncation), the budget or the model's reasoning is misconfigured,
+// and the stage fails with the llmclient.ErrOutputTruncated stage error and
+// its advice instead of aggregating.
 //
 // # Stall Detection
 //
@@ -119,6 +140,14 @@
 // payload (ErrTaskInvalid) and a tenant mismatch (ErrTenantMismatch) never.
 // analysis.tasks.retried counts re-sends by cause.
 //
+// A task that fails for good is reported to CollectRequest.Progress
+// (ProgressObserver.TaskFailed) and counted in analysis.tasks.failed with its
+// FailureReason, a closed set (failure.go): the worker's code when it is a
+// classified one, other for any other code, invalid_result for a result body
+// that could not be read, and redispatch_failed for a retry or re-send the
+// collector could not send. The model is the one the task's payload names,
+// never parsed from the task ID, and "" when it names none.
+//
 // Error results reset the idle timer too, and so do the ticks they cause, so
 // a stage whose every LLM call fails (the model gateway is down) would grind
 // through its tasks until the stage cap. CollectRequest.SuccessTimeout
@@ -128,8 +157,9 @@
 // arriving (the latest within Timeout), it fails with a NoSuccessError
 // (ErrNoSuccessfulResult). The engine fails the stage with a StageError of
 // that class, which the pipeline classifies as llm_unavailable, or, when the
-// last failure was a truncated answer, with the llmclient.ErrOutputTruncated
-// stage error and its advice. Every error result counts, retried or not;
+// last failure was a truncated answer and more than
+// analysis.engine.max_truncated_rate of the results received were, with the
+// llmclient.ErrOutputTruncated stage error and its advice. Every error result counts, retried or not;
 // ticks and other collections' results never reset it. A collection whose
 // own results stop, starved behind another's queue or silent, is left to
 // Timeout and StageTimeout. A failure more than Timeout after the previous

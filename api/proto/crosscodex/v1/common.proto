@@ -25,7 +25,7 @@ message AuditMetadata {
 
 // ResourceRef references entities across services.
 message ResourceRef {
-  // catalog, control, document, job, node, edge
+  // One of "catalog", "control", "document", "job", "node", "edge".
   string resource_type = 1;
   string resource_id = 2;    // UUID or qualified ID
   string resource_uri = 3;   // Optional canonical URI
@@ -69,20 +69,28 @@ message PageInfo {
   int64 total_count = 2;  // Total matching records (optional, expensive)
 }
 
-// FieldFilter for list filtering.
+// FieldFilter for list filtering. NOT IMPLEMENTED: no crosscodex service
+// applies filters. GetReviewQueue refuses a request that carries any with
+// INVALID_ARGUMENT; the other list RPCs read only ListOptions.pagination and
+// ignore them. Narrow a list with the RPC's own request fields instead.
+// The field names and operators below are the intended vocabulary, not a
+// supported one.
 message FieldFilter {
   string field = 1;    // "status", "created_at", "framework"
   string operator = 2; // "eq", "gt", "lt", "contains", "in"
   string value = 3;
 }
 
-// SortOrder for list sorting.
+// SortOrder for list sorting. NOT IMPLEMENTED: no crosscodex service sorts by
+// it. GetReviewQueue refuses a request that carries any with INVALID_ARGUMENT;
+// the other list RPCs ignore them and return their own fixed order.
 message SortOrder {
   string field = 1;
   bool descending = 2;
 }
 
-// ListOptions combines pagination, filtering, and sorting.
+// ListOptions combines pagination, filtering, and sorting. Only pagination
+// takes effect (see FieldFilter and SortOrder).
 message ListOptions {
   Pagination pagination = 1;
   repeated FieldFilter filters = 2;

@@ -36,7 +36,7 @@ services:
 
   storage:
     profiles: [storage, all]
-    image: docker.io/rustfs/rustfs:1.0.0-beta.3
+    image: docker.io/rustfs/rustfs:1.0.0-beta.3@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358
     container_name: crosscodex-test-storage
     ports:
       - "19000:9000"
@@ -53,7 +53,7 @@ services:
 
   nats:
     profiles: [nats, grpc, all]
-    image: docker.io/nats:2.11-alpine
+    image: docker.io/nats:2.11-alpine@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
     container_name: crosscodex-test-nats
     ports:
       - "14222:4222"
@@ -74,7 +74,7 @@ services:
 
   authn-proxy:
     profiles: [authn, all]
-    image: docker.io/library/nginx:1.27-alpine
+    image: docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     container_name: crosscodex-test-authn
     ports:
       - "18443:443"
@@ -142,7 +142,7 @@ services:
 
   litellm:
     profiles: [llm, all]
-    image: docker.io/litellm/litellm:1.87.1
+    image: docker.io/litellm/litellm:1.87.1@sha256:9de33287d844a164f873479a04eebe065610e131d7e3aaf010f520fb5b4cfd7b
     container_name: crosscodex-test-litellm
     ports:
       - "14000:14000"
@@ -179,7 +179,7 @@ services:
 
   jaeger:
     profiles: [telemetry, llm, llm-praxis, all]
-    image: docker.io/jaegertracing/jaeger:2.19.0
+    image: docker.io/jaegertracing/jaeger:2.19.0@sha256:ede4864215be4cd85bd8c3129a2fea6c5713c5653c7282c429dba123014bc68b
     container_name: crosscodex-test-jaeger
     ports:
       - "14317:4317" # OTLP gRPC

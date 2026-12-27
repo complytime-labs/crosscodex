@@ -104,6 +104,12 @@ filter_chains:
             upstream: openai
             target_model: gpt-5.6-terra
             paths: [/v1/chat/completions]
+          # The critique stage's single critic, reasoning left on. See the
+          # critic comment in deploy/litellm/config.yaml.
+          - model: critic
+            upstream: openai
+            target_model: gpt-5.6-terra
+            paths: [/v1/chat/completions]
           - model: embed
             upstream: openai
             target_model: text-embedding-3-small

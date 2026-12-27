@@ -844,7 +844,8 @@ func stageToProto(stage *Stage) *pb.JobStage {
 // StageProgressToProto converts a stage's stored task progress. Exported so
 // the CLI's embedded mode returns progress exactly as the daemon does.
 // The counts are read from non-negative INTEGER columns, so each fits an
-// int32.
+// int32; so does each failure count, which is at most tasks_failed. The
+// failure breakdown is ordered by count descending, then reason, then model.
 func StageProgressToProto(p StageProgress) *pb.StageProgress {
 	out := &pb.StageProgress{
 		TasksTotal:     int32(p.Total),
@@ -859,6 +860,10 @@ func StageProgressToProto(p StageProgress) *pb.StageProgress {
 	}
 	if p.LastWaitingAt != nil {
 		out.LastWaitingAt = timestamppb.New(*p.LastWaitingAt)
+	}
+	out.FailuresUnavailable = p.FailuresUnavailable
+	for _, f := range sortedStageFailures(p.Failures) {
+		out.Failures = append(out.Failures, &pb.StageFailure{Reason: f.Reason, Model: f.Model, Count: int32(f.Count)})
 	}
 	return out
 }

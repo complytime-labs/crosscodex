@@ -4,518 +4,215 @@ A Go-first, multi-service compliance mapping platform that compares compliance s
 
 CrossCodex delivers composable microservices, provider-agnostic LLM integration, and multi-tenant security with defense-in-depth.
 
+The premise: a person mapping two standards by hand gets a large share of it wrong or misses it, and no two people agree fully. CrossCodex aims to do that first pass at least as well as a careful person does, on models a team can run itself, and to prove it with a recorded measurement on every release. [Goals](#goals) gives the bars and the evidence behind them.
+
 ______________________________________________________________________
 
 > LLM WARNING: This project was written with LLM (AI) assistance.
 
 ______________________________________________________________________
 
+## Contents
+
+- [Status](#status)
+- [Goals](#goals)
+- [Quick Start](#quick-start): [prerequisites](#prerequisites), [install](#1-get-the-binaries), [local stack](#2-start-the-local-stack), [import](#5-import-a-compliance-catalog), [analysis](#7-start-an-analysis), [results](#8-read-a-jobs-mappings), [crosswalks](#9-sharing-crosswalks), [embedded mode](#embedded-mode-no-daemon)
+- [Upgrading](#upgrading)
+- [Architecture](#architecture) and [Deployment Modes](#deployment-modes)
+- [Configuration](#configuration): [resolution order](#configuration-resolution-order), [examples](#key-configuration-examples), [environment variables](#environment-variables)
+- [Development](#development): [build and test](#build-commands), [crosswalk evaluation](#evaluating-crosswalk-quality)
+- [Security & Compliance](#security--compliance): [TLS](#transport-security-tls), [roles](#roles-and-job-access), [unimplemented API methods](#unimplemented-api-methods)
+- [Storage Architecture](#storage-architecture) and [Observability](#observability)
+- [Retention, Review and Administration](#retention-review-and-administration)
+- [Uninstall](#uninstall)
+- [Documentation index](docs/README.md), [deployment guide](deploy/README.md), [contributing](CONTRIBUTING.md)
+
 ## Status
 
-CrossCodex is in early development. All foundational, domain, and service packages are implemented and tested. The CLI provides approximately 22 commands across project, catalog, run, results, prompt, version, and completion groups with daemon connectivity and embedded single-node mode. See [Development](#development) below to build from source and run tests.
+v0.0.1 is the first release. CrossCodex is pre-1.0: the CLI flags and output, the configuration keys, the Connect/gRPC API and the database schema may change in any release, and each breaking change is listed under [Upgrading](#upgrading).
 
-## Upgrading
+What works today:
 
-**`run status` shows a re-run stage's own progress.** After `run retry --from-failure` (or a daemon restart that resumed the job), a stage that ran again showed the counts of both runs added together, so `done` could exceed `total` (for example `3659/1830`). Now a stage's counts start over when it runs again and describe that run alone; `retry --from-failure` also clears the counts of the stages it resets at once. Counts already stored for a job resumed before this release stay as they were. No config change, no schema change, no API field change (the `StageProgress` comment changed).
+- Import OSCAL catalogs. With the separate [ingestion service](#document-ingestion), import PDF, HTML and DOCX documents too.
+- Run an analysis that maps one catalog's controls onto another's (classification, embeddings, candidate pairing, `relationship` and `requires` panels, critique) through an LLM gateway, then read, export and review the mappings (JSON, CSV, OSCAL mapping collection, crosswalk tables, votes, determinations, edge cleaning).
+- Run a single-host stack with mutual TLS on Podman or Docker Compose (`task deploy:local` to try it offline, `task deploy:up` for the production layout), with retention, legal holds, backups, multi-tenant isolation and signed attestations.
 
-**A lost task result no longer fails its stage.** Task results travel on core NATS, which delivers at most once, so a result dropped during a NATS stall or reconnect left its stage waiting until `analysis.engine.task_timeout` and then failed it (`no task result or worker progress for 5m0s, 1829 of 1830 tasks complete`), and with it the job. Now, when the whole worker pool has been silent for `analysis.engine.task_timeout` and tasks are still unanswered, the stage re-sends them, each re-send using one of the task's `analysis.engine.max_retries` attempts, and fails with the same error only when an unanswered task has used them all; the message then adds `and a task still unanswered has used all analysis.engine.max_retries (N) re-sends`. A re-send costs one more LLM call and counts in `retried` (`analysis.tasks.retried` cause `lost_result`); see [Task retries](#task-retries). A stage whose workers are all gone now fails after up to (1 + `max_retries`) × `task_timeout` (20m with the defaults) instead of `task_timeout`. Workers now wait for the NATS server to confirm each result (`nats.publish_ack_timeout`) and publish an unconfirmed one once more, echo the task's `X-Retry-Count` on results, and the daemon logs NATS disconnects, reconnects and slow consumers. A worker from an earlier release still works with this pipeline (its results count as the current attempt), and this release's worker works with an earlier pipeline. No config change.
+What is not supported yet:
 
-**Pre-release migrations folded into the baseline.** Migrations `002_catalog_documents`, `003_mapping_feedback` and `004_stage_progress` are now part of `001_initial_schema`, so the latest schema version is 1; the schema itself is unchanged. A development database an earlier build migrated to version 2, 3 or 4 cannot be upgraded: recreate it (for the compose deployment, `task deploy:down VOLUMES=1`, then `crosscodexd migrate`). Until then `crosscodexd` refuses to start and `crosscodexd migrate` refuses to run, both changing nothing and saying `the database was migrated by an earlier pre-release build of crosscodexd: its schema is at version 4, ...` and to recreate it.
+- Analysis does not run in the embedded (single-process) mode; it needs the `crosscodexd` daemon.
+- Multi-host deployment is not supported or tested ([Deployment Modes](#deployment-modes)).
+- Some API methods exist in the protobuf definitions but return `Unimplemented` ([Unimplemented API methods](#unimplemented-api-methods)).
 
-**CLI messages and one config key (small fixes).** `cli.health_timeout` (default `5s`, was a fixed 2s) bounds the CLI's health check before each command; a slow daemon and a refused connection now get different errors (see "Daemon health check"). `crosscodex results debug` takes a control ID or a `semantic-match_...` mapping ID. `results verify` leads with what a wrong `--public-key` means, and `VerifyLayout` now returns `attestation.ErrUntrustedKey` (still wrapping `ErrVerificationFailed`) for a layout signed by another key. The server errors for an already-invalid determination and for a tenant named in a request now name the CLI flag next to the API field. `catalog list` cuts names over 60 characters in the text table. The proto change is a comment only.
+Mappings are LLM output. Treat them as proposals for a human reviewer, not as compliance findings. To check how well your own models do, see [Checking your results](docs/validating-results.md).
 
-**New setting `catalog.llm_extraction.timeout_retries`** (default 0, 0-3, tenant-overridable): how many times one chunk's LLM extraction call is re-sent after it outlasted `llm.timeout`, instead of failing the import. The default keeps today's behaviour. `LlmExtractionReport` has a new field, `timeout_retries` (calls re-sent, included in `calls`), shown on the import summary line and in `--json`, and signed in the ingest attestation's `llm_extraction` by-product.
+## Goals
 
-**LLM extraction failures now say what to do.** An import whose LLM extraction failed used to report only `internal gateway error; the server logged the cause under error reference <ref>...` (`unavailable`, `deadline_exceeded` or `internal`). It now keeps the same code and says what happened (a call outlasted `llm.timeout`, the extraction outlasted `catalog.llm_extraction.timeout`, or the model's answer was unusable twice) and what to do, then `Error reference <ref>: give it to an operator if this keeps failing; the server logged the cause under it.` The message no longer names the converted document's storage key. A script that matched the old text should match the code instead.
+CrossCodex exists so that people review crosswalks instead of writing them. The aim is to remove about 90% of the manual mapping work: the pipeline proposes the mappings, says which ones it is sure of, and points a reviewer at the rest.
 
-**Small jobs no longer wait for large ones.** A worker used to start tasks strictly in the order they arrived, so a job started while a large one ran waited for the large job's whole backlog (hours, with `worker.max_in_flight: 1`). Workers now queue tasks per job and start them by turns: tenants take turns, then each tenant's jobs, up to the new `worker.tasks_per_turn` (default 8) tasks per turn. The new `worker.max_queued_bytes` (default 64 MiB) bounds the tasks a worker holds to share out. Both are global-only; the defaults need no config change. A large job now takes longer while others run, and when concurrent jobs use different models a model server that loads models on demand may swap models at each change of turn (raise `tasks_per_turn` to swap less). `run status` gains a "Waiting for workers" section, and `StageProgress` (`GetJob`, `run status --json` `stages[].progress`) a new field `last_waiting_at`; see [Seeing progress](#8-start-an-analysis). It is stored in a new nullable column of `job_stage_progress`, added to the pre-release baseline schema rather than as a migration: recreate a development database created before it (for the compose deployment, `task deploy:down VOLUMES=1`, then `crosscodexd migrate`). The daemon refuses to start on the old database and says `job_stage_progress.last_waiting_at is missing` and to recreate it. New gauges `worker.queue.tasks` and `worker.queue.bytes`.
+The core premise is that a single human pass is the baseline to beat, and that beating it has to be shown, not asserted. Individual runs vary because the pipeline is built on language models; the claim is made about measured scores on fixed catalog pairs, which either meet the bar or do not.
 
-**The deploy PKI is no longer replaced without consent, and a replacement keeps the attestation key.** `task deploy:up`, `task deploy:certs` and `task deploy:local` (`deploy/certgen/gen.go`) used to replace a PKI directory that failed verification (expiring, damaged, an older layout, or with a file added to it) with a new CA, client certificate and attestation keypair, without asking. Now a file the generator does not manage in the directory (`deploy/certs/`, `.local/crosscodex/pki`) fails the run, naming the file: move it to a sibling directory. A set that fails verification is replaced only with `REPLACE_PKI=1` (`gen.go --replace`); without it the run fails, says what a replacement loses and changes nothing. A replacement keeps a valid attestation keypair, so cached results and earlier attestation bundles stay verifiable; it still mints a new CA, so client certificates issued from the old one must be issued again. The embedded CLI daemon also keeps its attestation keypair when it regenerates its PKI, and refuses a file it does not manage in that directory. See [Generate TLS certificates](deploy/README.md#2-generate-tls-certificates).
+The work is measured against three targets, on at least three catalog pairs, one of them never used for tuning:
 
-**`task deploy:local:reviewer` and retention on the compose stack.** `task deploy:local:reviewer REVIEWER=<id>` gives the local trial stack a reviewer certificate and registration ([A reviewer identity](deploy/README.md#a-reviewer-identity)); `deploy:local` now mounts a `conf.d` drop-in mapping OU `reviewer` certificates to `reviewer` and sets a generated `tenant_admin` DSN, so rerun `task deploy:local` once (data is kept). `deploy/compose.retention.yaml` (with `CROSSCODEX_DATABASE_PURGE_DSN`), or `task deploy:local RETENTION=1`, enables retention purges and catalog retire; a deployment that loads neither is unchanged ([Retention purges and catalog retire](deploy/README.md#retention-purges-and-catalog-retire)).
+| Target | Goal | v0.0.1 |
+| --- | --- | --- |
+| Accepted mappings that are correct | at least 80% | 88% to 100% |
+| Real mappings that are found and accepted | at least 80% | about a third to three-quarters |
+| Models | open-weight models on hardware a team can own, with no catalog text leaving it | met by the default panel and critic |
 
-**`CROSSCODEX_DATABASE_PURGE_DSN` now sets `database.purge_dsn`.** The variable was silently ignored, so a daemon or `crosscodexd migrate` given the purge DSN only through the environment ran without it: purges and catalog retire were refused and `purge_user`'s password was never set. `database.purge_dsn` in a config file was not affected.
+Why 80%: published measurements of people doing comparable matching work in one pass range from below 60% to above 95%, depending on how tightly the task is defined. We found no study that measures experts mapping security controls directly, so the evidence is from neighbouring work:
 
-**An admin can act on every job of its tenant.** `run status`, `run cancel`, `run retry`, `results summary`/`export`/`debug`/`candidates`, `prompt render --job` and `crosswalk` answered an admin `NOT_FOUND` for a job another user of the tenant started, although the documented rule was "the job's owner or an admin". They now serve the admin. The same fix reaches the admin calls that read the tenant's jobs: the retention RPCs (`crosscodex admin retention ...` through the gateway) and `catalog retire` saw only the jobs the calling admin had started, so retention skipped other users' expired jobs and retire did not consider other users' jobs of the catalog; they now see every job of the tenant. Another user's job still answers a non-admin `NOT_FOUND`, and the gateway's own owner check now answers the same `NOT_FOUND` as a missing job instead of `PERMISSION_DENIED` ("not the job owner"), so the answer never reveals that the job exists. A script matching `permission_denied` for someone else's job should match `NOT_FOUND`. No schema, proto or config change. Who may call what is now listed in one place: [Roles and job access](#roles-and-job-access).
+| Task | What one human pass achieved | Source |
+| --- | --- | --- |
+| Managed first-level legal document review, scored against a subject-matter expert | 64% recall, 39% precision; the same expert re-coding their own work later overlapped 0.60 to 0.81 with themselves | [1], 2026 |
+| Blinded re-curation of expert-built crosswalks between cell type vocabularies | 65% to 97% initial agreement across eight crosswalks | [2], 2026 |
+| Two annotators validating requirement trace links with written industrial guidelines | Cohen's kappa 0.96 before resolving disagreements | [3], 2025 |
+| Analysts vetting candidate requirement trace links | about 75% recall, under 60% precision | [4], 2012 |
+| Exhaustive manual legal document review | 59% recall, 32% precision on average; one assessor scored against another tops out near 65% on both | [5], 2011 |
 
-**Graph queries can no longer write (security fix).** `crosscodex results query` and the graph `Query` and `TemporalQuery` RPCs were documented as read-only, but a query using Cypher `SET`, `REMOVE` or `DELETE` changed the graph and returned success. Such a query is now refused with `permission_denied` (`read-only transaction violation: ...`) and changes nothing, like `CREATE` and `MERGE` already were. A query the caller got wrong now returns `invalid_argument` with a fixed message instead of `internal`: a syntax error, an unknown function, an undefined or repeated variable, an unsupported openCypher feature, a division by zero, or an argument or number a function cannot use. Fix the query and send it again; only failures that are not the query's fault still return `internal`. Change graph data through the write RPCs (`CreateNode`, `CreateEdge`, `BulkCreateEdges`, `SupersedeFact`). Changes made through `query` before this release are not undone; they reached only the graph, never the authoritative relational tables it is built from.
+On this project's own evaluation pairs, two independent judges agreed on whether a pair is related at all for 68% to 93% of rows, depending on the catalog pair.
 
-`crosscodex admin hold release` (`ReleaseHold`) now fails with `NOT_FOUND` when no active hold has the name; it used to succeed silently, so a repeated or mistyped release looked like a release. `CreateHold` with the name of an active hold of the same tenant now fails with `ALREADY_EXISTS` (it was `INTERNAL`). Hold names are now unique per tenant instead of across all tenants (a change to the pre-release baseline schema, not a migration: recreate a development database created before it, or the daemon refuses to start and says so): a tenant can no longer learn of, or be blocked by, another tenant's hold name, and `ReleaseHold` releases only the caller's tenant's hold of that name. `retention.HoldStore.Release` returns `ErrHoldNotFound` and `Create` returns `ErrHoldNameInUse` for the same cases. A script that released holds idempotently should treat `NOT_FOUND` as "already released".
+Two things follow. 80% sits inside the range people reach, toward the upper end for loosely defined tasks, so it is a demanding bar for a single automated pass and not a trivial one. And people are not consistent either: agreement is highest where the task comes with precise written guidelines ([3]) and lowest where the judgement is left open ([1], [5]), which is why the relationship type definitions matter as much as the models.
 
-`CancelJob` on a job that exists but is not running now returns `FAILED_PRECONDITION` (it was `NOT_FOUND`), with the job's status and, for a failed or cancelled job, `crosscodex run retry <id>`. `NOT_FOUND` now means only that the tenant has no such job, and every pipeline job error names the job ID. A script that matched `not_found: job is not running` should match `FAILED_PRECONDITION`.
+1. G. V. Cormack, M. R. Grossman and J. Pickens, "Comparing GenAI to Machine Learning and Manual Review for eDiscovery", 2026. <https://arxiv.org/abs/2610.16925>
+2. N. Vasilevsky et al., "Compiling, Validating, and Using Human Reference Atlas Cell Type Annotation Crosswalks", 2026. <https://arxiv.org/abs/2611.05888>
+3. F. Niu, R. Pan, L. C. Briand and H. Hu, "TVR: Automotive System Requirement Traceability Validation and Recovery Through Retrieval-Augmented Generation", 2025. <https://arxiv.org/abs/2504.15427>
+4. W.-K. Kong, J. H. Hayes, A. Dekhtyar and O. Dekhtyar, "Process Improvement for Traceability: A Study of Human Fallibility", IEEE RE 2012. <http://selab.netlab.uky.edu/homepage/publications/re2012-fallibility.pdf>
+5. M. R. Grossman and G. V. Cormack, "Technology-Assisted Review in E-Discovery Can Be More Effective and More Efficient Than Exhaustive Manual Review", Richmond Journal of Law and Technology 17(3), 2011. <https://jolt.richmond.edu/jolt-archive/v17i3/article11.pdf>
 
-A document in which crosscodex-ingestion finds no headings, tables or numbered lines is now imported by having an LLM extract its controls, instead of being refused. Behaviour, proto and config change; it needs crosscodex-ingestion output schema 1.8 (`allow_unstructured`), which the compose pin in `deploy/compose.ingestion.yaml` now includes: it is pinned to crosscodex-ingestion commit `ad0090896f4b6d1a0ac801081cc8c5fa8487e1f9`, which contains crosscodex-ingestion#55. Against an older ingestion such a document is still refused, with the specific `no_structure` message below.
+How the project holds itself to this:
 
-- **What changes.** With no `--mapping`, the gateway asks ingestion to return a structureless document as its layout (`ConvertDocumentRequest.allow_unstructured`), and the catalog service asks the model which paragraphs form which control, one LLM call per chunk of `catalog.llm_extraction.chunk_chars` text. Each control's text is the document's own paragraphs, joined; only its title is model-written. The result is best effort: the import prints `Structure: extracted by LLM (...)` with the counts and the paragraphs no control holds, which also make the content-loss verdict `reported`. Review the controls before analysis. See [Import a document](#import-a-document-pdf-html-docx).
-- **Cost and caps.** A document needing more than `catalog.llm_extraction.max_chunks` calls (48 by default) is refused before any call, as is one that would have no catalog name. The extraction is stored per tenant (`llm-extractions/<recipe-hash>.json` in object storage) and a re-import of the same converted document with the same prompt, model and settings reuses it with no call and keeps the catalog ID.
-- **Turning it off.** Per tenant: `catalog.llm_extraction.tenant_overrides.<tenant>.enabled: false`; for everyone: `catalog.llm_extraction.enabled: false`. Per import: `crosscodex catalog import --no-llm-extraction` (API `llm_extraction_mode: LLM_EXTRACTION_MODE_REFUSE`). Off, the document is refused as before. `--re-extract` (`LLM_EXTRACTION_MODE_REEXTRACT`) asks the model again and replaces the stored extraction. The embedded CLI daemon has no LLM client and never extracts.
-- **Gateway role needs LLM access (behaviour change).** Extraction is on by default, so a `gateway` role now opens the LLM client when `catalog.llm_extraction` is enabled for any tenant: it needs `llm.gateway_url` reachable (startup refuses otherwise, as the `pipeline` role does) and NATS for the LLM audit events, which it already uses. When the LLM gateway publishes a model list, startup also refuses one that lacks `catalog.llm_extraction.model`. Disable extraction to keep a gateway without LLM access.
-- **New config keys** under `catalog.llm_extraction`: `enabled` (true), `model` (`default`), `chunk_chars` (4000), `max_chunks` (48), `max_controls_per_chunk` (200), `max_tokens` (4096), `temperature` (0), `max_stored` (256), and the global-only `concurrency` (1) and `timeout` (10m). All but the last two are tenant-overridable.
-- **Proto.** `ConvertDocumentRequest.allow_unstructured` (6); enum `LlmExtractionMode` as `llm_extraction_mode` on `SubmitDocumentRequest` (11), `StreamDocumentMetadata` (9) and `ParseCatalogRequest` (9); message `LlmExtractionReport` as `llm_extraction` on `SubmitDocumentResponse` (11) and `ParseCatalogResponse` (13). `ingestion_structure_method` gains the value `none`. All additive.
-- **Provenance.** Such a catalog's extractor is `crosscodex-llm-extract` at the prompt version, and its content hash covers the extraction (recipe hash and controls), so `crosscodex catalog content-hash` refuses the converted output instead of printing a hash that would not match. The ingest attestation gains an `llm_extraction` byproduct (recipe hash, ingestion content hash, prompt and template hash, model and revision, observed models and deployments, counts, reuse).
-- **Ingestion 1.8 effects.** crosscodex's content hash of converted output covers its `schema_version`, so once the ingestion service is upgraded every converted document (guessed, mapped or a structured source) gets a new content hash, and re-importing one creates a new catalog (with `--document`, a new version); retire the old one as described under [Import a compliance catalog](#6-import-a-compliance-catalog). A pattern-guessed document also changes content: a numbered control now keeps the text under its title. Text that no guessed control holds is now listed as dropped with cause `outside_structure`, which counts as lost content: expect new `Warning: the converter lost content ... (outside_structure: N)` lines.
-- **Specific rejection messages.** When ingestion refuses a document as invalid it now names why (`Error.details["reason"]`, or the `x-error-reason` trailer), and the error says what to do for that reason: unsupported type, damaged file, refused URL, hash mismatch, unknown or mismatched mapping, layout not fitting the mapping, invalid structured source, structured source without mapping, repeated IDs, no structure, no text. An older ingestion service keeps the previous generic advice.
+- Every release records its scores for the targets above, on the same catalog pairs, under [`test/eval/crosswalk/results/`](test/eval/crosswalk/results/). The v0.0.1 column is the starting line.
+- A change to the analysis defaults (prompts, models, stages, thresholds) is adopted on measurement: it has to hold every bar already met and should move one that is not.
+- The bars only go up. Once a release clears 80% on a target, the next goal for that target is set above it.
+- The human figures are evidence, not a fixed number. When better measurements of people mapping controls appear, the table and the bars are updated to match.
 
-The compose pin moves to crosscodex-ingestion commit `99f20593def75628143b3b8d1b40030791fd92d3`, at which a PDF, DOCX, HTML or text document imported through a document mapping (`--mapping`) carries the mapping's title (crosscodex-ingestion#54). Such an import is named after its mapping and no longer needs `--name`. No proto, schema or config change; the output schema stays 1.7.
+So the bars are a floor for a single run, not a ceiling. We expect further passes and more capable models to raise the figures, and will report it when measured.
 
-- **Re-import.** The title is part of the converted output, so a document converted through a document mapping has a new content hash: importing it again after the upgrade creates one new catalog (with `--document`, one new version). Retire the old one as described under [Import a compliance catalog](#6-import-a-compliance-catalog). Unmapped documents and structured sources (JSON, CSV, XLSX) keep their content hash.
+A mapping counts here when evidence for the target requirement counts toward the source requirement (`EQUIVALENT`, `SUPERSET_OF`, `SUBSET_OF`, `CONTRIBUTES_TO`). Requirements that belong together without one covering the other (`COMPLEMENTS`) are a separate, weaker signal.
 
-An import that would store a catalog with no name is now refused. Behaviour change for PDF, DOCX and text documents; no schema or config change, and the proto change is comments only.
+So v0.0.1 is a reviewer's first pass: what it accepts is reliable, but it does not yet find everything, and a person still has to look for the rest. Closing that gap is tracked in [#341](https://github.com/complytime-labs/crosscodex/issues/341) and [#342](https://github.com/complytime-labs/crosscodex/issues/342).
 
-- **What changes.** A document whose converted output has no `metadata.title`, imported without a name, used to be stored with an empty name, so analysis prompts said `Framework: ` with nothing, `run status` printed a blank catalog name and crosswalk exports showed the raw catalog ID. It is now refused (`InvalidArgument`) and nothing is stored: `the document has no title and no catalog name was given, so the catalog would have no name. Import it again with a name (crosscodex catalog import --name "<name>" <file>, API field catalog_name). Nothing was stored`. OSCAL imports always have a title and are unaffected.
-- **New flag.** `crosscodex catalog import --name <text>` (API field `catalog_name`) names the catalog and overrides the document's own title. It is at most 200 bytes, not blank, and without control characters or `<`, `>` and `` ` ``; the CLI checks this before uploading.
-- **Catalogs already stored without a name.** Import the same document again with `--name`. When the converter output is the same, the catalog keeps its ID and its stored name is replaced by the new one (the name is overwritten on every re-import, also when the content is unchanged). Under `--document` the version and label are not changed. If the conversion differs, the import creates a new catalog with a new ID instead. Jobs that already ran keep the name they recorded; start them again to use the new one.
-
-The artifacts analyzer can be enabled with one key, and the daemon now refuses to start when the LLM gateway lacks a model an enabled analyzer names. No proto or schema change.
-
-- **Config.** `analysis.artifacts` now has compiled defaults: `models: [panel-1, panel-2, panel-3]`, `samples_per_model: 1`, `sampling_temperature: 0.3`, `max_tokens: 1000`, `max_text_chars: 1500`, `fuzzy_threshold: 0.6`, so `analysis.artifacts.enabled: true` is enough. Before, enabling it was refused at startup unless all six other keys were set, because the numeric ones had no default and read as 0. `enabled` stays `false`, so nothing runs that did not run before. The keys are in the configuration reference.
-- **Startup check (behaviour change).** A daemon with the `pipeline` or `all` role reads the gateway's model list (`GET /v1/model/info`) at startup and refuses to start, naming each missing model, the analyzers that use it and the models the gateway serves, when the list lacks a model an enabled analyzer names. Before, it started and every job stopped at that analyzer's first call. If this stops a daemon that used to start, add the model to the gateway or change `analysis.<analyzer>.models` (`llm.default_model` and `llm.embedding_model` for classification and for embedding tasks that name no model).
-- **When the check does not apply.** A gateway that publishes no model list (Praxis by default), refuses the key, or fails the read does not stop startup: the daemon logs that it could not check and the per-job model probe still catches a missing model. A gateway entry containing `*` is treated as a wildcard route. Only the global `llm` settings are checked, not `llm.tenant_overrides`.
-
-Extracted artifacts are now linked to their controls. Breaking for graphs that already hold artifacts; no proto, schema or config change.
-
-- **What was wrong.** The artifacts analyzer named a control by its bare identifier (`ac-2`), while the graph keys a control by `<catalog-id>/<identifier>`. Every `DEMANDS` edge from a control to an artifact was therefore skipped with a `skipped graph edge` warning, and the job still completed. `crosscodexd admin reconcile artifacts` and `admin adjudicate artifacts`, which read those edges, had nothing to work on.
-- **What changes.** Artifact results, task IDs and graph IDs now carry the control's full ID. An artifact node is `<catalog-id>/<identifier>__art_<n>` (was `<identifier>__art_<n>`), so two catalogs that share identifiers no longer share artifact nodes. The prompt still shows the model the publisher's identifier.
-- **What to do.** Start each analysis again (`crosscodex run start --source <catalog-id> --target <catalog-id>`) to get linked artifacts, then run `admin reconcile artifacts`. Artifact nodes written before this change have no `DEMANDS` edge and are not migrated; nothing reads them through a control.
-
-The compose pin moves to crosscodex-ingestion commit `c811a27c0d236d744d35e732a1903b804d22950c`, which no longer reports a table's repeated header row as lost content (crosscodex-ingestion#38). No proto, schema or config change; the output schema stays 1.7 and content hashes are unchanged.
-
-- **Fewer false warnings.** A header row the converter leaves in a table's body was reported with the cause `unreadable`, so a mapped import printed the `Warning:` line even when every control was read. It now has the routine cause `rejoin_header`. An import whose only such entries were header rows prints no `Warning:` line, and its `content_loss` is `not_reported`.
-- **SP 800-53B.** The full document still prints the warning, for the three IDs that are not read (IA-2(6), SC-45(1), SC-45(2)).
-- **Earlier imports.** A catalog imported at the earlier pin keeps the verdict in its attestation. Import the document again to get the new one.
-- **Compose pin.** The first `task deploy:local INGESTION=1` after upgrading rebuilds the ingestion image at the new pin.
-
-The compose pin moves to crosscodex-ingestion commit `13ff80b31aadca21feeee85a7bbb676626858340`, whose `nist-sp800-53b-pdf` mapping reads the PM-1 to PM-27 table of NIST SP 800-53B (crosscodex-ingestion#38). No proto, schema or config change; the output schema stays 1.7.
-
-- **Re-import.** SP 800-53B imported through `--mapping nist-sp800-53b-pdf` now has 31 more controls (PM-1 to PM-27 and their enhancements), with a title and privacy baseline but no `low`, `moderate` or `high` value. Its content hash therefore differs from an import made at the earlier pin, and the attestation records the mapping's new SHA-256. Import the document again to get the controls; a catalog imported earlier is not changed.
-- **Still reported as lost.** Three IDs of the full document stay unread (IA-2(6), SC-45(1), SC-45(2)) and are reported as `unreadable` rows. At this pin the import also reported header rows the converter repeats inside a table as `unreadable` rows; the note above changes that.
-- **Refusal.** The mapping now expects the PM table as the converter reads it today. A document without that table, such as an excerpt of other families, is refused (`InvalidArgument`) and no catalog is created.
-- **Compose pin.** The first `task deploy:local INGESTION=1` after upgrading rebuilds the ingestion image at the new pin.
-
-Ingestion output schema 1.7 is read: each dropped entry's `cause` decides whether content was lost, for every structure method (#322). Additive proto, no migration, no config change. Content hashes are unchanged. The compose pin moved to crosscodex-ingestion commit `ad7b65f463207459a6a4b0baa1b118eafe2972d2` (schema 1.7) with this change.
-
-- **Proto.** `IngestionConversionReport` gains `content_loss` (6, enum `IngestionContentLoss`: `UNSPECIFIED`, `UNDETERMINED`, `NOT_REPORTED`, `REPORTED`), `dropped_cause_counts` (7, `IngestionDroppedCauseCount`: `cause`, `count`, `loss`) and `unreadable_table_body_rows` (8). `IngestionDroppedEntry` gains `cause` (4) and optional `body_row_count` (5). Branch on `content_loss`; `UNSPECIFIED` means a server that predates the field, so treat it as not determined.
-- **Behaviour change.** From schema 1.7, `mapping_content_dropped` is true when the import is mapped and `content_loss` is `REPORTED`. A mapped table, or a dropped type this server does not know, whose cause is routine no longer sets it; any cause that is not routine does, including a cause this server does not know. It covers mapped imports only, so a lost table under `heading`, `table` or `pattern` leaves it false: read `content_loss` instead. Imports under those methods can now print the `Warning:` line.
-- **CLI.** One line after `Structure:` gives the verdict: `Warning: the converter lost content it could not read or export (...)` with the lost causes and their counts, or, for output below 1.7 that set no mapping warning, a `Note:` line. A table dropped whole adds `Rows in tables dropped whole: N (rows of the document, not controls)`, and each listed entry shows its cause, for example `page 2 (unreadable, 31 body rows)`. `--json` gains `content_loss`, `dropped_cause_counts` and `unreadable_table_body_rows` in `ingestion_conversion_report`, and `cause` and `body_row_count` on each entry. See "Import a document". An older CLI against a new server still shows no warning for losses outside `--mapping` imports, so upgrade the CLI too.
-- **Attestation.** The ingest attestation gains three byproducts: `ingestion_content_loss` (`reported`, `not_reported` or `undetermined`, for every converted document), `ingestion_unreadable_table_body_rows` (only when the verdict is `reported` or `not_reported`) and `ingestion_dropped_causes` (only when at least one cause was reported). Attestations made earlier lack them. `ingestion_mapping_content_dropped` is unchanged in name and covers mapped imports only.
-- **Refusal.** Converter output at schema 1.7 or later is refused, and nothing is stored, when an entry has no `cause` or one that does not match `^[a-z][a-z0-9_]{0,31}$`; when there are more than 16 distinct causes; when a `table` entry whose cause is `unreadable` has no `body_row_count`, or any other entry has one, or its value is not a plain integer from 0 to 2147483647; or when a reason is longer than 256 bytes (1024 below 1.7). Below 1.7, an entry that carries `cause` or `body_row_count` is refused too (`is not allowed below schema 1.7`). These are refusals of converter output. They reach you the same way as the #318 refusals: the import fails with `Internal`, the error says "internal gateway error" with an error reference, and the gateway and catalog log entries named in the #318 "Refusal" bullet below give the broken rule and its JSON path. Re-run the conversion; if it fails again, report it as an ingestion service bug.
-- **Below 1.7.** Output below schema 1.7 imports as before and states no cause, so `content_loss` is `undetermined`, `dropped_cause_counts` is empty and `unreadable_table_body_rows` is 0. `undetermined` means no cause-based verdict exists, not that nothing was lost. Re-convert the document with a current crosscodex-ingestion to get one. A gateway newer than its catalog service signs `ingestion_content_loss` as `undetermined`.
-- **Compose pin.** The first `task deploy:local INGESTION=1` after upgrading rebuilds the ingestion image at the new pin (several GB of Docling models). An ingestion service you run yourself needs schema 1.7 or later for a cause-based verdict.
-
-What a conversion left out is now reported (#318). Additive proto, no migration, no config change. Content hashes are unchanged: `metadata.dropped` and the warnings stay out of the hashed output.
-
-- **Proto.** `SubmitDocumentResponse.ingestion_conversion_report` (10) and `ParseCatalogResponse.ingestion_conversion_report` (12): the converter's dropped counts, up to 20 dropped entries per type, a truncation flag, structure warnings and the `mapping_content_dropped` verdict. Unset for OSCAL and Gemara; set, possibly empty, for every converted document.
-- **CLI.** `catalog import` prints `Left out during conversion:`, `Conversion warnings:` and, for a mapped import that lost content the mapping could not read, a `Warning:` line. `--json` gains `ingestion_conversion_report`. See "Import a document".
-- **Attestation.** The ingest attestation gains four byproducts: `ingestion_dropped_total`, `ingestion_dropped_counts`, `ingestion_structure_warnings` and `ingestion_mapping_content_dropped`. Attestations made earlier lack them.
-- **Refusal.** Converted output is refused, and nothing is stored, when `metadata.dropped` or the structuring warnings break a rule: a type must match `^[a-z][a-z0-9_]{0,31}$` and there may be at most 16 distinct types; a page must be 1 to 2147483647; a reason must be 1 to 1024 bytes (below schema 1.7; 256 from 1.7, see the #322 entry above), each byte U+0020 to U+007E, with at least one non-space; a warning code must match `^[a-z][a-z0-9_]*$`, be at most 64 bytes, and there may be at most 32 distinct codes. Reports are also refused when `metadata.dropped` is absent, null or not an array; an entry is not an object or lacks `type`, `page` or `reason`; a `page` is not null or a plain positive integer (`1.0` and `1e2` are refused); or `metadata.structure` is present but not an object, or its `warnings` are not an array of strings. The import fails with `Internal` and nothing is stored. The CLI and API reach the catalog through the gateway, which withholds the cause: the error says "internal gateway error" and gives an error reference. An operator finds the gateway log entry "gateway request failed" with that `error_ref`; its `trace_id` (set when tracing is on) matches the catalog log entry "catalog RPC failed" for method `ParseCatalog`, and without tracing that entry is found by the failure time and method. The catalog entry names the broken rule and its JSON path; the offending value is in neither the message nor the log. Re-run the conversion; if it fails again, report it as an ingestion service bug. A conversion that leaves content out is still imported; only malformed reports are refused.
-
-Documents are structured only by crosscodex-ingestion (#309). Breaking: removed config keys stop the daemon until deleted, and converted output without element roles is refused. No migration, no wire change. Needs crosscodex-ingestion with output schema 1.4 or later; the bundled compose pin (`deploy/compose.ingestion.yaml`) at that release built one (commit `c5c2b57`, schema 1.6).
-
-- **Config.** `catalog.structuring` and every key under it (`section_pattern`, `decompose`, `min_decompose_words`, `filter_by_keywords`, `keywords`, `chunk_chars`, `max_validation_chars`, `allowed_formats`, `max_heading_repeats`, `print_artifact_patterns`) are removed. A config file or override that still sets one stops `crosscodexd` and the embedded CLI at startup with `unknown configuration key "catalog.structuring" at <file>:<line>:<column>: it was removed: ...`. Delete the whole `structuring:` block. Environment variables are the exception: `CROSSCODEX_CATALOG_STRUCTURING_*` variables give no error and no warning. They are ignored like any `CROSSCODEX_` variable that names no setting, so remove them from your unit files and compose overrides. Nothing replaces these settings: ingestion's structure is fixed per ingestion version, and a mapping (`--mapping`) is how to choose a source's structure.
-- **Refusal.** Converted output below schema 1.4 whose elements carry no `role` (a PDF, DOCX, HTML or text document converted by an older ingestion service) is refused with `FAILED_PRECONDITION`, nothing is stored and the converted output is discarded. The message names the schema version and asks for a conversion with ingestion schema 1.4 or later. Output with roles (schema 1.3 structured sources, every 1.4 or later output) and OSCAL import as before.
-- **Removed behaviour.** The heading, table, numbering-pattern, LLM and paragraph-fallback structuring inside crosscodex is gone, with its keyword filter, decomposition of document text, `section_pattern` and print-artefact clean-up. crosscodex-ingestion 1.4 and later does the structuring.
-- **One-time effect.** Catalogs already imported from role-less output stay readable and analysable, and `catalog content-hash` still reproduces their content hash, but their converted output can no longer be imported again. Convert the original document again with the new ingestion: its output has a new content hash, so it imports as one new catalog (with `--document`, one new version with a change report). Re-converting any source with the new pin, structured sources included, also gives a new content hash, because the output's schema version changes. Retire the old catalog as described under [Import a compliance catalog](#6-import-a-compliance-catalog).
-- **Compose pin.** The first `task deploy:local INGESTION=1` after upgrading builds the new ingestion image (several GB of Docling models). An ingestion service you run yourself must emit schema 1.4 or later.
-- **Telemetry.** `crosscodex.catalog.structured.total` keeps its name and labels. `tier` is now only `none`, `source-ids` or `ingestion_<method>`, and `result` loses `refused` and `failed` and gains `roleless`. The `oscal.Structure` span is gone. See `docs/dev/telemetry.md`.
-- **Prompts.** The embedded prompts `section-detect` and `structured-extract` are removed. No running daemon ever rendered them. Copies in a prompt layer directory are now unused; delete them (`crosscodex prompt list` still lists them until you do).
-- **Proto.** Comments only: `ParseCatalogResponse.ingestion_structure_method` no longer mentions the removed refusal, and `ConvertDocumentRequest.mapping` now says a mapping is optional for documents (a document mapping), as in crosscodex-ingestion.
-- **Go API.** `pkg/oscal` drops `Structurer`, `StructurerOption`, `NewStructurer`, `WithStructurerTracer`, the `Tier*` structurers, `StructureTier`, `StructuredDoc`, `DocSection`, `DocTable`, `StructureOptions`, `DefaultKeywords`, `Completer`, `Message`, `DecomposeText`, `ChunkText`, `ErrStructureFailed` and `ErrInvalidPrintArtifactPattern`. `pkg/config` drops `StructuringConfig` and `DefaultStructuringConfig`.
-
-HTML profile in the ingest attestation (#314). Additive proto, no migration, no config change. `ParseCatalogResponse` gains `ingestion_html_profile` (10) and `ingestion_html_profile_sha256` (11), empty unless ingestion applied an HTML profile; the gateway's client-facing messages and the CLI are unchanged. The import's signed ingest attestation gains the byproducts `ingestion_html_profile` and `ingestion_html_profile_sha256` when a profile was applied, and neither otherwise, so an auditor can tell which profile file shaped an HTML conversion.
-
-Ingestion output schema 1.4: how a document was structured (crosscodex-ingestion#38 phase 1). Additive proto, no migration, no config change. The bundled compose pin (`deploy/compose.ingestion.yaml`) is not bumped yet; this release can read 1.4 output for when you upgrade ingestion. Output below 1.4 imports as before.
-
-- **Behaviour.** A 1.4 converter structures the document itself and labels the result in `metadata.structure_method`: `mapping` (read from a structured source through a mapping, so the IDs and groups are the publisher's) or `heading`, `table`, `pattern` (a guess from the document's layout). Such output imports through the same path as a structured source (one control per `control` element, one group per `group` element); the new element role `section` imports as a `compliance-section` control, a lead-in that introduces its children. Document mappings do not exist yet (crosscodex-ingestion#38 phase 3), so a document converted today has a guessed structure, not its own IDs.
-- **CLI.** `catalog import` prints a `Structure:` line for converted documents: `Structure: from mapping <id>` for a mapped import, `Structure: guessed by ingestion (<method>); ...` otherwise. OSCAL and Gemara imports print none. `--json` gains `ingestion_structure_method`, omitted when empty.
-- **Proto.** `SubmitDocumentResponse.ingestion_structure_method` (9) and `ParseCatalogResponse.ingestion_structure_method` (9): the method, empty for OSCAL, Gemara and output below 1.4. The import's ingest attestation gains the byproduct `ingestion_structure_method`, present only when a method was reported.
-- **Refusal.** A guessed structure (`heading`, `table`, `pattern`) is refused with `FAILED_PRECONDITION` and nothing stored while any of `catalog.structuring.section_pattern`, `decompose`, `min_decompose_words`, `filter_by_keywords`, `keywords`, `max_heading_repeats` or `print_artifact_patterns` differs from its default, because ingestion has already done the work those settings tuned and they would be silently ignored. The error names each changed setting and offers two choices: keep running an ingestion image below schema 1.4 (pin its version) until document mappings exist, or reset (or ask an operator to reset) those settings to their defaults to accept ingestion's structure. A `mapping` import is never refused for this.
-- **Refusals in the output.** 1.4 output without `metadata.structure_method`, with a value outside `mapping|heading|table|pattern`, with `mapping` but no `metadata.source.mapping` (or a guessed method with one), or with no element carrying a role is refused as an internal error, nothing stored. Below 1.4 the field and the `section` role are refused.
-- **One-time effect.** The converted output carries the method, so its content hash is new: re-importing a document converted by a 1.4 ingestion creates one new catalog (with `--document`, one new version). Retire the old one as described under [Import a compliance catalog](#6-import-a-compliance-catalog). Hashes of output below 1.4 are unchanged.
-- **Until #309.** The structuring cascade and `catalog.structuring` stay for output below 1.4 and are removed in #309. The `catalog.structured.total` metric and the `structure.tier` span attribute now carry `ingestion_<method>` for 1.4 output (see `docs/dev/telemetry.md`).
-- **Conversion advice.** The `InvalidArgument` advice for a failed conversion now also names a document in which no controls were found, which needs a document mapping (none exist yet).
-
-Conversion failures the caller can fix get their own codes (#311). A conversion the ingestion service fails as invalid input (no or ill-fitting `--mapping`, damaged or unaccepted file) now returns `InvalidArgument`, and one over an ingestion limit (pages, extracted size, CPU or time) `ResourceExhausted`, each with advice and an error reference, where both were `Internal` ("internal gateway error"). An ingestion outage during conversion now returns `Unavailable`. Clients that retried every `Internal` should not retry `InvalidArgument`; other conversion failures stay `Internal`. Nothing else changes.
-
-Stable content identity for converted documents (crosscodex-ingestion#40). Additive proto, with a one-time re-import effect:
-
-- **Behaviour.** Re-converting the same source re-imports into the same catalog: the catalog ID and `content_hash` of a converted document no longer change with run timing or other conversion noise. OSCAL catalogs keep the SHA-256 of the imported bytes.
-- **One-time effect.** The first re-import of an existing ingestion-derived catalog creates one new catalog ID (with `--document`, one new version). Retire the old one as described under [Import a compliance catalog](#6-import-a-compliance-catalog).
-- **Proto.** `ParseCatalogRequest.ingestion_mapping` (8) names the mapping the conversion was asked to use; `ParseCatalogResponse.ingestion_mapping_sha256` (8) returns the SHA-256 of the mapping file it used, set exactly when a mapping was requested.
-- **New command and link byproduct.** `crosscodex catalog content-hash <file>` is new and runs locally. A mapped import's signed ingest link gains the byproduct `ingestion_mapping_sha256`, present only when a mapping was requested.
-- **Older catalogs.** A catalog imported before the upgrade keeps the byte SHA-256 in `content_hash` until it is re-imported. For those, compare with `sha256sum` of the stored file, not `catalog content-hash`.
-- **Refusal.** A converted output whose `metadata.source.mapping.id` differs from `ingestion_mapping` (including a mapping requested for output that names none, or none requested for output that names one) is refused with `FAILED_PRECONDITION` and nothing is stored. A mapping given with OSCAL content is `INVALID_ARGUMENT`.
-
-Structured sources import by their own IDs and groups (#308). Needs [crosscodex-ingestion](https://github.com/complytime-labs/crosscodex-ingestion) with output schema 1.3 (crosscodex-ingestion#37; the bundled compose pin in `deploy/compose.ingestion.yaml` includes it); no config change, no migration:
-
-- **Behaviour.** Ingestion output whose elements carry a `role` (a structured source converted through a mapping, such as OWASP ASVS, NIST CSF 2.0, SP 800-53 xlsx or ATT&CK xlsx) now imports one control per `control` element and one group per `group` element, under the source's own IDs, instead of going through the structuring rules. Documents without roles (PDF, DOCX, HTML, older output) are unchanged. See [Import a structured source](#import-a-structured-source).
-- **Re-importing creates a new catalog.** The catalog ID derives from the content hash of the converted output, so converting a structured source again after upgrading ingestion gives a new catalog with source IDs and groups. The old catalog stays until you retire it. Import the new one under the same `--document` slug (it then supersedes the old version), and retire the old version as described under [Import a compliance catalog](#6-import-a-compliance-catalog), for example `crosscodex catalog retire --yes "asvs@old-label"`.
-- **Refusal.** Output that breaks the role contract is refused as an internal error and nothing is stored; re-run the conversion with a matching ingestion version.
-
-Operations progress, prompt rendering and eval tooling (#278). Additive; no breaking changes:
-
-- **Database.** A new table, `job_stage_progress`, which retention archives and purges with its job. It is part of the baseline schema `001_initial_schema` (see the first note in this section).
-- **`JobStage.progress`** is a new optional field of `GetJob` and of `run status --json` (`stages[].progress`), unset for a stage with no recorded progress and for every job that ran before the upgrade. `run status` prints a "Task progress" section. See [Seeing progress](#8-start-an-analysis).
-- **New config field `analysis.engine.progress_flush_interval`** (default 10s) sets how often a running stage writes its progress. Nothing needs changing.
-- **New RPCs `ListCatalogControls` and `RenderPrompt`**, behind `crosscodex catalog controls` and `crosscodex prompt render`. The gateway, `pipeline.proto` and the embedded daemon serve them.
-- **`content_hash` is a new key** in `catalog list --json` and `catalog inspect --json`: the catalog's content identity, `""` when none was recorded: the SHA-256 of the imported bytes for OSCAL, the ingestion content hash for a converted document (recompute it with `crosscodex catalog content-hash`). `catalog inspect` also prints it as `Content SHA-256`.
-- **Embedders of `internal/pipeline`:** `pipeline.WithAnalysisConfig` is a new option. Without it `RenderPrompt` refuses every request; existing wiring is unaffected. The embedded CLI builds its prompt registry on first use rather than at startup.
-- **Eval:** `task eval:crosswalk` accepts `JOB=<id>` and `LABEL_INPUT=1`, and `crosswalk-eval` gains `label-input` and `labels merge`. See [test/eval/crosswalk/README.md](test/eval/crosswalk/README.md#labels).
-
-Local document ingestion overlays (#214). `task deploy:up` applies the PKI change to an existing deployment:
-
-- **The deploy PKI gains an `ingestion` server certificate**, loaded into a new volume `crosscodex-certs-ingestion` whether or not ingestion runs. A set without it fails verification, so the first `task deploy:up`, `deploy:certs` or `deploy:local` after upgrading replaces the PKI: a new CA, client certificate and attestation keypair. Back up `deploy/certs/attestation-pub.pem` first, let running analysis jobs finish, and re-point clients at the new `ca.pem`, `client.pem` and `client-key.pem`, as for #298 below.
-- **`task deploy:local INGESTION=1`** adds the ingestion service, and `INGESTION=rustfs` also moves object storage to a local RustFS bucket (needs `RUSTFS_ACCESS_KEY` and `RUSTFS_SECRET_KEY` in `deploy/.env`). `deploy:local:down` always removes the ingestion service; pass `INGESTION=rustfs` to it as well to remove RustFS. See [deploy/README.md](deploy/README.md#document-ingestion-ingestion).
-- **A new `ingestion` config block** (`address`, `poll_interval`, `convert_timeout`, `max_document_bytes`; all global-only, TLS from `tls.targets.ingestion`) wires the gateway to the ingestion service. With `ingestion.address` empty, the default, nothing changes: a document that is not OSCAL JSON is still rejected. With it set, everything except OSCAL JSON goes to ingestion, including OSCAL XML and YAML, which no longer get the `oscal-cli` conversion advice. A converted document that the heading, table and numbering rules cannot split is refused with `FailedPrecondition`. See [Document ingestion](#document-ingestion).
-- **`COMPOSE_OVERLAY` is a space-separated list** of overlay files; a single path works as before.
-
-OSCAL mapping export and release readiness (#215, #17). Mostly additive; four behaviours change:
-
-- `crosscodex results export` accepts `--format oscal-mapping`, which writes a completed job as an OSCAL 1.2.3 mapping collection. See [docs/oscal-mapping-export.md](docs/oscal-mapping-export.md).
-- **`--control` is trimmed** of surrounding whitespace for `json` and `csv` exports, and for `results candidates`, so ` AC-1 ` now matches `AC-1`. Otherwise `json` and `csv` output is unchanged.
-- **`task deploy:down VOLUMES=1` removes only the key volumes that exist,** each by exact name and without `-f`. A volume still in use, or a failed volume listing, now fails the task instead of being skipped.
-- **The offline overlays read `CROSSCODEX_GATEWAY_CONFIG_DIR`** for the gateway config directory. It defaults to the previous path, so nothing changes unless you set it.
-- **Embedded-mode `GetJob` returns per-stage panel provenance,** as the daemon does, where it returned none.
-
-Mapping feedback and cleaning re-projection (#230, #289):
-
-- **Database.** The baseline schema `001_initial_schema` (see the first note in this section) has `mapping_votes`, `mapping_determinations`, `mapping_reviews` and the view `mapping_cleaning_states`, and lets findings and decisions take the status `stale`. None of these tables is purged by retention.
-- **`GetReviewQueue`, `SubmitVote` and `RecordDetermination` take a required `job_id`.** `GetReviewQueue` listed no particular job and needed `admin`; it now lists one completed job's mappings and allows `reviewer` or `admin`. `RecordDetermination` is a new RPC. A request without `job_id` gets `InvalidArgument`. See [Mapping Feedback](#mapping-feedback-crosscodex-results).
-- **`mapping_id` is a stable verdict key.** It names one job's judgement of one control pair and never moves: a restored mapping lives under new edge IDs, so resolve a mapping by its verdict (`job_id` and `mapping_id`), not by following edge IDs.
-- **The standalone gateway and the embedded daemon serve `AdminService`** (retention, legal holds); before, only role `all` did. With `database.purge_dsn` set on the `gateway` role, purges and catalog retire work there, so the internet-facing process then holds purge credentials; leave it unset to keep them off the gateway, and purges fail closed. The embedded daemon serves holds, stats and dry-run scans only: a scan or policy apply without `dry_run` is refused with `FailedPrecondition`, and stats report no stream drift.
-- **The embedded daemon's client certificate has roles `admin` and `reviewer`,** so its single local user can vote and read the review queue. The embedded daemon refuses determinations (see below).
-- **New `feedback` config section** (`min_agreement`, `low_confidence`, both default 0.5, global only).
-- **New `crosscodexd admin cleaning --reproject`** re-applies stored cleaning findings and determinations to a rebuilt graph. See [Re-projecting after a graph rebuild](#re-projecting-after-a-graph-rebuild).
-
-Results show cleaning state (#291). Additive:
-
-- **`ListJobMappings` and `results export` show what cleaning or a reviewer did to a mapping.** `ControlMapping` gained `cleaning` (state `retired`, `restored` or `stale`; source `finding` or `determination`; `ref_id`; `changed_at`; `graph_applied`), unset for a mapping nothing changed; the latest change wins (`changed_at`, then source, then `ref_id`). `results export` JSON adds a `cleaning` key only on such mappings, and CSV (both stages) appends a last `cleaning_state` column, empty otherwise, so scripts that read the analyzer-stage `critique` column as the last one must use its header name. `results debug` prints a `Cleaning:` line (`retired: finding 1a2b3c4d5e6f`, ID cut to 12 characters).
-
-Every TLS server has its own key and certificate (#298). `task deploy:up` applies this to an existing deployment, and the first run after upgrading replaces the PKI:
-
-- **Back up `deploy/certs/attestation-pub.pem` first**, and let running analysis jobs finish. `deploy/certs/` used to hold one `server.pem` and `server-key.pem` that `db`, `nats`, the LLM gateway and the `crosscodexd` listener shared, so any of them could present a valid certificate for any other. `deploy/certgen/gen.go --verify` now rejects that layout, and `task deploy:up` replaces `deploy/certs/` with a new CA, a new client certificate, a new attestation keypair and one key and certificate per service (`db`, `nats`, `litellm`, `praxis`, `crosscodexd`), each naming only that service.
-- **Re-point clients.** Trust the new `deploy/certs/ca.pem` and present the new `client.pem` and `client-key.pem` (`--tls-ca`, `--tls-cert`, `--tls-key`, or `crosscodex config set tls.ca`, `tls.cert`, `tls.key`). The old client certificate is rejected. Attestations signed with the old key verify only against the old `attestation-pub.pem`; a job still running when the key changes fails when it resumes.
-- **The server certificate volume `crosscodex-certs` is replaced by one volume per service**, `crosscodex-certs-db`, `-nats`, `-litellm`, `-praxis` and `-crosscodexd`. `CROSSCODEX_CERTS_VOLUME` is now their prefix. Each service mounts only its own, at the same in-container paths as before (`/certs/server.pem`, `/certs/server-key.pem`; `crosscodexd` at `/server-certs`), so `deploy/config.yaml` and any config that names those paths need no change. Running compose by hand needs all the volumes: `task deploy:certs` creates them. Remove the old volume, which still holds the old shared key: `podman volume rm crosscodex-certs` (or `docker volume rm`).
-- **Rolling back to the previous release** needs `task deploy:down`, then `podman volume rm` of the per-service volumes (`crosscodex-certs-db` and the others above), then the previous release's `task deploy:up`, which regenerates the shared layout.
-- **The integration, end-to-end and embedded PKIs no longer issue a dual-use server certificate.** `testcerts.Generate` and the embedded CLI's `pki/` server certificate permit server authentication only, and a CLI-generated `pki/` with the older certificate is regenerated on next use (a set you supplied is kept as is). The e2e daemon (`test/e2e/run-daemon.sh`) now presents `client.pem` as its own identity and `server.pem` only on its gateway listener.
-
-Health checks follow each role's dependencies (#226):
-
-- **`/healthz` now fails when NATS (or, for `graph` and `all`, the graph database) is down.** Each role checks only what it uses: `worker` NATS; `pipeline` database and NATS; `graph` database, NATS and graph database; `gateway` database and NATS; `all` database, NATS and graph database. The LLM is not checked. A role that used to report healthy while it had lost NATS now reports 503 and is restarted by its orchestrator.
-- **Split roles on one host need distinct `health.addr` values.** Every split role defaults to `:9091`. A role whose `health.addr` is taken used to start without a health endpoint; it now refuses to start and names `health.addr`. `graph`, `pipeline` and `worker` also refuse an empty or non-`host:port` `health.addr`. Set `health.addr` (`CROSSCODEX_HEALTH_ADDR`) per role, or run each role in its own container.
-- **`crosscodexd healthcheck` probes the role's own endpoint.** For `graph`, `pipeline` and `worker` it now probes `http://127.0.0.1:<health.addr port>/healthz` instead of the gateway's HTTPS `server.addr`. It reads the role from `--role`, else `role` / `CROSSCODEX_ROLE`, so a container that starts the daemon with `--role worker` must run `crosscodexd --role worker healthcheck` (or set `CROSSCODEX_ROLE`).
-- **The dedicated `/healthz` body names the failing dependency, not the error.** It is `{"status":"unhealthy","error":"nats unreachable"}`; the underlying error is logged.
-
-Compose services are hardened and limited (#236). `task deploy:up` applies these to an existing deployment:
-
-- **Back up `deploy/certs/` first** (at least `attestation-pub.pem`). `task deploy:up` regenerates the PKI by itself when the set fails verification, for example after a release adds a SAN, and that mints a new CA and attestation keypair; attestations signed with the old key then verify only against the old `attestation-pub.pem`.
-- **Memory limits.** `db` and `crosscodexd` are capped at `2g`, `nats` at `512m`, and every other service has a limit too. A service that needs more is OOM-killed and restarts in a loop without a CrossCodex error; `podman inspect --format '{{.State.OOMKilled}}' <container>` (or `docker inspect`) shows `true`. Raise a limit in `deploy/.env`: `CROSSCODEX_DB_MEM_LIMIT`, `CROSSCODEX_DAEMON_MEM_LIMIT`, `CROSSCODEX_NATS_MEM_LIMIT`, and the others in [Container hardening and resource limits](deploy/README.md#container-hardening-and-resource-limits).
-- **Read-only root filesystems.** Every service except `db-restore` runs with a read-only root filesystem and a tmpfs at `/tmp` (and `/run/postgresql` for `db`). Files written to a tmpfs count against the memory limit. A compose override or custom image that writes anywhere else fails; give it a volume or tmpfs for that path.
-- **Every capability is dropped and `no-new-privileges` is set**, except the capabilities `backup-init` adds back for its one-time `chown` and `chmod` of the backup volume.
-- **Certificates are mounted read-only** in every service.
-- **The CA private key is no longer in any certs volume.** `ca-key.pem` stays in `deploy/certs/` on the host; the next `task deploy:up` reloads the volume and removes it from an existing one.
-- **The daemon's client key and the attestation keypair moved to two new volumes.** `crosscodex-client-certs` (`ca.pem`, `client.pem`, `client-key.pem`) is mounted only by `migrate` and `crosscodexd`, at `/certs`. `crosscodex-attestation-keys` (`attestation-key.pem`, `attestation-pub.pem`) is mounted only by `crosscodexd`, at `/attestation`. `crosscodex-certs` (superseded by per-service volumes in #298, see above) held only `ca.pem`, `server.pem` and `server-key.pem` for `db`, `nats` and the LLM gateway; `crosscodexd` mounted it at `/server-certs`. The next `task deploy:up` creates and loads the new volumes and removes `client.pem`, `client-key.pem`, `attestation-key.pem` and `attestation-pub.pem` from an existing `crosscodex-certs`. If you keep your own `deploy/config.yaml`, change `tls.targets.gateway-server.cert` and `.key` to `/server-certs/server.pem` and `/server-certs/server-key.pem`, and `attestation.private_key_path` and `public_key_path` to `/attestation/attestation-key.pem` and `/attestation/attestation-pub.pem`; with the old paths `crosscodexd` fails to start because the files are no longer under `/certs`. Running compose by hand needs all three volumes: `task deploy:certs` creates them. `task deploy:down VOLUMES=1` removes them.
-- **The server certificate is now issued for server authentication only, so the upgrade regenerates the PKI.** `server.pem` used to permit client authentication too, and `db`, `nats` and the LLM gateway can read its key, so any of them could connect to NATS (which accepts every CA-signed client certificate) as a full client. `deploy/certgen/gen.go --verify` now rejects such a certificate, so the first `task deploy:up` of this release replaces `deploy/certs/` with a new CA, new server and client certificates and a new attestation keypair. Before upgrading, back up `deploy/certs/attestation-pub.pem` (it verifies attestations signed so far) and let running analysis jobs finish: a job still running when the attestation key changes fails when it resumes. Point the CLI at the new `client.pem` and `client-key.pem` afterwards.
-- **Rotate the keys if `db`, `nats` or the LLM gateway may have been compromised.** Before this release those services could read `client-key.pem` and `attestation-key.pem` (Praxis too, if a compose tool that ignores `subpath`, such as podman-compose before 1.6.0, started it). Removing the files from the volume does not revoke copies taken earlier; the regeneration above replaces the CA, so copied client keys stop being trusted, but a copied attestation key can still sign bundles that verify against the old `attestation-pub.pem`. To rotate again later, back up `deploy/certs/attestation-pub.pem`, remove `deploy/certs/`, and run `task deploy:up` with no analysis jobs running: that mints a new CA, server and client certificates and attestation keypair and reloads every volume.
-- **Rolling back to the #236 release needs the server volume removed.** That release strips `crosscodex-certs` to `ca.pem`, `server.pem` and `server-key.pem`; the previous release's `task deploy:up` treats that volume as current, skips the reload, and its `migrate` and `crosscodexd` fail to start because `/certs/client.pem` is missing. Run `task deploy:down`, then `podman volume rm crosscodex-certs` (or `docker volume rm crosscodex-certs`), then the previous release's `task deploy:up`, which reloads the volume from `deploy/certs/`.
-- **Backups spool to the backup volume.** With `compose.backup.yaml`, `crosscodexd` sets `TMPDIR=/backup/tmp`, so backup files are written to disk under the backup volume rather than to `/tmp`.
-
-Client certificates get roles only from `auth.x509_mappings` (#232):
-
-- **Every client certificate needs a mapping; none is admin implicitly.** Roles `all` and `gateway` (and the embedded CLI daemon) used to grant `admin` to any certificate the CA signed. Now a certificate gets the roles of the first `auth.x509_mappings` entry it matches and is refused if it matches none, and the daemon refuses to start while `auth.x509_mappings` is empty. For the certificates `task deploy:certs` generates (deploy/certgen), add `auth.x509_mappings: [{match: {cn: client, organization: CrossCodex}, roles: [admin]}]`; the shipped `deploy/config.yaml` already has it. Roles must be `admin` or `reviewer`, and every match needs at least one field. The embedded CLI daemon grants `admin` and `reviewer` only to its own client certificate, matched by its exact common name and organization.
-- **`tenants.enabled` is honoured.** With `false`, every identity is in `tenants.default_tenant`, and a mapping's `tenant` must be empty or that tenant. With `true`, each mapping must name a `tenant`, and a caller works in its mapping's tenant.
-- **A reviewer needs a certificate of their own.** `crosscodex admin cleaning decide` needs the `reviewer` role, which `admin` does not include, so issue each reviewer a separate certificate and map it with `roles: [reviewer]`. Don't add `reviewer` to the shared admin mapping: one certificate holding both roles would let one person both apply a cleaning pass and decide its findings.
-- **A split pipeline role needs `tls.service_identities`.** The standalone `pipeline` role now honors the `x-tenant-id` header only from a client certificate listed there, and refuses to start with the list empty or with a `tenants.default_tenant` that `crosscodexd migrate` has not provisioned (or that is deleted). List the gateway's outbound client certificate, e.g. `tls.service_identities: [{cn: client, organization: CrossCodex}]`; the shipped `deploy/config.yaml` already has it. That deployment uses one `client.pem` for every role, the operator and the gateway's service identity, so there the list separates nothing: anyone holding `client.pem` can assert any tenant. With `tenants.enabled: true`, give the gateway a dedicated client certificate, issued to no user and no other role, and list it alone in `tls.service_identities`. Roles `all` and the embedded CLI daemon are unaffected.
-
-A split `gateway` reaches a standalone `graph` role (#230):
-
-- **The `gateway` role needs `graph.endpoint`.** Role `gateway` serves graph queries, similarity search, crosswalk export and edge cleaning through a `graph` role over mutual TLS (TLS target `graph-client`: client certificate, key and CA), and refuses to start without `graph.endpoint` (`host:port`). It used to start without one and answer these RPCs with `Unavailable`. Role `all` and the embedded daemon are unaffected, except as noted below.
-- **The `graph` role needs `graph.addr`, mutual TLS, `tls.service_identities`, `pipeline.endpoint` and a provisioned default tenant.** Role `graph` now also runs a Connect listener on `graph.addr` (`host:port`; TLS target `graph-server`, which must resolve to `mutual` mode with a CA). It refuses to start without `graph.addr`, mutual TLS, a non-empty `tls.service_identities` (list only the gateway role's outbound client certificate; the daemon refuses an empty list but cannot check how broad the list is), `pipeline.endpoint`, and a `tenants.default_tenant` that `crosscodexd migrate` has provisioned. The listener serves read-only graph queries, crosswalk export and edge cleaning; graph writes still go through NATS materialization. The graph role also dials the pipeline role over mutual TLS: TLS target `pipeline-client` must resolve to a client certificate, key and CA.
-- **The pipeline role's `tls.service_identities` must list the graph role's client certificate.** Edge cleaning on the graph role asks the pipeline role (at `pipeline.endpoint`) which prompt and model revisions each stage would use now. If the pipeline role does not trust the graph role's certificate, or cannot be reached, cleaning fails with `Unavailable`. Through the gateway the user sees only that code and an error reference; the gateway log records the full message under that reference (it names `pipeline.endpoint` and `tls.service_identities`, which are what to check) and the graph role's log has the cause.
-- **Cleaning apply and decide on the graph role need the attestation key paths.** Set `attestation.private_key_path` and `attestation.public_key_path` on the `graph` role, not on the gateway. Without both, the graph role still starts, and `run --apply` and `decide` are refused with a message naming the keys; keys that are set but do not load stop startup.
-- **Role `gateway` now serves `EdgeCleaningService`.** It used to answer `Unimplemented`; it forwards to the graph role. The embedded daemon reports graph queries, crosswalks and edge cleaning as needing the crosscodexd daemon (`Unavailable`, "needs the crosscodexd daemon (role all, or gateway with a graph role)").
-- **A user is always asserted with its roles.** A service identity that names an end user must send both `x-user-id` and `x-user-roles`. The pipeline and graph listeners now refuse, with `InvalidArgument`, `x-user-id` without `x-user-roles` (and the reverse), a repeated or empty `x-user-id`, a repeated `x-user-roles`, and a role list with an empty element or a role outside `admin` and `reviewer`. Before, `x-user-id` alone was accepted.
-- **The gateway's clients refuse an identity with no subject.** The gateway's pipeline and graph clients fail the call with `FailedPrecondition`, without sending it, when the authenticated identity has an empty subject, instead of forwarding the tenant alone. A client certificate mapped by organization or organizational unit with no common name now fails gateway to pipeline calls in split shapes; give such certificates a CN. Role `all` calls in process and is unaffected.
-- **Graph queries refuse `RETURN *`.** `GraphService.Query` now answers `RETURN *` with `InvalidArgument`; name each returned value instead (`RETURN n, m`). A `RETURN` with several items now returns one value per item in each row; before, it failed with an internal error.
-
-Graph materialization is durable, and a job completes only once its graph is written (#231):
-
-- **A split deployment needs a running graph role.** A job's graph stage now completes only when a `graph` role (or `all`) confirms that every materialization event of the job is written. Before, it completed as soon as the events were published, so a job could report `completed` with no graph written. Without a graph role on the pipeline's NATS server, every job fails at its graph stage after the new `pipeline.graph_materialize_timeout` (default `30m`, range `(0, pipeline.stage_timeout]`; global-only) with a message naming the timeout and the missing graph role; raise it if a large job's graph takes longer to write. A `failed` graph outcome fails the job with the graph role's reason. A retried or resumed job re-publishes the completion events of the stages an earlier run completed, so their graph is written and checked again. See [Job completion needs a graph role](docs/dev/service-runtime.md#job-completion-needs-a-graph-role).
-- **Behaviour.** The graph role now reads stage completions and parsed catalogs from the `MATERIALIZE` stream through the durable consumer `graph-materializer`, instead of a core NATS queue group. An event published while no graph role runs waits for one. A failed event is retried; an edge whose control node is not projected yet is retried instead of skipped at once, and is skipped only on the last delivery. When an event fails on its last delivery, the graph role stores a `failed` outcome on `crosscodex.audit.<tenant>.events.<job>.graph.failed` (stream `AUDIT_EVENTS`). A job barrier on `crosscodex.materialize.<tenant>.<job>.barrier` (consumer `graph-barrier`) is answered with `...graph.materialized` or `...graph.failed` once none of the job's events is left in `MATERIALIZE`. An event or barrier whose subject tenant differs from its provenance tenant is dropped.
-- **Config.** New global-only `nats.materialize`: `max_deliver` (default `5`, at least `1`; the graph role enforces it, not the server, so a delivery past it, such as after a lost ack, is handled as the last one), `ack_wait` (default `10m`, positive; must exceed the time to materialize one event, since a longer one is redelivered while it still runs), `redeliver_delay` (default `30s`, positive) and `barrier_poll_interval` (default `2s`, positive; how often a waiting barrier is checked). A barrier counts a `failed` outcome only if `AUDIT_EVENTS` stored it at or after the barrier's `not_before` (the run's start), so a retried job is not failed by its earlier run. `not_before` is read from the pipeline host's clock and compared with NATS server timestamps, so keep pipeline and NATS hosts NTP-synced.
-- **Logging.** A durable handler that returns `natsbus.ErrSkip` (ignored message) or `natsbus.ErrNotReady` (condition not met yet; redelivered) is logged at debug, and `natsbus.ErrPermanent` terminations at warn; other handler errors stay at error.
-- **Streams are verified, not overwritten.** A role creates a missing JetStream stream but never updates a live one. If a live stream's subjects, retention policy, storage, `max_age` or replicas differ from this role's `nats.streams`, startup fails with `ErrStreamDrift` naming each field with its live and configured values. Make `nats.streams` agree in every role, or run `nats stream edit <name> ...` and restart. Streams an earlier build created with different retention now need that one-time edit.
-- **New stream.** New `nats.streams.materialize_retention` (default `168h`, must be positive) sets the `MATERIALIZE` work-queue stream, which is created at startup.
-- **Audit records are stored or the operation fails.** An LLM call whose audit event the `AUDIT_LLM` stream does not acknowledge now fails with `ErrAuditFailed` (task result `audit_failed`, never retried: the call was made and probably billed). Catalog import returns `Unavailable` when its `catalog_parsed` audit record is not stored (the catalog stays stored; re-import is safe), and a job fails when its attestation bundle event is not stored. The catalog audit subject is now `crosscodex.audit.<tenant>.events.catalog.<catalog>.parsed` (was the unscoped `audit.catalog.parsed`, which no stream captured).
-
-Signed record of every applied cleaning run (#290):
-
-- **Database.** The new append-only table `edge_cleaning_runs` is folded into the baseline migration `001_initial_schema`, and `edge_finding_decisions` gains a foreign key from a policy decision to its run. A database created by an earlier build must be recreated (`task deploy:down VOLUMES=1`, start the stack, `crosscodexd migrate`); `crosscodexd` refuses to start on the old schema, reporting `edge_cleaning_runs.plan_token` as missing.
-- **Behaviour.** `crosscodex admin cleaning run --apply` now records one signed run (the canonical plan, including the effective policy, and its `cleaning.run` link) whenever the plan has findings, so moves to `reported`, `pending` and `cleared` are attested too, not only retirements. A plan with no findings is still neither signed nor recorded. Runs are read from the table; no RPC returns them yet. See "Append-only runs and decisions" in [`docs/dev/cleaning.md`](docs/dev/cleaning.md).
-
-Edge cleaning (#272):
-
-- **Database.** `job_stages` gains the column `stage_record`, and the new tables `edge_findings` and `edge_finding_decisions` are folded into the baseline migration `001_initial_schema`. A database created by an earlier build must be recreated (`task deploy:down VOLUMES=1`, start the stack, `crosscodexd migrate`); `crosscodexd` refuses to start on the old schema and names the missing column. Re-import your catalogs and re-run your jobs.
-- **New `reviewer` role.** `EdgeCleaningService.DecideFinding` (`crosscodex admin cleaning decide`) needs it; `admin` does not include it. Grant it through `auth.x509_mappings` (see the #232 entry above). `RunCleaning` needs `admin`; `ListFindings` and `GetFinding` need `reviewer` or `admin`.
-- **New `cleaning` config section** (`max_retire_per_run`, `signals.<signal>.action`, `signals.low_agreement.min_agreement_fraction`, all tenant-overridable). The defaults report every signal and retire nothing. See [Edge Cleaning](#edge-cleaning-crosscodex-admin-cleaning).
-- **A restored edge has a new ID.** Restoring a retired verdict creates new edges whose IDs derive from the retired edge and the restore decision; the original edge keeps its ID and stays superseded. `mapping_id` in `results` output is still derived from the job and control pair, so it names the original, superseded analyzer edge, not the restored one.
-- **Signing.** `run --apply` and `decide` need `attestation.private_key_path` and `attestation.public_key_path`, even with `attestation.enabled: false`. Role `all` now loads those keys at startup whenever both are set, and refuses to start if they do not load.
-
-Print-artefact clean-up and blank classify skips (#277):
-
-- Embedding text no longer has US Federal Register print artefacts stripped. Before, any line holding `VerDate`, `Jkt <n>`, `PO <5 digits>`, `Frm <n>`, `Fmt <n>`, `Sfmt <n>` or `G:\COMP\` was deleted before embedding, on every catalog and on search queries, so a one-line OSCAL statement such as "see PO 12345" was embedded as empty text. Those statements now embed in full. A new analysis job recomputes the affected embeddings (their cache key covers the text); catalog search embeddings stored by an earlier build keep the old text until the catalog is re-imported.
-- Print-artefact clean-up is now opt-in and applies only to controls structured from a document, through the new `catalog.structuring.print_artifact_patterns` (global-only; default `[]`, no clean-up). No publisher's layout is built in: list the running headers, footers or paths of the documents you import (see [Print-artefact patterns](#print-artefact-patterns)). Each match is removed from a structured control's title and text, except that a text the patterns would leave blank is kept whole. A pattern that is not valid regex or matches empty text fails config loading, naming the entry.
-- The `classify` stage summary gains `skipped_blank_statement_count`, the part of `skipped_count` that had no statement text, and pre-built skip results carry `skip_reason` (`excluded` for a section or withdrawn control, `blank_statement` otherwise). Blank statements were already skipped without an LLM call.
-
-Similarity search (#271):
-
-- `SimilaritySearch` with `query_embedding` now requires `catalog_ids` and `model`, and a vector whose width differs from the stored one returns `InvalidArgument` (was `Internal`). Before, it searched a nonexistent `"generic"` catalog and returned `NotFound`.
-- `FindSimilar` / `SimilaritySearch` by `control_id` now returns real matches from the control's catalog, or from `catalog_ids`. Before, it sent an empty vector, the store rejected it and the caller got `Internal`. It returns `NotFound` when the control has no stored embedding. If the control has embeddings from several models it returns `InvalidArgument` listing them; pass `model` on `SimilaritySearch` to choose one. See [docs/dev/embeddings.md](docs/dev/embeddings.md#similarity-search).
-- New `graph.max_similarity_catalogs` (default 100, range 1-10000, global only) bounds the catalogs in one search.
-- New `graph.max_similarity_limit` (default 1000, range 1-10000, global only) is the largest `limit` a search may ask for per catalog. A larger `limit` returns `InvalidArgument` naming the maximum; before, it was unbounded.
-
-Catalog document versions (#204):
-- Additive, nothing breaks. `catalog import` gained `--document` and `--version-label`. `JobConfig`'s `CatalogSnapshot` and `CatalogSummary` (`results export` and crosswalk `analysis`/`catalogs`) gained `version_display` and `supersedes_catalog_id`, recorded when a job is created, so `results export` JSON now always has `versionDisplay` and `supersedesCatalogId` keys (empty outside a document); `run status` shows the document version of a versioned catalog. `ParseCatalogResponse` gained `version_label`, the stored label, which the ingest attestation now records as its `version_label` by-product. `catalog import --json` gained `version_display` (`slug @ label (date · hash)`), `superseded_catalog_id` and `change_report` (`added`, `removed`, `changed`, `ids_unstable`), present only for an import under a document. `catalog list --json` and `catalog inspect --json` gained `document_slug`, `version_label`, `version_display`, `supersedes_catalog_id`, `link_method` and `current` for a catalog under a document; their `version` is still the OSCAL metadata version. `catalog list` adds a VERSION column only when a catalog is under a document. Unversioned output is unchanged.
-- New `catalog retire <slug>@<label>...` and `RetireCatalogVersion` RPC (admin only) archive and delete old versions. The command requires `--yes` (scripts must pass it) because retiring is not reversible from the CLI; see "Retire old versions" under step 6. The baseline schema `001_initial_schema` (see the first note in this section) has `catalog_documents` and the lineage columns, and grants `purge_user` `SELECT` on `catalog_documents` and `UPDATE (supersedes_catalog_id)` on `catalogs`.
-- Retention purge of an expired catalog version now links the version that superseded it to its predecessor instead of failing on the lineage foreign key. An expired document's current version is kept: the scan counts it as held and does not archive or purge it.
-
-Independent panels, sanity check and critique (#260):
-
-- **Stages stop when the model stops answering.** New `analysis.engine.success_timeout` (default 10m, range (0, 24h], at most `pipeline.stage_timeout`; a config that sets it longer no longer loads). A stage that receives only failed task results, and no successful one, for that long now fails with error class `llm_unavailable` and abandons its queued tasks. If its last failure was an answer cut off at `max_tokens`, it fails as `llm_output_truncated` with that advice instead. Before, each failed result reset `analysis.engine.task_timeout`, so a stage whose every LLM call failed ran until `pipeline.stage_timeout` (24h). The window starts at the first failure after the stage's last success, and the stage fails only while its own failures keep arriving (each within `task_timeout` of the previous; a longer gap restarts the window). It must be at least `task_timeout`. A stage waiting behind another stage's queue, which receives no results of its own, is not failed by it. If your model server legitimately takes longer than 10m between successful answers while some calls fail, raise it. Resume a failed job with `crosscodex run retry --from-failure <job-id>`.
-- **Aliases.** The `relationship`, `requires` and new `critique` panels now ask three different models through the gateway aliases `panel-1`, `panel-2` and `panel-3` (`deploy/config.yaml`), one sample each, instead of `default` three times. Every gateway config must define the three aliases, each pointing at a different model: add them to your LiteLLM or Praxis config (see [Panel aliases](deploy/README.md#panel-aliases)) or the panel stages fail on the first call. `default` stays the classification alias and `embed` the embedding alias. If you keep your own `analysis.*.models`, list each alias once: a config that names an alias twice in `analysis.relationship.models`, `analysis.requires.models`, `analysis.critique.models` or `analysis.artifact_adjudication.models` fails to load, naming the repeat.
-- **Grouped dispatch.** A panel stage now sends its tasks grouped by model alias, in panel order, so a model server that loads models on demand swaps models a few times per stage instead of on nearly every task. Results are unchanged, with one exception: a panel model that fails every call now delivers its failures back to back, so after `analysis.engine.success_timeout` the stage stops with that model's error class (`llm_unavailable` or `llm_output_truncated`) and its advice, where before the other models' answers kept it running and it finished on two models' votes. Fix or remove the failing model (see [A stage stops: "it received only failed task results"](deploy/README.md#a-stage-stops-it-received-only-failed-task-results)), or raise `analysis.engine.success_timeout`. Intermittent failures of one model among its successes do not stop the stage.
-- **Diversity check, fail closed.** Before a panel stage's calls, the daemon sends each alias one minimal request and compares the upstream models. A panel with fewer than two distinct aliases (for example `models: [default]` with `samples_per_model: 3`, the setup before this release), two aliases that answer as one model, or an alias whose model the gateway does not name, stop the stage with an error saying how to fix it. Set `analysis.relationship.allow_shared_panel_models`, `analysis.requires.allow_shared_panel_models` or `analysis.critique.allow_shared_panel_models` to `true` (each default `false`, global-only) to run a single-model panel anyway, as an offline Ollama stack must. With the allowance, a model that cannot be determined, including one whose catalog read failed (the fault is recorded), is recorded and the stage runs; only a failed probe call (gateway down, key refused on the call) still fails it. Without it, a failed catalog read fails the stage. The check reads LiteLLM's `GET /v1/model/info`, so the key `crosscodexd` uses (`llm.api_key_ref`) must be allowed to read it, and a gateway without that endpoint fails closed unless the allowance is set. `crosscodexd` refuses to start with an LLM probe client that cannot read a model catalog. `crosscodex run status` prints, per panel stage under `Panels:`, each alias with the model it reported and where that came from (`reply`, `catalog` or `unknown`, with the fault if the catalog read failed) and whether the allowance was on; `--json` carries the same as `panels` (including each alias's `deployment_id`). A stage from before the check shows "panel independence not recorded". The stage's signed attestation link records the same as `panel.models`, `panel.allow_shared` and `panel.independence`.
-- **Sanity check.** The `relationship` (1.3.0) and `requires` (1.4.0) prompts now ask each voter for a final `SANITY_CHECK: PASS|FAIL` line (could it name the shared obligation, and would an auditor accept the target's evidence toward the source). `FAIL` turns the vote into `NO_RELATIONSHIP` / `NO` and keeps its justification. A reply without the line, or with another value, is an invalid vote, which counts toward `max_error_rate`. The `requires` prompt now answers with `YES` or `NO` only; the `NO_DEPENDENCY` and `BENEFITS_FROM` labels are gone. Prompt overrides are not version-checked: add the line to yours by hand or every vote of that analyzer is invalid.
-- **Critique stage, on by default.** `analysis.critique.enabled` defaults to `true` (panel `panel-1..3`, one sample each). Whenever `relationship` or `requires` is enabled, a third panel re-reads every verdict they accepted (every relationship that is not `NO_RELATIONSHIP`, every REQUIRES `YES`) and answers `UPHOLD` or `REJECT`; a verdict is rejected when the REJECT share of valid votes reaches `analysis.critique.consensus_threshold` (default 0.66). By default (`analysis.critique.veto: false`) a rejected verdict stays a mapping and keeps its graph edge, flagged with critique outcome `rejected` and a `critique rejected: ...` note, so you can see the critics' doubt without losing the pair; `crosscodex results export --stage analyzer --exclude-rejected` (or `summary` with the same flags) gives the strict view of the same job. Rejected pairs also reach synthesis, so the default (`synthesized`) export and the graph's synthesized edges include them; that listing carries no critique to filter on, so for a strict synthesized result run the job with veto on. Set `analysis.critique.veto: true` (`CROSSCODEX_ANALYSIS_CRITIQUE_VETO=true`, global-only) to drop rejected verdicts instead: a vetoed verdict is not a mapping and writes no graph edge, so expect fewer mappings and REQUIRES edges. In the #260 crosswalk eval, veto raised labelled precision to 80–87% but dropped about 40% of the correct rows, which is why it is off by default. The setting is applied when the critique stage decides, so each job's stored critique records which behaviour it ran with, and changing it does not invalidate cached critique calls. It adds up to panel size (`models` × `samples_per_model`, default 3) calls per accepted pair, on top of the relationship and requires calls (see Cost under [8. Start an analysis](#8-start-an-analysis)). To turn it off, set `analysis.critique.enabled: false` (`CROSSCODEX_ANALYSIS_CRITIQUE_ENABLED=false`); verdicts are then final as before. With both pair analyzers disabled it is not registered and the daemon logs why. Vetoed pairs stay readable: `crosscodex results export --stage analyzer --include-vetoed`.
-- **Reasoning models.** The shipped `deploy/config.yaml` sets `max_tokens: 2048` for `analysis.relationship`, `analysis.requires` and `analysis.critique` (compiled default still 300), because a reasoning model spends completion tokens before answering; the openai-compat smoke gateway template now also sends `reasoning_effort: "low"` beside `enable_thinking: false` on every chat alias, which caps gpt-oss reasoning (other models ignore it). Keep your own config's `max_tokens` at least that high for a reasoning panel model, or its stage fails as `llm_output_truncated`. The budget is a ceiling: a model that answers directly stops sooner and is billed only for the tokens it used. A changed `max_tokens` changes the requests, so that analyzer's cached results miss once and are recomputed.
-- **Cache.** The prompt versions changed (`relationship` 1.3.0, `requires` 1.4.0, new `critique` 1.0.0) and the panel models changed, so cached relationship and requires results miss once and are recomputed. Expect that one-time cost on the first run after the upgrade.
-- **Database.** `job_stages` gains the column `panel_record`, folded into the baseline migration `001_initial_schema`. A database created by an earlier build must be recreated (`task deploy:down VOLUMES=1`, start the stack, `crosscodexd migrate`); `crosscodexd` refuses to start on the old schema and names the missing column.
-- **Jobs in flight.** If `relationship` or `requires` is enabled, a job created before the upgrade fails on resume, because its stored analyzer set lacks `critique` (see [Analyzer `enabled` settings](#analyzer-enabled-settings)). Start a new job.
-- **Roll out the graph role first.** Upgrade the graph role before or together with the pipeline role. An old graph subscriber ignores the `graph_deferred` event metadata, writes edges the critique later vetoes (the graph cannot delete them) and skips the `critique` event. A job that was in flight across the upgrade may keep such edges; re-run it.
-- **Crash window.** The critique's results are saved before its event is published. A crash between the two leaves that job's `relationship` and `requires` edges unwritten in the graph, and a resume does not publish the event again. Re-run the job.
-- **Output.** `SEMANTIC_MATCH` and `REQUIRES` edges kept by a critique carry `critique_upheld`, `critique_rejected`, `critique_outcome` (`upheld`, `split`, `rejected` or `failed`) and, for a split, rejected or failed critique, `critique_note`; edges of jobs without a critique carry none. `results export` gains `--include-vetoed`, `--exclude-rejected` and a `critique` key with the outcome, and analyzer-stage CSV gains a last `critique` column; crosswalk `review` shows the critique notes. These are additive.
-- **Telemetry.** New metrics `crosscodex.pipeline.panel_checks`, `crosscodex.critique.verdicts`, `crosscodex.critique.duration_ms` and `llmclient.model_catalog.total` (see [docs/dev/telemetry.md](docs/dev/telemetry.md)).
-- Compare runs from the same build only.
-
-OSCAL control tree (#260):
-
-- Upgrading requires recreating the database: OSCAL groups moved out of `controls` into a new tenant-scoped table, `catalog_containers`, which the pre-release baseline migration now creates. A database from an earlier build is refused at startup with a message saying so. Recreate it (compose deployment: `task deploy:down VOLUMES=1`), run `crosscodexd migrate` on the fresh database, start `crosscodexd`, and re-import your catalogs.
-- Groups are no longer controls. Each group is stored as a container with a position key (`g1`, `g1.1`, ...); its source `id`, if any, is only its displayed identifier, and a group without an `id` (for example the groups of the ISM Essential Eight profile) is shown by its title alone. `controls` holds only controls (`node-kind` `control` or `statement-part`), so `control_count`, search and `GetControl` no longer include groups, and control counts do not rise by the number of groups.
-- The graph holds each group as a `Container` node (`<catalog_id>/containers/<key>`, `node_kind` `container`, plus `prose` holding the group's own overview text when it has any; never analysed as a requirement), linked `PARENT_OF` from its parent group and to its top-level controls. Enhancements are linked to their base control as before.
-- Every control row states its role in `parts` (visible in `GetControl`) as `node-kind`: `control` or `statement-part`. The graph `Control` node carries the same value as `node_kind`.
-- Analysis input is composed once per control. Each control carries a context (its titled ancestors, root first), a usable title (one that only repeats the control's identifier or published label, or respells it with a digit, such as "MANAGE 4.2" for `MANAGE_4.2`, is dropped) and its statement; a statement part's statement is prefixed with the prose of the statement parts and control above it, up to its owning control. A control with a usable title but no requirement text is analysed on its title. Controls the catalog marks as sections or withdrawn, and controls with neither text nor a usable title, are not analysed. This changes the `artifacts`, `classify`, `requires` and `relationship` prompts and the embedding text (now `[<context>] <title>: <statement>`), so cached results for relationship, requires, artifacts, classify and embeddings miss once and are recomputed. No action needed beyond re-importing your catalogs; expect that one-time cost on the first run.
-- Crosswalk context breadcrumbs now show the full path, for example `Access Control (AC) > Account Management (AC-2) > Privileged User Accounts (AC-2(7))`: each ancestor is its title and, in brackets, the label the catalog publishes, else its identifier; a group without either shows only its title.
-- `CONTRIBUTES_TO` (the relationship type formerly read `contributes to`) now reads `is advanced by`: the target advances the source. Exports and the crosswalk show the new wording; nothing stored changes.
-- Crosswalk exports have new columns `source_label`, `source_parent_label`, `target_label`, `target_parent_label` and `hub_label`, placed as listed under "Crosswalk"; scripts that read export columns by position must be updated, and ones that read by header name keep working. `CrosswalkSide` gained `label` and `parent_label`, and `CrosswalkRow` gained `hub_label`; these are additive.
-- The text of a control is now the first of the OSCAL parts named in the new `catalog.requirement_part_names` (default `[statement]`, global-only) that the control has. A control that is not withdrawn and has no such part and no usable title is reported: `catalog import` lists up to ten of them with the part names they do have, and `--json` carries all of them. Re-import after adding the right part name to the config.
-- `catalog import --json` changed shape. It was `{"catalog_id", "document_id"}`; it is now an object with those two fields plus `textless_controls`, an array (empty when none) of `{"identifier", "part_names"}`. Readers of the two old fields keep working; code that compared the whole object does not. The same list is `textless_controls` on `ParseCatalogResponse` and `SubmitDocumentResponse`.
-- Import now rejects a control without an `id` and two items (controls or statement parts) with the same ID, naming them. Fix the source catalog, or remove the item.
-- Prompt variables were renamed: `source_ancestor` is now `source_context`, `target_ancestor` is `target_context`, and the single-control `ancestor_title` is `context`; `source_title`, `target_title` and `title` are new. `source_context` and `target_context` hold the full ancestor path, not just the parent's title. `classify` now also receives `context` and `title`. A user or project prompt override that still uses an old name fails to render with a missing-placeholder error: rename the variables by hand (prompt overrides are not version-checked). Shipped prompt versions are now relationship 1.2.0, requires 1.3.0, artifacts 1.2.0 and classify 1.2.0; the `requires` prompt no longer renders a "Control Domain" suffix.
-- Import rejects a catalog with a group whose title is empty or blank (`InvalidArgument`, naming the group's `id` and position). OSCAL requires every group to have a title; give the group one, or move its controls to the catalog's top level.
-- `pkg/oscal`'s `Assembler` no longer wraps controls that have no group in a placeholder group (`id` `default`, empty title); they become top-level controls. A catalog assembled by an earlier build may contain that placeholder and is now rejected on import: re-assemble it, or remove the group as above.
-- Compare runs from the same build only.
-
-OSCAL parameter text (#260):
-
-- Label-only OSCAL parameters now render as `[Assignment: <label>]`, and a parameter's set value is used over its label (a resolved profile's chosen value was previously hidden by the label).
-- Re-importing such a catalog changes its control statements, so cached LLM results for those controls miss once, their embeddings are recomputed, and jobs re-run against the new text.
-- Compare runs from the same build only.
-
-Crosswalk export (#260):
-
-- `GetCrosswalk` (gateway) and `crosscodex crosswalk` are new.
-- The graph now holds a second `SEMANTIC_MATCH` edge per judged pair per job, with the new property `stage: synthesized` (plus `viability` and `is_viable`); analyzer edges get `stage: analyzer`. Anything that counts or traverses `SEMANTIC_MATCH` (admin `QueryGraph`, `Traverse`, ad-hoc Cypher) now sees twice as many edges unless it filters on `stage`. Edges written before the upgrade have no `stage`; crosswalks read them as analyzer edges.
-- Jobs completed before the upgrade have no synthesized edges, so the default `crosscodex crosswalk` (stage `synthesized`) is empty for them. Re-run those jobs (`crosscodex run start ...`; cached results make it cheap) or read the analyzer's verdicts with `--stage analyzer`.
-
-Bounded multi-generator candidates (#259):
-
-- `aggregate_score` in `requires` provenance is now a fused ranking value, the sum of weight / (60 + rank) over the generators that found the target, not a weighted average of scores. Compare it only within one source's candidates.
-- Each candidate's `requires` provenance lists every generator that contributed, with its `rank` in that generator's list for the source (tied scores share the mean position).
-- A relationship pair's `similarity_score` is always the embedding cosine of the pair, whichever generators found it.
-- Candidates are capped per source by the new `analysis.candidates.max_per_source` (default 10, at least 1), so keyword and level generators no longer send every match to the pair analyzers; keyword and level give every match the same score, so when they are the only generators that find a source's targets, the targets kept under `max_per_source` are the first by target ID, not the most relevant. A config where an enabled semantic or lexical `top_k` (default 10 when unset) exceeds it fails to load; raise `max_per_source` or lower `top_k`.
-- New `lexical` generator (BM25 over control text), disabled by default.
-
-The graph storage hardening in #148 makes these breaking changes:
-
-- Tenant IDs are limited to 52 characters (3-52 lowercase letters, digits and hyphens). Existing longer tenants stop working and must be re-provisioned under a new ID; see the "Tenant IDs longer than 52 characters" note linked below for the detection query and steps.
-- Derived edge ID formats changed, so existing graphs do not deduplicate against newly written edges.
-- Temporal graph properties (`valid_from`, `valid_to`, `analyzed_at`) use a new fixed-width encoding.
-- Node and edge properties that use a reserved key (such as `id` or `valid_from`) are rejected.
-- `BulkCreateEdges` rejects requests with more than `graph.max_bulk_edges` edges (default 1000).
-- `CreateEdge` and `BulkCreateEdges` reject a `temporal.confidence` outside 0 to 1.
-- The never-populated `BulkCreateEdgesResponse.errors` field (field 3) is removed and reserved; `BulkCreateEdges` reports failures only as the RPC status.
-- The unused `tenants.allowed_tenants` config key is removed; delete it. A config file that still sets it fails to load (see unknown config keys below); `CROSSCODEX_TENANTS_ALLOWED_TENANTS` is ignored.
-
-Graphs written before this change must be rebuilt. Follow the "Upgrade note (#148)" in [docs/dev/design-principles.md](docs/dev/design-principles.md#graph-data-model).
-
-The pre-release schema migrations are collapsed into one baseline, `001_initial_schema`. A database migrated by an earlier build cannot be upgraded; `crosscodexd` and `crosscodexd migrate` refuse it, saying to recreate it. Drop it (for the compose deployment, `task deploy:down VOLUMES=1`) and recreate it with `crosscodexd migrate`.
-
-Unknown config keys:
-
-- A config file (system, user, drop-in, profile, project or `--config`) or CLI flag override that sets a key that is not a configuration field now fails to load instead of being silently ignored. This catches misspellings (`pipeline.stage_timout`) and keys that were removed (`analysis.relationship.top_k`, `tenants.allowed_tenants`). One error lists every unknown key in every file layer and CLI flag override, so all of them can be fixed in one pass, each with its dotted path, `file:line:column`, a "did you mean" suggestion when a valid key is close, and the valid keys at that level; a removed key says what replaced it. Example: `unknown configuration key "pipeline.stage_timout" at /etc/crosscodex/config.yaml:2:3: did you mean "stage_timeout"? (valid keys under pipeline: addr, endpoint, max_concurrent_jobs, stage_timeout)`. `tenant_overrides` entries are checked the same way, and a global-only key set in one names the keys that can be overridden. Environment variables are not checked: a `CROSSCODEX_*` variable that matches no key is still ignored.
-- Loading now reports every problem at once instead of stopping at the first: every invalid value in every section, values of the wrong type (text for a number, a value where a section belongs), and the invalid values alongside any unknown keys. A value of the wrong type is reported against the file, line and column (or CLI flag, or environment variable) that set it, such as ``pipeline.max_concurrent_jobs at /etc/crosscodex/config.yaml:4:24: cannot unmarshal !!str `many` into int``, instead of a line in the merged configuration. A float setting set to `.nan` is rejected. The CLI prints the problems one per line under a single summary line. Each error keeps its message (with `(set in <file>)` where the value came from a file, now also for `analysis.engine`, `analysis.requires`, `analysis.artifacts`, `analysis.artifact_adjudication`, `analysis.candidates`, `worker`, `pipeline` and `retention`), joined one per line. A setting whose rule involves another, such as `tls.mode mutual` needing `tls.cert`, `tls.key` and `tls.ca`, is reported once, under the setting that imposes the rule.
-- A top-level key that only holds a YAML anchor, such as the compose idiom `x-common: &common`, is an unknown key and is rejected. Define the anchor on the first place that uses it, inside a real section, and refer to it from the others; anchors do not reach across files:
-
-  ```yaml
-  tls:
-    targets:
-      llm: &mtls
-        mode: mutual
-        ca: /etc/crosscodex/ca.pem
-      nats: *mtls
-      db:
-        <<: *mtls
-        cert: /etc/crosscodex/db.pem
-  ```
-
-- `<<` merge keys and aliases now take effect over the compiled defaults and earlier layers. Before, `logging: {<<: {level: debug}}` loaded with the default level `warn`, because the default's explicit `level` beat the merged one. Within one mapping, a key set explicitly still wins over a merged one, and in `<<: [*a, *b]` the earlier entry wins, as YAML specifies.
-- A key written through an alias (`*k: debug`) that names the same setting as another key in its mapping is refused, with both lines (#295). Before, the later key silently won. Remove one of the two keys.
-- `crosscodex config set <key> <value>` and the new `crosscodex config unset <key>` edit only the user config, and write it only if the configuration loads with the change, every other layer and `--profile` included (only that profile; others are not checked). A misspelled key, an invalid value, a key that names a section or list, a path through an alias (`<path> is an alias to another section`), or a change to a section or value whose anchor an alias in the file refers to (the error names the aliases), is refused with the reason, and the file is left byte-identical. When a change depends on another setting (such as `tls.mode mutual` on `tls.cert`, `tls.key` and `tls.ca`), set that one first. The file is replaced atomically, keeping its permissions and owner (a new one is created `0600`; a config owned by another user is refused unless the command can give the new file that owner), and a symlinked user config is written through to its target; a dangling symlink is refused.
-- When the configuration does not load, every command fails with the error, except the `crosscodex config` commands: they print it as a warning and still run. If the user config is the cause, `config unset` removes an unknown key and `config set` fixes a value, one problem per change: a change is written if it removes at least one problem and adds none (the remaining ones are printed as a warning), and refused if it adds a problem or replaces a bad value with another bad one. A rule spanning settings counts as one problem under the setting that imposes it, so `tls.mode mutual` stays a problem until `tls.cert`, `tls.key` and `tls.ca` are all set: set those first, or `tls.mode` back to `off`. If some problem has no setting path (a document whose root is not a mapping, such as a YAML list; a file that does not parse is refused outright, fix its syntax by hand), a change is written only if it makes the configuration load. If a problem's value comes from another layer (system config, drop-in, profile, environment variable), set and unset refuse and name it: fix that file first. A layer that only loads together with the user config (a drop-in sets `llm.gateway_mode: true`, the user config sets `llm.gateway_url`) does not count as broken. A map key a dotted path cannot hold (one containing `.`, `[`, `]` or `"`) is written quoted, both in errors and in `config set`, `get` and `unset` keys, for example `crosscodex config unset 'llm.tenant_overrides["a.b"]'`. `config show` and `config get` have no resolved configuration to print, so they report the error once instead.
-
-Tenant administration (#31):
-
-- The gateway refuses every non-health request, with `PermissionDenied`, from a tenant whose `tenants` row is missing, suspended or deleted. The initial schema creates the `tenant_admin` role that `crosscodexd admin tenant` connects as, so tenants can only be provisioned after `crosscodexd migrate` runs. Once crosscodexd has migrated, set the role's password and `CROSSCODEX_DATABASE_TENANT_ADMIN_DSN`, then run `crosscodexd admin tenant create` for each authenticated tenant before sending it traffic; requests from that tenant are refused until then. Roles `all` and `gateway` refuse to start until `crosscodexd migrate` has provisioned `tenants.default_tenant`. See [Tenant administration](deploy/README.md#tenant-administration).
-- The gateway refuses, with `PermissionDenied`, a request whose `tenant_context` names a tenant other than the one its client certificate authenticates. Before, the gateway replaced the named tenant with the certificate's and answered for that one, so `crosscodex catalog list --tenant acme` with a certificate for `default` listed `default`'s catalogs, and `run start --tenant acme` started a job for `default`. Omit `--tenant` (it defaults to the certificate's tenant), or connect with a certificate issued for the tenant you name.
-
-Analysis stage limits (#237):
-
-- Timed-out LLM calls are no longer re-sent by default. A call that hits the client's deadline, or that the gateway or provider answers with HTTP 408 or 504, fails its task as `timeout` with one upstream attempt, because the provider may already have billed it. Before, such a task was re-sent up to `analysis.engine.max_retries` times (and in direct mode the client itself also retried a deadline or a 504, up to `llm.max_retries` times). Set `analysis.engine.retry_on_timeout: true` (tenant-overridable through `analysis.engine.tenant_overrides`) to re-send them. A malformed task payload (`task_invalid`), a tenant mismatch and an unstored audit record are never re-sent. `analysis.tasks.retried` gains a `cause` attribute (`timeout`, `rate_limit`, `other`). The per-task bound on upstream calls is in [Task retries](#task-retries).
-- `pipeline.stage_timeout` now caps every analyzer stage. Its default is 24h (was 30m, unused), and `0` is rejected: a config that sets `stage_timeout: 0` or more than `168h` fails to load. Raise it if a catalog's stage legitimately runs longer than 24h.
-- `analysis.engine.task_timeout` changed meaning. Before, it was one deadline for a stage's whole batch of LLM tasks, so any real catalog failed after `task_timeout`. Now it is an idle timeout across the whole worker pool: a stage fails only when no worker anywhere reports progress for that long. Total time per stage is capped by `pipeline.stage_timeout` instead (default 24h).
-- Split deployments: each LLM worker remembers an abandon for its own host's `pipeline.stage_timeout`, and `worker.max_abandoned_collections` is likewise per worker host. Set `pipeline.stage_timeout` on worker hosts to the same value as on pipeline hosts, or larger. A smaller value makes workers forget abandons early and run tasks nobody reads.
-- Mixed versions: workers from before this release publish no progress ticks, so a new pipeline with old workers still fails a stage queued behind another stage at `task_timeout`. Upgrade workers with, or before, pipelines.
-- Analyzer `enabled` settings now take effect. Before, every job registered all five analyzers whatever `analysis.<analyzer>.enabled` said, and each ran with whatever models it had: classification and embedding ran even when disabled; artifacts, requires and relationship ran whenever their `models` were set, so a disabled analyzer with models still billed its LLM calls, and with the defaults (`enabled: false`, `models: []`) they ran with zero LLM tasks, so jobs completed with no mappings and no sign that analysis was off. Now a disabled analyzer gets no stage and makes no calls. What changes for you:
-  - Classification and embedding default to enabled, so a default configuration still runs them; one that set them `false` no longer runs them.
-  - Artifacts no longer runs unless `analysis.artifacts.enabled: true`. A configuration that set `analysis.artifacts.models` without enabling it used to extract artifacts and now does not.
-  - Relationship and requires likewise run only when enabled. Both default to off, so a stock deployment produces no mappings until you enable `analysis.relationship` (see [Analyzer `enabled` settings](#analyzer-enabled-settings)).
-  - A configuration that enables an analyzer without what it needs no longer loads: embedding without classification, or requires or relationship without embedding or without an enabled `analysis.candidates.generators` entry.
-  - A job left running across the upgrade, or across a change to these settings, fails when it resumes if its analyzers differ from the enabled ones, naming each one. Start a new job.
-- `crosscodex run cancel` now records the cancellation. Before, the cancelled job's context was also used to write its final state, so every write failed: the job stayed `RUNNING` and resumed at the next daemon start. Stages running at the cancel end with the new stage status `cancelled`. A daemon shutdown still leaves its jobs `RUNNING` for resume, and no longer publishes a `cancelled` job state for them.
-- When an analyzer stage times out, fails to dispatch, or its job is cancelled, LLM workers drop that stage's still-queued tasks instead of calling the model for results nobody reads; a resumed or retried job's new run is unaffected. Only workers and pipelines from this release do this: an older worker runs every task (and sends no progress ticks, see above), and a newer worker runs tasks from an older pipeline normally. See [Control Messages: Abandoned Collections](docs/dev/audit-streams.md#control-messages-abandoned-collections).
-
-SDK and prompt changes:
-
-- `natsbus.Client` gained `PublishWorkerProgress` and `SubscribeWorkerProgress`. Implementations outside this repo (`pkg/natsbus` is public) must add them.
-- `pkg/natsbus` subject builders reject job IDs longer than 128 bytes with `ErrInvalidJobID`.
-
-Attestation fails closed (#240):
-
-- An attested pipeline job now completes only once its whole attestation is stored: a signed layout, a link per analyzer, synthesis and graph, a chain that verifies, and the bundle. Before, every attestation failure was logged and ignored, so jobs completed with a partial attestation or none. A job that cannot be attested now fails with an error that names the step and object and says what to do. See [Cryptographic Attestation](#cryptographic-attestation).
-- `attestation.enabled` now takes effect, per tenant through `attestation.tenant_overrides`. When it is `true` (the default) for any tenant, roles `all` and `pipeline` refuse to start unless that scope's `private_key_path` and `public_key_path` are both set, load, and are one key pair; with `tls.fips.enabled` the key must be on a FIPS-approved curve. Before, the daemon refused only empty global paths, even with attestation disabled, and a key that did not load started the daemon and then left every job unattested. The `deploy/` stack and `test/e2e` already supply keys. A configuration of your own that does not: generate a key pair (`task deploy:certs` writes one to `deploy/certs/`) and set both paths, or set `attestation.enabled: false` to run jobs unattested, which the daemon logs at startup.
-- `attestation.include_byproducts`, the per-tenant `expiry_duration` and key paths, and FIPS mode now apply to the pipeline's attestations; they were ignored.
-- Analyzer link digests are now SHA-256 of each analyzer's stored result. Before, every production analyzer's link recorded `sha256` of the analyzer's name, so the chain attested nothing about results. Bundles stored before this change still verify their signatures but not against results.
-- A job left running across the upgrade resumes as before; if its synthesis or graph stage completed without a stored link, it fails and says to start a new job.
-- New settings `attestation.storage_retries` (default 3) and `attestation.storage_retry_delay` (default 2s) bound how long an attestation write is retried before the job fails.
-- Every layout step and link is bound to its job: it records `job:<tenant>/<job-id>` with the digest of the job's stored config, and verification refuses a link or bundle from another job. Before, nothing signed named the job, so with the shared global key one job's attestation verified as another's.
-- `crosscodex results verify` now verifies a job's whole stored bundle and requires `--public-key`, `--tenant` and `--job-id`; it prints the job and its config digest. Before, it verified a single link and reported `Status: Structure valid` without a key; given a bundle it failed.
-- New command `crosscodex run retry <job-id>` (gateway RPC `RetryJob`, `POST /v1/jobs/{job_id}/retry`): `--from-failure` resumes a failed or cancelled job in place, otherwise a new job starts with the same config. Before, retrying needed the pipeline's own RPC, which role `all` does not serve. A failed or cancelled job with no failed or cancelled stage (one whose attestation could not be stored) now resumes instead of being refused, and a job whose failure a retry cannot fix (an attestation that does not verify, changed analyzers, no catalog) is refused with `FailedPrecondition` and left unchanged.
-- `jobs` gains an `error_class` column, folded into the pre-release baseline `001_initial_schema`. A database created by an earlier build lacks it; `crosscodexd` now refuses to start on such a database, saying to recreate it (`task deploy:down VOLUMES=1`, then `crosscodexd migrate`).
-- Cancelling and retrying: a retry of a job whose cancelled run is still stopping is refused (`FailedPrecondition`, "still stopping") until `crosscodex run status` shows it is no longer running, so a retry never runs beside the cancelled run; concurrent retries of one job start it once. Embedded mode now refuses `run cancel`, since the job is run, and can only be stopped, by the daemon. `JobProgress` gains `cancelled_steps`, and `run status` prints the completed, failed and cancelled stage counts.
-- `gateway.PipelineBackend` gains `RetryJob`. Implementations outside this repo must add it. `attestation.Generator.VerifyChain` takes the expected subject and returns a `*VerifiedChain`, and `VerifiedLayout.KeyIDs` lists only the keys whose signatures verified.
-- `pipeline.New` takes a `pipeline.Attestors` (built by `pipeline.NewAttestors`) in place of an `attestation.Generator` and `config.AttestationConfig`. `attestation.Generator.VerifyChain` now requires the layout and one link per layout step (`ErrMissingLink`, `ErrUnexpectedLink`) and verifies every signature; callers that passed a nil layout or a partial chain get an error.
-
-LLM result reuse (#243):
-
-- The pre-release baseline `001_initial_schema` changed again. It adds the tables `llm_result_cache`, `job_cache_entries` and `job_cache_stats`, a `(job_id, tenant_id)` unique key on `jobs`, and the column `job_stages.cache_attempt`. `crosscodexd` refuses to start on a database created by an earlier build and names the missing column. Recreate it: `task deploy:down VOLUMES=1`, start the stack again, then run `crosscodexd migrate`.
-- New API fields, all additive: `JobConfig.no_cache`, `StartAnalysisRequest.no_cache` and `PipelineJob.cache_summaries` (`GetJob` only), with the enums `ResultCacheMode` and `ResultCacheAttestation`. Existing clients are unaffected. `run status --json` gains a `cache` key.
-- New `jobs.error_class` values: `result_cache_unavailable` and `llm_unavailable` (both retryable) and `result_cache_corrupt`. `run retry` refuses a `result_cache_corrupt` job in both forms, except a new job from a job that already had `--no-cache`. The remedy is a new job with `--no-cache`.
-- Each analyzer's attestation link now pins the material `<analyzer>.cache_manifest`, and the job's layout requires it. The link also records the byproducts `result_cache.mode`, `result_cache.reason` and `result_cache.attempt`.
-- Changing the attestation key pair, globally or through a tenant override, ends reuse of results from earlier jobs. Those results are recomputed, and nothing is flagged as corrupt.
-- A tenant whose jobs are not attested (`attestation.enabled: false`, globally or for the tenant) gets no reuse, not even of its own earlier attempts. Startup logs this for each such scope.
-- If the pipeline and worker processes run with different `llm.default_model` or `llm.embedding_model` values, the cache stays correct but reuse drops. A request with no model alias is keyed by the pipeline's default, while the worker answers with its own, and a result is stored only when the model that answered is the one the job probed.
-- `GetJob` and `ListJobs` now set `PipelineJob.error` on a failed job, so `run status` prints an `Error:` line and `run status --json` an `error` object (one line, control characters removed, at most 2048 bytes); before, both were always empty. The message is written for the job's owner: a failed stage's own message; the full error when the job's analyzers changed, its config names no catalog or its target catalog has no control with a statement; otherwise `job <id> failed because of an internal error (error class <class>)`, the commands that run it again as its class allows (resume it with `run retry --from-failure`, or start a new job, with `--no-cache` for `result_cache_corrupt`), and the trace ID (or, with tracing off, the job ID) to give your operator, who finds the full error in the daemon's `job failed` log line. Each stage's error (`JobStage.error`) follows the same rule, and its full error is in the `stage failed` or `job failed` log line. A job that failed before this change keeps the error it recorded, which can include internal detail such as a database error, and `GetJob` and `ListJobs` now return it to the job's owner and to admins.
-
-Identity lifecycle (#195):
-
-- Tenants and SAME_AS verdicts can no longer be deleted by any role short of the database owner or a superuser deliberately disabling triggers (see [Identity Lifecycle](docs/dev/design-principles.md#identity-lifecycle)). Retire a tenant or reviewer with the soft-delete commands under [Tenant administration](#tenant-administration).
-- `adjudicate artifacts decide` requires a registered reviewer; register reviewers with `crosscodexd admin reviewer add`.
-
-Cross-catalog analysis (#210) makes these breaking changes:
-
-- `crosscodex run start` requires `--target <catalog-id>`; `run start --source X` alone is refused before connecting. Pass `--target X` for the previous behaviour (analysis within one catalog), or another catalog's ID to map X's controls onto that catalog's. `--bidirectional` with `--target` equal to `--source` is refused. A job that failed before this change recorded `crosscodex run start --source X` (no `--target`) in its error, which the new CLI refuses; `run status` still shows the error as recorded, and a `run retry` refusal quotes it, then ends with a command built from the job's config (`--source X --target X`). See [8. Start an analysis](#8-start-an-analysis).
-- `StartAnalysis` and `CreateJob` reject a request without `target_catalog_id`, or with `bidirectional` when the target equals the source, with `InvalidArgument`. Both refuse a source or target that is not one of the caller's tenant's imported catalogs with `NotFound`, before any job is stored.
-- A job created before the upgrade has no target in its stored config. It keeps running, resumes and retries within its one catalog.
-- `CreateJob` records each catalog's name and version in the job's config (`JobConfig.source_catalog` / `target_catalog`), overwriting whatever the caller sent, so `run status` and `results export` keep showing the labels the job was created under after a catalog is re-imported under another name. A job created before the upgrade has none: both commands show the catalog's current name, and say so.
-- `ListJobMappings` responses gain an `analysis` field (`JobAnalysis`: the job's source and target catalogs and direction). `results export` JSON output gains an `analysis` key, and `results export --format csv` appends nine job-level columns after `is_viable`: `job_source_catalog_id`, `job_source_catalog_name`, `job_source_catalog_version`, `job_target_catalog_id`, `job_target_catalog_name`, `job_target_catalog_version`, `job_bidirectional`, `job_source_catalog_snapshot` and `job_target_catalog_snapshot`. A `*_snapshot` column is `true` when that side's name and version were recorded when the job was created, and `false` for a job created before this change, whose labels are the catalog's current ones; JSON carries the same as `snapshot` on each catalog. Scripts that read CSV columns by position must account for them. A CSV cell taken from a catalog (control and catalog IDs, names, versions) that would start with `=`, `+`, `-` or `@` now gets a leading `'`, so a spreadsheet does not run it as a formula; strip it if you compare IDs.
-- `run status` prints `Source catalog`, `Target catalog` and `Direction` lines, and its `--json` output an `analysis` object.
-- Import records a catalog's OSCAL `metadata.version`. Catalogs imported earlier show the version as "not recorded" until they are imported again.
-- A crosswalk job whose target catalog has no non-section control with a statement fails before any analyzer runs, with the new `jobs.error_class` value `empty_target_catalog`. `run retry` refuses it (`FailedPrecondition`) with or without `--from-failure`, since a retry or a new job with the same config reads the same catalog; start a new job with another target (re-importing the target with statements gives it a new catalog ID).
-- The shipped `requires` (1.2.0), `relationship` (1.1.0), `artifacts` (1.1.0) and `classify` (1.1.0) prompts treat catalog values as untrusted data. Each control's ID, framework, type, level and control domain are one field per line inside `<source_metadata>` / `<target_metadata>` (`<control_metadata>` for `artifacts`), with no quotes around the domain. `${source_framework}` / `${target_framework}` no longer appear in the system message. The system message says that tag contents are data, not instructions. Every prompt value, catalog values and the `artifact_same_as` (now 1.2.0) artifact names and samples, is NFKC-normalized, so fullwidth and small-form look-alikes such as `＜` fold to ASCII, and is cleaned and has `&`, `<` and `>` entity-escaped. The limits apply to the escaped text: statements keep their character limits, and short values get at most 200 bytes. Prompt overrides are not version-checked, so update them by hand. Results can shift against earlier runs.
-
-Mapping on in the compose stack:
-
-- `deploy/config.yaml` now enables `analysis.relationship` and `analysis.requires`, with the `semantic` candidate generator. Before, both were off, so a job on the compose stack completed with zero mappings. A job now makes pair calls as well: about source controls × 10 × 6 (relationship 3 + requires 3), plus critique calls, so it takes longer and costs more (see [deploy/README.md](deploy/README.md#what-an-analysis-runs-and-what-it-costs)). Set `enabled: false` there to go back. Their panels use the aliases `panel-1..3`, which your gateway config must define (see "Independent panels" above).
-- The compiled defaults are unchanged: a `crosscodexd` with no config file still runs no pair analyzers.
-
-Mapping confidence:
-
-- A relationship mapping's confidence is now the panel's agreement times the mean `analysis.relationship.confidence_weights` weight of the winning votes' reported `CONFIDENCE` (see "Confidence" under [Read a job's mappings](#9-read-a-jobs-mappings)). Before, it was the agreement alone, so a one-sample panel gave every mapping 1.000 and `--min-confidence` and `synthesis.confidence_threshold` filtered nothing. Jobs run after the upgrade report lower confidences than earlier jobs on the same catalogs, and with the default weights and threshold a one-sample panel's LOW mappings are no longer viable. Compare runs from the same build only. Set all three weights to 1 to get the old values back.
-- The agreement alone is a new `agreement_fraction` property on each `SEMANTIC_MATCH` graph edge and in the relationship analyzer's stored results.
-- Cached LLM results are still reused: the prompts and requests are unchanged, and confidence is computed from the cached responses when a job aggregates them. Changing `samples_per_model` does change the requests (a panel of more than one sample uses `sampling_temperature` instead of 0), so the compose stack's switch to the `panel-1..3` aliases (one sample each) sends its relationship and requires requests to the model again once.
-- New config key `analysis.relationship.confidence_weights` (`high`, `medium`, `low`). A config that sets a weight outside (0, 1], or a lower level above a higher one, fails to load.
-
-Consensus thresholds:
-
-- The compiled default `consensus_threshold` of `analysis.requires` and `analysis.artifact_adjudication` is now 0.66 (was 0.67). A panel decides when votes for the majority / valid votes ≥ the threshold, and 2/3 is 0.666…, so at 0.67 a three-sample panel decided only when unanimous: a two-of-three requires vote wrote no REQUIRES edge, and a two-of-three adjudication left the pair undecided. Now two of three decide. Expect more REQUIRES edges and fewer undecided artifact pairs; pairs already closed as undecided stay undecided. A config that sets 0.67 explicitly keeps the old behavior.
-
-Analyzer-stage export:
-
-- `results export --stage analyzer` no longer reports a viability, because that stage has none. JSON mappings omit `viabilityScore` and `isViable` (before: `0` and `false`), and the CSV `viability_score` and `is_viable` cells are empty (before: `0.000` and `false`). The columns stay where they were. The `synthesized` stage is unchanged.
-
-Certificate generation:
-
-- The deploy PKI generator moved from `deploy/certs/gen.go` to `deploy/certgen/gen.go`, because a regeneration now replaces the whole `deploy/certs/` directory. Keep nothing else in `deploy/certs/` (or in a custom `CERTS_DIR`).
-- `deploy/certgen/gen.go` and `internal/testcerts/gen.go` keep a set that verifies instead of always regenerating, and they verify more: key/certificate pairs, the required SANs, the fingerprint, the attestation keypair (deploy) and at least a day of validity left. A set that fails any check is replaced on the next `task deploy:certs` or `task test:integration:generate-certs`; you no longer delete `deploy/certs/.fingerprint` by hand to pick up a new SAN.
-- The embedded daemon's `$XDG_STATE_HOME/crosscodex/pki/` is generated the same way. A `pki/` directory holding certificates without a `.fingerprint` (not generated by the CLI) is no longer overwritten when invalid; the CLI stops with the reason instead. Remove the directory to get a generated set.
-
-Model answers cut off at `max_tokens`:
-
-- A model call that returns no answer because the model stopped at the analyzer's `max_tokens` now fails its stage with error class `llm_output_truncated`. Reasoning models do this when thinking uses the whole budget, and classification's budget is 20 tokens. Before, the empty answer was dropped and the job completed with those controls' results missing. Any such task fails the stage, even when others answered, so a job no longer completes with silent gaps. The task is not retried, because the same request gets the same reply.
-- The job's message names the setting to raise (`analysis.classification.max_tokens` and so on) and points to turning the model's reasoning off in the gateway instead (see "llama.cpp, vLLM or another OpenAI-compatible server" in [deploy/README.md](deploy/README.md)). The class is retryable: after either fix (restart `crosscodexd` after changing its config), `crosscodex run retry --from-failure <job-id>` resumes the job.
-- Artifact adjudication records such a reply as the pair's failure (`model gave no answer within max_tokens`), and the LLM-assisted catalog structurer refuses it. A partial answer cut off at `max_tokens` is unchanged: the analyzer's parser judges it.
+Results are not identical from run to run. The pipeline is built on language models, so two runs over the same catalogs can accept slightly different rows, and scores move by a few points. Every result records the inputs, prompts and models that produced it; treat the output as suggestions to review, not as a deterministic answer. The v0.0.1 figures come from three catalog pairs judged by two independent models, counting only rows both agree on, and are recorded in [the 2026-12-20 results](test/eval/crosswalk/results/2026-12-20-typed-judges-and-held-out-pair.md). The second figure is a share of the mappings the pipeline proposed, so it overstates the share of all real mappings found. [Evaluating crosswalk quality](#evaluating-crosswalk-quality) describes the harness.
 
 ## Quick Start
 
-**Prerequisites**: Go >= 1.26, Task (taskfile.dev), container engine (podman or docker)
+There are two ways to run CrossCodex. Pick one before you start.
 
-### 1. Build from source
+| Path                                                         | What you get                                                                                            | Use it to                                                                                   |
+|--------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------|
+| **Local stack** (steps 1-9, recommended)                     | The `crosscodexd` daemon, its database, message bus and an offline model, in containers on your machine | Import catalogs, run an analysis, read mappings, export crosswalks                          |
+| **Embedded mode** ([last section](#embedded-mode-no-daemon)) | The CLI alone, with a development database                                                              | Import, list, inspect and validate catalogs, and render prompts. It cannot run an analysis. |
+
+Only the local stack produces an analysis result. The steps below follow it from a fresh checkout to an exported crosswalk.
+
+### Prerequisites
+
+To run it (the local stack):
+
+- **Git**, to clone the repository.
+- **Task** ([taskfile.dev](https://taskfile.dev)) 3.x. Every build and test command goes through `task`.
+- **Go**, the version in the `go` line of [go.mod](go.mod). `task build` and `task deploy:local` compile the CLI, and `task deploy:local` runs the certificate generator with `go run`.
+- **A container engine with Compose**: Podman with `podman-compose` (or the `podman compose` plugin), or Docker with the `docker compose` plugin. Podman is the default; set `CONTAINER_ENGINE=docker` for Docker.
+- **curl**, which the tasks use to poll the stack's health, and to download catalogs.
+- **python3**, for `scripts/fetch-oscal-docs.sh` (`task fetch:oscal-docs`). PyYAML is used when installed; without it the script falls back to a simpler parser.
+- **openssl**, or any other way to make 48 random hex characters, for the passwords in `deploy/.env`.
+- Network access for the first run, which downloads base images and builds the stack's images (the offline model image is large).
+
+To develop it, add:
+
+- **Git LFS**, only for the four PDFs under `test/ingestion/testdata/` that the ingestion integration tests (`task test:integration:ingestion`) import. Without it they are small pointer files.
+- **Venom** ([github.com/ovh/venom](https://github.com/ovh/venom)) for `task test:tooling`, `task test:e2e:venom` and the stress suite; **psql** and **pg_isready** (the PostgreSQL client package) for `task test:e2e:venom`; **jq** for `task test:e2e:venom:llm` and `task eval:crosswalk`.
+
+Protobuf tooling is not a prerequisite: `task generate` runs `buf` with `go tool buf`.
+
+### 1. Get the binaries
+
+Each tagged release attaches static `crosscodex` and `crosscodexd` binaries for Linux and macOS (amd64 and arm64) and a `checksums.txt` to its page on the [GitHub releases page](https://github.com/complytime-labs/crosscodex/releases). The files are named `<binary>-<os>-<arch>`, for example `crosscodex-linux-amd64`. They are bare executables, so mark them executable and install them under the plain names:
 
 ```sh
+chmod +x crosscodex-linux-amd64 crosscodexd-linux-amd64
+install -m 0755 crosscodex-linux-amd64 ~/.local/bin/crosscodex
+install -m 0755 crosscodexd-linux-amd64 ~/.local/bin/crosscodexd
+```
+
+Check the download against `checksums.txt` (`sha256sum --check --ignore-missing checksums.txt`) and, with the [GitHub CLI](https://cli.github.com/), [verify its provenance](#verify-a-release). A tagged release also publishes the container images the production stack runs ([Run a published release](deploy/README.md#run-a-published-release)).
+
+To build from a checkout instead:
+
+```sh
+git clone https://github.com/complytime-labs/crosscodex.git
+cd crosscodex
 task build
 ```
 
-### 2. Start the development database
+`task build` writes `bin/crosscodex` and `bin/crosscodexd`. Put them on your `PATH`, either for this shell or permanently:
 
 ```sh
-task dev:up
+export PATH="$PWD/bin:$PATH"
+# or copy them somewhere already on PATH
+install -m 0755 bin/crosscodex bin/crosscodexd ~/.local/bin/
 ```
 
-This starts PostgreSQL with AGE graph extension and pgvector.
+Check them with `crosscodex version` and `crosscodexd version` (`--version` works on both too).
 
-### 3. Configure the database connection
+#### Verify a release
 
-The dev database requires mutual TLS. Copy the full DSN that `task dev:up` prints:
+Every release binary and container image carries a build-provenance attestation, signed through Sigstore by the release workflow, that ties it to this repository and to the tag's commit. Verify a downloaded file, or an image, with the GitHub CLI:
 
 ```sh
-<!-- secretlint-disable-next-line @secretlint/secretlint-rule-database-connection-string -- documentation example with dev-only credentials (user: postgres, password: integration, host: localhost) -->
-crosscodex config set database.dsn "postgres://postgres:integration@localhost:15432/crosscodex_test?sslmode=verify-full&sslrootcert=.test-output/certs/ca.pem&sslcert=.test-output/certs/client.pem&sslkey=.test-output/certs/client-key.pem"
+gh attestation verify crosscodex-linux-amd64 --repo complytime-labs/crosscodex
+gh attestation verify oci://ghcr.io/complytime-labs/crosscodexd:v0.0.1 --repo complytime-labs/crosscodex
 ```
 
-### 4. Download OSCAL catalogs
+`--repo` is required (or `--owner`): it is the identity the attestation must name. The command fails if the file or image does not match an attestation from that repository. The images (`crosscodexd`, `crosscodex-cli`, `crosscodex-db`, `crosscodex-litellm-tls`) also carry an SPDX SBOM and BuildKit's own provenance, attached to the image index; read them with a BuildKit-aware tool such as `docker buildx imagetools inspect`. `crosscodex-db` is published for `linux/amd64` only; the other images also have `linux/arm64`. There is no `:latest` tag: name the release.
+
+The local stack in step 2 builds its own copy of the CLI, which matches the stack exactly, and steps 3 to 9 use that copy. You need `bin/` for embedded mode, for `crosscodexd migrate` and `crosscodexd admin`, and to run the CLI outside the checkout.
+
+### 2. Start the local stack
+
+The stack is persistent and offline: a small local model, its own ports, volumes and certificates (see [Try it locally](deploy/README.md#try-it-locally)). Create `deploy/.env` and set the three database passwords. They go into `postgres://` URLs, so use hex:
+
+```sh
+cp deploy/.env.example deploy/.env
+openssl rand -hex 24   # run three times; set POSTGRES_PASSWORD, APP_USER_PASSWORD and GRAPH_USER_PASSWORD in deploy/.env
+task deploy:local
+```
+
+The other values in `deploy/.env.example` can stay as they are for the local stack. The first run builds several images and takes a while. The task ends by building the CLI into `.local/crosscodex/bin/crosscodex` and printing how to call it with the stack's client certificate.
+
+The stack listens on port `50251` with mutual TLS. Define a shell function so the commands that follow can be typed as `crosscodex ...`; it adds the endpoint and certificate flags to every call. Run this from the repository root:
+
+```sh
+crosscodex() {
+  command "$PWD/.local/crosscodex/bin/crosscodex" --endpoint https://localhost:50251 \
+    --tls-ca "$PWD/.local/crosscodex/pki/ca.pem" \
+    --tls-cert "$PWD/.local/crosscodex/pki/client.pem" \
+    --tls-key "$PWD/.local/crosscodex/pki/client-key.pem" "$@"
+}
+crosscodex catalog list    # an empty list is the expected answer on a new stack
+```
+
+The function lives in that shell only. It shadows a `crosscodex` on your `PATH` until you close the shell or run `unset -f crosscodex`.
+
+`task deploy:local:down` stops the stack and keeps its data; `task deploy:local:down VOLUMES=1` also drops the data, key volumes and PKI. To restart only the daemon under Podman, run `podman stop` and then `podman start` on the `crosscodexd` container, or run `task deploy:local` again; `podman restart` refuses with `dependencies ... are not started`, because the `migrate` container the daemon depends on runs once and exits. For a stack with a real LLM provider, or the production layout, see [deploy/README.md](deploy/README.md).
+
+### 3. Download OSCAL catalogs
 
 ```sh
 task fetch:oscal-docs
 ```
 
-This downloads official NIST OSCAL catalogs to the `catalogs/` directory.
+This downloads official NIST OSCAL catalogs (SP 800-53 rev 5, SP 800-171 rev 3, CSF 2.0 and SP 800-218) to the `catalogs/` directory.
 
-### 5. Initialize a project
+### 4. (Optional) Initialize a project
 
 ```sh
 crosscodex project init
 ```
 
-### 6. Import a compliance catalog
+This creates `.crosscodex/config.yaml` and a `.crosscodex/prompts/` directory in the current directory, for project-level configuration and custom prompt templates. Nothing below needs it.
+
+### 5. Import a compliance catalog
 
 ```sh
 crosscodex catalog import catalogs/NIST_SP-800-53_rev5_catalog.json
@@ -564,7 +261,7 @@ Conversion can take minutes for a long PDF. The import fails and no catalog is s
 - the document is larger than `ingestion.max_document_bytes` (50 MiB by default; `ResourceExhausted`, refused before upload to the service);
 - conversion takes longer than `ingestion.convert_timeout` (10 minutes by default);
 - the ingestion service refuses the document for exceeding one of its own limits: pages, extracted output size, CPU or conversion time (`ResourceExhausted`; split the document, or ask an operator to raise the limit; the error reference leads to the service's reason in the server log);
-- the converted output carries no element roles, which is output from an ingestion service older than schema 1.4 (`FailedPrecondition`, nothing stored: convert the document again with crosscodex-ingestion schema 1.4 or later);
+- the converted output carries no element roles, which is output from an ingestion service older than schema 1.4, or declares a schema major other than 1 (`FailedPrecondition`, nothing stored: the message names the accepted schema, and you upgrade or downgrade the ingestion service and convert the document again; see [Which ingestion service to run](#which-ingestion-service-to-run));
 - the ingestion service refuses the document as invalid (`InvalidArgument`). The message names the reason ingestion gave and what to do, for example for a document with no structure when LLM extraction was not used: `no controls were found: the document has no headings, tables or numbered lines the service recognises, and LLM extraction was not used for this import (catalog.llm_extraction.enabled is false for this tenant, or the import asked to refuse it). Ask an operator to enable it, import without --no-llm-extraction, or import with a document mapping (--mapping <id>)`.
 
 A failed import can still leave objects in the tenant's storage; see the orphaned-output limitation under [Document ingestion](#document-ingestion).
@@ -594,7 +291,7 @@ To import a document under its own IDs, name a document mapping with `--mapping`
 crosscodex catalog import --document asvs --mapping owasp-asvs-5.0.0-pdf asvs.pdf
 ```
 
-A document mapping is a reviewed file on the ingestion server that says where a publisher's document prints its IDs, titles and text. crosscodex-ingestion README "Document mappings" lists the packaged ones, and the bundled compose pin in `deploy/compose.ingestion.yaml` includes them. The import prints `Structure: from mapping <id>`, and the controls and groups carry the document's own IDs. A document the mapping does not fit is refused (`InvalidArgument`) and no catalog is created. The mapping ID rules, the other refusals and the attestation fields are those of a [structured source](#import-a-structured-source).
+A document mapping is a reviewed file on the ingestion server that says where a publisher's document prints its IDs, titles and text. crosscodex-ingestion README "Document mappings" lists the packaged ones; which exist depends on the ingestion release you run. The import prints `Structure: from mapping <id>`, and the controls and groups carry the document's own IDs. A document the mapping does not fit is refused (`InvalidArgument`) and no catalog is created. The mapping ID rules, the other refusals and the attestation fields are those of a [structured source](#import-a-structured-source).
 
 A converted document can lose content. The import prints what the conversion left out, as ingestion reported it, and a verdict on whether content was lost. For example, a mapped import in which the converter could not read one row and one whole table:
 
@@ -628,7 +325,7 @@ Without ingestion configured, a document that is not OSCAL JSON is rejected as b
 
 #### Import a structured source
 
-A structured source (JSON, CSV or xlsx such as OWASP ASVS, NIST CSF 2.0, SP 800-53 xlsx or ATT&CK xlsx) is converted by crosscodex-ingestion through a mapping, which marks each element with a `role`. Output with roles (ingestion schema 1.3, crosscodex-ingestion#37; the bundled compose pin in `deploy/compose.ingestion.yaml` includes it) imports by the source's own IDs. Name the mapping with `--mapping` (API field `ingestion_mapping`), the ID of a mapping registered on the ingestion server (crosscodex-ingestion README "Structured sources" lists the bundled ones):
+A structured source (JSON, CSV or xlsx such as OWASP ASVS, NIST CSF 2.0, SP 800-53 xlsx or ATT&CK xlsx) is converted by crosscodex-ingestion through a mapping, which marks each element with a `role`. Output with roles (ingestion schema 1.3 or later) imports by the source's own IDs. Name the mapping with `--mapping` (API field `ingestion_mapping`), the ID of a mapping registered on the ingestion server (crosscodex-ingestion's `docs/usage/structured-sources.md` lists the packaged ones):
 
 ```sh
 crosscodex catalog import --document asvs --mapping owasp-asvs-5.0.0-json asvs.json
@@ -642,7 +339,7 @@ A mapping ID is 1-128 lowercase letters and digits separated by single `.` or `-
 
 With ingestion schema 1.4 the import also prints `Structure: from mapping <id>` and the output's `metadata.structure_method` is `mapping`. The mapping is the authority. Output without roles is refused (`FailedPrecondition`, see [Import a document](#import-a-document-pdf-html-docx)). Output that breaks the role contract (an id without role, an unknown role, a group without children, a group without a title, a group under a control, a blank title or id) is refused as an internal error and nothing is stored.
 
-### 7. List and inspect catalogs
+### 6. List and inspect catalogs
 
 ```sh
 # List all imported catalogs
@@ -666,26 +363,11 @@ crosscodex catalog content-hash structured.json
 
 `crosscodex results query "<cypher>"` runs a Cypher query against the tenant's graph and prints one line per row, then the row count (`No rows` when empty); a node prints as `(id:Label {property: value})` and an edge as `(source)-[id:LABEL {property: value}]->(target)`. The result carries no column names. Cells are cleaned of control characters and cut at 1000 bytes; `--json` returns every value in full.
 
-### 8. Start an analysis
+### 7. Start an analysis
 
-Analysis runs in the `crosscodexd` daemon. To try it on this machine without an API key, bring up a persistent, offline stack (a small local model, its own ports, volumes and certificates; see [Try it locally](deploy/README.md#try-it-locally)):
+Analysis runs in the `crosscodexd` daemon of the stack from step 2, so import the catalogs into that stack (step 5, with the `crosscodex` function from step 2 defined) and use their IDs from `crosscodex catalog list`. The commands from here on use the same function.
 
-```sh
-cp deploy/.env.example deploy/.env   # then set the three passwords: openssl rand -hex 24
-task deploy:local
-```
-
-The task builds the CLI and prints how to call it with the stack's client certificate. Check that it answers:
-
-```sh
-.local/crosscodex/bin/crosscodex --endpoint https://localhost:50251 \
-  --tls-ca .local/crosscodex/pki/ca.pem \
-  --tls-cert .local/crosscodex/pki/client.pem \
-  --tls-key .local/crosscodex/pki/client-key.pem \
-  catalog list
-```
-
-The stack has its own database, so import the catalogs into it with `catalog import` using the same flags. The commands below take those flags too. `task deploy:local:down` stops the stack and keeps its data; `task deploy:local:down VOLUMES=1` also drops the data, key volumes and PKI. To restart only the daemon under Podman, run `podman stop` and then `podman start` on the `crosscodexd` container, or run `task deploy:local` again; `podman restart` refuses with `dependencies ... are not started`, because the `migrate` container the daemon depends on runs once and exits.
+CPU-only inference on the stack's small model is slow. For a first run, pick the two smallest catalogs, `NIST_SP800-218_ver1_catalog.json` as the source and `NIST_CSF_v2.0_catalog.json` as the target, and read the **Cost** note below before pairing SP 800-53 with anything.
 
 An analysis maps the controls of a source catalog onto a target catalog (a crosswalk, for example CSF 2.0 onto SP 800-53):
 
@@ -696,8 +378,8 @@ crosscodex run status <job-id>
 
 - **Direction.** Pairs run source to target: each source control is compared with its most similar target controls. NIST IR 8477 relationship types are directional ("A is a subset of B" is not "B is a subset of A"). `--bidirectional` also maps the target's controls onto the source's. For target to source only, swap `--source` and `--target`.
 - **`--target` is required.** To analyse within one catalog (for example to find overlaps and REQUIRES dependencies in a catalog that carries no links of its own), pass its ID to both: `crosscodex run start --source <id> --target <id>`. Within one catalog, controls are already paired in both directions, so `--bidirectional` is refused there.
-- **What runs.** The job classifies and embeds the controls of both catalogs (and extracts their artifacts when `analysis.artifacts.enabled` is true; it is off by default), then runs the pair analyzers (`requires`, `relationship`) over the candidate pairs, then the critique, which re-reads the verdicts they accepted and flags the ones it judges wrong as `rejected` (or drops them, with `analysis.critique.veto: true`; see "Independent panels" under Upgrading). Each pair prompt names both requirements' frameworks, taken from the catalog names. A crosswalk whose target has no non-section, non-withdrawn control with a statement fails before any analyzer runs.
-- **Cost.** Groups (stored as containers, not controls), sections and withdrawn controls (OSCAL `status` prop `withdrawn`, stored as the control prop `status`; their `incorporated-into` / `moved-to` targets are kept too) make no LLM calls, and `embedding` also skips controls without a statement. For every other control of both catalogs (a job within one catalog counts it once), each enabled per-control analyzer makes: `classify` 1 call, `embedding` 1 per model in `analysis.embedding.models`, `artifacts` `models` × `samples_per_model`. Pair calls ≤ source controls × `max_per_source` (`analysis.candidates.max_per_source`, default 10) × panel size (`models` × `samples_per_model`), summed over the enabled pair analyzers (`analysis.requires`, `analysis.relationship`). The critique (`analysis.critique`, on by default) adds panel size (`models` × `samples_per_model`, default 3) calls per critiqued verdict: a relationship other than `NO_RELATIONSHIP`, or a REQUIRES `YES`. A pair proposed as both kinds is critiqued twice, so the ceiling per pair is two panels. On a catalog where most pairs are rejected the critique is a small addition; where most are accepted it adds up to as many calls as the relationship panel. Each panel stage also makes one probe call per alias before its calls, to check that the aliases are different models, and at most one read of the gateway's `/v1/model/info`, only when an alias's reply echoes the alias itself and gives a deployment ID. `--bidirectional` adds the reverse direction, whose sources are the target's controls, so pair calls become ≤ (source + target controls) × `max_per_source` × panel size, summed over the same analyzers: mapping CSF (about 100 controls) onto SP 800-53 (about 1,000) costs about 11 times the one-way pair calls, not twice. `crosscodex catalog list` and `catalog inspect` show each catalog's control count (sections and withdrawn controls included, so an upper bound; SP 800-53 rev 5 has about 200 withdrawn) before you start; `run status` shows both sides' while the job runs.
+- **What runs.** The job classifies and embeds the controls of both catalogs (and extracts their artifacts when `analysis.artifacts.enabled` is true; it is off by default), then runs the pair analyzers (`requires`, `relationship`) over the candidate pairs, then the critique, in which one critique model (the gateway alias `critic`) re-reads each verdict they accepted from the two requirements alone, reasons, and vetoes the ones it judges wrong: a vetoed pair is not a mapping, but stays listed with the critic's reason by `results export --stage analyzer --include-vetoed` (with `analysis.critique.veto: false` it is kept as a mapping flagged `rejected` instead). Each pair prompt names both requirements' frameworks, taken from the catalog names. A crosswalk whose target has no non-section, non-withdrawn control with a statement fails before any analyzer runs.
+- **Cost.** Groups (stored as containers, not controls), sections and withdrawn controls (OSCAL `status` prop `withdrawn`, stored as the control prop `status`; their `incorporated-into` / `moved-to` targets are kept too) make no LLM calls, and `embedding` also skips controls without a statement. For every other control of both catalogs (a job within one catalog counts it once), each enabled per-control analyzer makes: `classify` 1 call, `embedding` 1 per model in `analysis.embedding.models`, `artifacts` `models` × `samples_per_model`. Pair calls ≤ source controls × `max_per_source` (`analysis.candidates.max_per_source`, default 10) × panel size (`models` × `samples_per_model`), summed over the enabled pair analyzers (`analysis.requires`, `analysis.relationship`). The critique (`analysis.critique`, on by default) adds `models` × `samples_per_model` (default 1: the single `critic` alias) calls per critiqued verdict: a relationship other than `NO_RELATIONSHIP`, or a REQUIRES `YES`. A pair proposed as both kinds is critiqued twice. The critic reasons before it answers, so each critique call takes longer and uses more tokens than a panel call (`analysis.critique.max_tokens` bounds it). Each panel stage also makes one probe call per alias before its calls, to check that the aliases are different models, and at most one read of the gateway's `/v1/model/info`, only when an alias's reply echoes the alias itself and gives a deployment ID. `--bidirectional` adds the reverse direction, whose sources are the target's controls, so pair calls become ≤ (source + target controls) × `max_per_source` × panel size, summed over the same analyzers: mapping CSF (about 100 controls) onto SP 800-53 (about 1,000) costs about 11 times the one-way pair calls, not twice. `crosscodex catalog list` and `catalog inspect` show each catalog's control count (sections and withdrawn controls included, so an upper bound; SP 800-53 rev 5 has about 200 withdrawn) before you start; `run status` shows both sides' while the job runs.
 - **Reuse.** LLM results are reused across your tenant's jobs; other tenants never see them. A request identical to one an earlier job sent is answered from the cache instead of the model. Identical means the same rendered prompt, model alias, temperature, token limit and sample, answered by the same model and gateway deployment at the same `llm.model_revisions` revision.
   - **Which model.** Before analysis, each job makes one probe call per distinct model alias and kind (a completion with `max_tokens: 1`, or one short embedding) to learn which model the gateway serves. The model name the gateway returns and its deployment ID (LiteLLM's `x-litellm-model-id` response header, which changes when the model behind the alias changes) are part of every cache key, so a model change is a miss. A result is stored only when its call reports the same model and deployment as the probe. So an alias load-balanced across several gateway deployments is cached only for the deployment the job's probe reached: results from the others are sent to the model and not stored. To cache every deployment, give each its own alias. An alias is not cached in that job when its probe returns no model name, or returns only the alias itself and no deployment ID: a change of the model behind it could not be detected. To cache such an alias, set `llm.model_revisions.<alias>` and change it whenever the model behind the alias changes.
   - **Trust.** A result is reused only through a signed cache checkpoint. When a stage stops, the daemon signs one checkpoint over everything that stage run stored and reused, with the job's attestation key. Before reusing a result, the stage verifies the signature of the producing run and checks that its records still match what was signed. A result edited after it was stored, even by a database superuser, is never used: the stage fails as `result_cache_corrupt`. A run with no checkpoint supplies nothing, so its requests are sent to the model again. That covers a crashed run, a tenant without attestation, and a checkpoint signed by a key the daemon no longer trusts.
@@ -719,7 +401,7 @@ crosscodex run status <job-id>
     - The model gateway cannot be reached for the probe: the job stops before analysis (`llm_unavailable`, retryable).
     - The gateway stops answering, or the model's answers fail, mid-stage: once the stage has received only failed results, and no successful one, for `analysis.engine.success_timeout` (default 10m) while its failures keep arriving, the stage stops (`llm_unavailable`, retryable). See [Troubleshooting](deploy/README.md#a-stage-stops-it-received-only-failed-task-results).
   - **Retention.** Cached results are purged with the job that produced them, and with either catalog whose text they carried.
-- **Seeing what ran.** `crosscodex run status <job-id>` shows the source and target catalogs (name, version, ID and control count) and the direction. `crosscodex results export` carries the catalogs (ID, name, version) and direction: JSON under `analysis`, CSV in the `job_*` columns, which describe the job, not the row (in a bidirectional job a row's source control can come from the job's target catalog). Names and versions are the ones recorded when the job was created; for a job created before #210 they are the catalog's current ones, which `run status` marks "(current name; not recorded when the job was created)" and export marks with `snapshot: false` / `job_*_catalog_snapshot` `false`. A version shows as "not recorded" when import stored none. For a catalog imported under `--document`, `run status` adds `document version slug @ label (date · hash)` to the catalog's line and `--json` adds `version_display` and `supersedes_catalog_id`; `results export` and crosswalk export JSON carry `versionDisplay` and `supersedesCatalogId` in each catalog summary (empty outside a document). The CSV columns are unchanged. A CSV cell taken from a catalog that would start with `=`, `+`, `-` or `@` gets a leading `'` so a spreadsheet does not run it as a formula. JSON key names differ between the two commands: `run status --json` uses snake_case (`source_catalog`), while `results export` renders `analysis` and each mapping as proto JSON, in camelCase (`sourceCatalog`, `mappingId`), as mappings were before #210; only its top-level `job_id` is snake_case.
+- **Seeing what ran.** `crosscodex run status <job-id>` shows the source and target catalogs (name, version, ID and control count) and the direction. `crosscodex results export` carries the catalogs (ID, name, version) and direction: JSON under `analysis`, CSV in the `job_*` columns, which describe the job, not the row (in a bidirectional job a row's source control can come from the job's target catalog). Names and versions are the ones recorded when the job was created; for a job that did not record them they are the catalog's current ones, which `run status` marks "(current name; not recorded when the job was created)" and export marks with `snapshot: false` / `job_*_catalog_snapshot` `false`. A version shows as "not recorded" when import stored none. For a catalog imported under `--document`, `run status` adds `document version slug @ label (date · hash)` to the catalog's line and `--json` adds `version_display` and `supersedes_catalog_id`; `results export` and crosswalk export JSON carry `versionDisplay` and `supersedesCatalogId` in each catalog summary (empty outside a document). The CSV columns are unchanged. A CSV cell taken from a catalog that would start with `=`, `+`, `-` or `@` gets a leading `'` so a spreadsheet does not run it as a formula. JSON key names differ between the two commands: `run status --json` uses snake_case (`source_catalog`), while `results export` renders `analysis` and each mapping as proto JSON, in camelCase (`sourceCatalog`, `mappingId`); only its top-level `job_id` is snake_case.
 
 `run start` prints the job ID. Analysis runs in the `crosscodexd` daemon; embedded mode refuses it (see [Deployment Modes](#deployment-modes)).
 
@@ -734,7 +416,21 @@ stage  status  done/total  ok N  cached N  failed N  retried N  last success 42s
 - `retried` counts retry attempts, not tasks: a task retried twice adds 2. It includes re-sends of tasks whose result was lost (see [Task retries](#task-retries)).
 - `last success` is the time since a worker last completed a task, or `never`. A cache hit does not move it, so a stage served from the cache can show `never` while `done` rises.
 - A stage that runs again in the same job (`run retry --from-failure`, or a restart of `crosscodexd` that resumes the job) shows only its latest run: its counts start over, and a run re-dispatches every task of the stage, with the result cache answering the ones it can, so they show as `cached`. `done` never exceeds `total`. Stages that were not run again keep their own counts.
-- A stage with no recorded progress (not started, or run before this was recorded) has no row, and no `progress` object in `--json`. `--json` lists `tasks_total`, `tasks_done`, `tasks_succeeded`, `tasks_failed`, `tasks_retried`, `tasks_cache_hits`, `last_success_at` and `last_waiting_at` under `stages[].progress`.
+- A stage with no recorded progress (not started, or run before this was recorded) has no row, and no `progress` object in `--json`. `--json` lists `tasks_total`, `tasks_done`, `tasks_succeeded`, `tasks_failed`, `tasks_retried`, `tasks_cache_hits`, `last_success_at`, `last_waiting_at` and `failures` under `stages[].progress`.
+- A stage with failed tasks is listed under a further section, with its failures counted by reason and by the model the task was sent to (the alias in the daemon's config; `default model` when the task named none, as classify's do):
+
+  ```text
+  Failed tasks:
+    classify      1 rate_limited (default model)
+    requires      2 timeout (model panel-2)
+    relationship  1 output_truncated (model panel-2)
+    classify: completed; the controls of its failed tasks were left unclassified.
+    requires: completed; the pairs of its failed tasks were judged on the other votes, or skipped where more than analysis.requires.max_error_rate of a pair's votes failed.
+    relationship: stopped and produced no results; the job's Error line says why.
+    For timeouts, see "Tuning a self-hosted model server" in deploy/README.md.
+  ```
+
+  A line per listed stage says what its failures mean, from the stage's status. A stage that completed with failed tasks built its results from its other tasks, so a job can complete without some answers: check this section before relying on a completed job's results. A stage that failed or was cancelled produced no results; the job's `Error` line says why. A stage stops when more than `analysis.engine.max_truncated_rate` (default 0.05) of its tasks got no answer within `max_tokens` (`output_truncated`), when every task failed, or when its tasks keep failing with no success for `analysis.engine.success_timeout`; at or below that rate, truncated tasks are failed tasks like timed-out ones, and the stage completes without them. The reason is one of `timeout` (no answer within `llm.timeout`, or the gateway or provider timed out), `output_truncated` (no answer within the stage's `max_tokens`), `rate_limited`, `invalid_payload`, `audit_failed`, `tenant_mismatch`, `llm_error` (the LLM call failed for another reason: a refused connection, an HTTP error from the gateway or provider, an unusable response), `invalid_result` (a worker's result could not be read), `redispatch_failed` (a retry could not be sent) or `other` (any other worker error; the daemon log's `task failed` line has its `error_category`). A retried task counts once, with its last reason. The last line appears only when a task timed out; see [Tuning a self-hosted model server](deploy/README.md#tuning-a-self-hosted-model-server). When a completed stage had `output_truncated` tasks, a line after it says to turn the model's reasoning off in the LLM gateway or raise the stage's `max_tokens`; see [the max_tokens entry](deploy/README.md#a-stage-stops-tasks-got-no-answer-from-the-model-within-their-max_tokens-budget). In `--json` this is `failures`: a list of `{"reason", "model", "count"}` ordered by count, then reason, then model, whose counts sum to `tasks_failed`, and `[]` when none failed. Only counts are kept, never error text. If the daemon cannot read a stage's stored breakdown (a row an older `crosscodexd` wrote, or one changed outside crosscodexd), the stage's row reads `N failed; breakdown unavailable (see the daemon log)`, `--json` has `failures_unavailable: true` with `failures: []` (which then does not mean that no task failed), and the daemon logs why; the rest of `run status` is unaffected.
 - Jobs running at the same time take turns on the workers (`worker.tasks_per_turn` tasks per turn; tenants take turns first, then each tenant's jobs), so a small job started behind a large one is not held until the large one finishes. A stage is seen waiting when, over one flush interval (below), the workers finished only other work and the stage got no result. A running stage with unfinished tasks, seen waiting since its last success, is listed under a second section:
 
   ```text
@@ -759,7 +455,7 @@ crosscodex prompt render --analyzer critique --job <job-id> --source r3/SR-03.01
 - **The messages are untrusted text.** They carry catalog text. The text output prints them verbatim between `--- <role> ---` fences and `--json` JSON-escapes them. Never render either as markup.
 - **It shows the current configuration, not the job's.** The prompt templates and analysis settings (statement length bounds) are those of the daemon, or of embedded mode, running now. If they changed since the job ran, the prompt differs from the one the job sent.
 - **Without `--job`** the controls' types and levels are absent, and each framework is the catalog's current name. With `--job` the job's catalogs, the catalog names it recorded and its stored classify result are used, and `--source-catalog` and `--target-catalog` default to the job's.
-- **`critique` reviews one verdict.** Give exactly one of `--job` and `--verdict`. `--job` uses the verdict that job accepted for the pair, and is refused when the job accepted none, or accepted both a relationship and a REQUIRES for it (its critique stage reviewed each with its own prompt, and a render shows one): then use `--verdict` instead of `--job`, naming a relationship type such as `EQUIVALENT` or `REQUIRES`, with the job's justifications as repeatable `--justification`. `--verdict` and `--justification` apply to `critique` only. `--justification` needs `--verdict` and cannot be combined with `--job`.
+- **`critique` reviews one verdict.** Give exactly one of `--job` and `--verdict`. `--job` uses the verdict that job accepted for the pair, and is refused when the job accepted none, or accepted both a relationship and a REQUIRES for it (its critique stage reviewed each with its own prompt, and a render shows one): then use `--verdict` instead of `--job`, naming a relationship type such as `EQUIVALENT` or `REQUIRES`, with the job's justifications as repeatable `--justification`. The default critique prompt judges the pair blind: it names the kind of link claimed (a relationship or a prerequisite) and shows neither the verdict nor the justifications; a prompt override that uses `${proposed_verdict}` or `${justifications}` does. `--verdict` and `--justification` apply to `critique` only. `--justification` needs `--verdict` and cannot be combined with `--job`.
 - **Access.** Rendering from catalogs alone is open to any user of the tenant, as reading the catalogs is. With `--job` it shows the job's classifications and verdicts, so only the job's owner or an admin may use it. Anyone else gets the same `NotFound` as for an unknown job, another tenant's job or an unknown control (see [Roles and job access](#roles-and-job-access)).
 - **`--tenant`** names the tenant to act on. It must be the tenant your client certificate authenticates; by default that tenant is used.
 - **Limits.** IDs are limited to 256 bytes and `--justification` to 64 entries.
@@ -769,7 +465,7 @@ crosscodex prompt render --analyzer critique --job <job-id> --source r3/SR-03.01
 
 A cancelled job ends with status `CANCELLED`, and the stages that were running end `cancelled`; it is not resumed automatically. `crosscodex run retry --from-failure <job-id>` resumes a cancelled job from its first cancelled stage, as it resumes a failed job from its first failed one, keeping the stages that completed. A failed or cancelled job with no failed or cancelled stage, such as one whose attestation bundle could not be stored, resumes from where it stopped. A job whose failure a retry cannot fix (its attestation does not verify, its analyzers changed, its config names no catalog, its target catalog has no control with a statement, a cached result it reused failed its integrity check) is refused, unchanged, with the reason, the error as the job recorded it, and the command that starts a new job. Without `--from-failure`, `run retry` starts a new job with the same config and prints its ID, except for a job whose target catalog has no control with a statement or whose cached result failed its integrity check, which it refuses because the new job would fail the same way. The remedy for the second is a new job with `--no-cache`, which `run retry` does start for a job that already had it. A job stored as `bidirectional` within one catalog runs without the flag, whether resumed or retried as a new job. `run retry` asks for no confirmation: it deletes nothing and re-runs only stages that did not complete. A cancelled job keeps writing its cancellation for a moment after `run cancel` returns; until it stops, `run retry` is refused, saying to retry once `crosscodex run status <job-id>` shows it is no longer running. Embedded mode refuses it, as it refuses `run start`. A job is `COMPLETED` only once its attestation bundle is stored, so a cancel during that last step still cancels it; once the job is being recorded as completed, `run cancel` is refused (`FailedPrecondition`) and says to check `crosscodex run status`. A job interrupted by a `crosscodexd` shutdown is not cancelled: it stays `RUNNING` and resumes from its completed stages when the daemon starts again, including one stopped while its bundle was being stored.
 
-### 9. Read a job's mappings
+### 8. Read a job's mappings
 
 Once a job has completed, read its control mappings. Both commands take the job ID and the same filters:
 
@@ -813,11 +509,11 @@ crosscodex results candidates <job-id> --format csv --control <control-id>
 
 A job that is still pending or running returns an error saying mappings are available once it completes. A failed or cancelled job never produces mappings; start a new job. An unknown job ID returns not found. `mapping_id` equals the ID of the mapping's `SEMANTIC_MATCH` graph edge. `REQUIRES` is not a mapping and is not returned.
 
-**Cleaning state.** A mapping that [edge cleaning](#edge-cleaning-crosscodex-admin-cleaning) or a reviewer's [determination](#mapping-feedback-crosscodex-results) changed is marked, and the stored results are unchanged. `export` JSON adds a `cleaning` object (`state` `retired`, `restored` or `stale`; `source` `finding` or `determination`; `refId`, the finding or determination ID; `changedAt`; `graphApplied`) only on such mappings. CSV ends with a `cleaning_state` column, empty for a mapping nothing changed. `crosscodex results debug <job-id> <control-id|mapping-id>` prints a `Cleaning: retired: finding 1a2b3c4d5e6f` line under such a mapping, with the ID cut to 12 characters; it shows the synthesized stage only. `results debug` takes a control ID (every mapping of that control) or a mapping ID of the form `semantic-match_<job>_<source>_<target>` (that one mapping); it prints each mapping's consensus relationship, confidence, viability and cleaning state, not per-analyzer contributions (the server leaves `contributions` empty; see `results candidates --control` for the generators that proposed a pair). When nothing matches it says what was looked up and points at `crosscodex results export <job-id>`. The latest change wins. A restored mapping lives under new edge IDs, but `mapping_id` is a stable key for the verdict and is unchanged.
+**Cleaning state.** A mapping that [edge cleaning](docs/edge-cleaning.md) or a reviewer's [determination](docs/mapping-feedback.md) changed is marked, and the stored results are unchanged. `export` JSON adds a `cleaning` object (`state` `retired`, `restored` or `stale`; `source` `finding` or `determination`; `refId`, the finding or determination ID; `changedAt`; `graphApplied`) only on such mappings. CSV ends with a `cleaning_state` column, empty for a mapping nothing changed. `crosscodex results debug <job-id> <control-id|mapping-id>` prints a `Cleaning: retired: finding 1a2b3c4d5e6f` line under such a mapping, with the ID cut to 12 characters; it shows the synthesized stage only. `results debug` takes a control ID (every mapping of that control) or a mapping ID of the form `semantic-match_<job>_<source>_<target>` (that one mapping); it prints each mapping's consensus relationship, confidence, viability and cleaning state, not per-analyzer contributions (the server leaves `contributions` empty; see `results candidates --control` for the generators that proposed a pair). When nothing matches it says what was looked up and points at `crosscodex results export <job-id>`. The latest change wins. A restored mapping lives under new edge IDs, but `mapping_id` is a stable key for the verdict and is unchanged.
 
 **Confidence.** A mapping's confidence (0 to 1) is the relationship panel's agreement times how sure the agreeing votes said they were: (votes for the winning type / valid votes) × the mean of `analysis.relationship.confidence_weights` over the winning votes' reported `CONFIDENCE` (HIGH 1.0, MEDIUM 0.67, LOW 0.33 by default; a vote that reports none counts as LOW). Three samples that agree, all HIGH, give 1.0; two of three, HIGH and MEDIUM, give 0.557; a one-sample panel gives exactly its vote's weight. The winning type is still chosen by vote count alone. `--min-confidence` and `synthesis.confidence_threshold` (default 0.5) filter on this value, so with the default weights a one-sample panel's LOW mappings fall below the threshold. The agreement alone is kept as the `agreement_fraction` property of each `SEMANTIC_MATCH` graph edge.
 
-### 10. Sharing crosswalks
+### 9. Sharing crosswalks
 
 `crosscodex crosswalk` exports the mappings between catalogs as one table a reviewer can read in a spreadsheet: each row names both controls (framework, identifier, parent, title, statement) and the relationship, so nobody has to decode IDs. The mode follows the arguments:
 
@@ -856,9 +552,46 @@ Crosswalks are read from the graph, which embedded mode does not run: connect to
 
 Run `crosscodex --help` to see all available commands, or `crosscodex <command> --help` for command-specific usage.
 
+### Embedded mode (no daemon)
+
+With no endpoint set (no `--endpoint`, no `CROSSCODEX_ENDPOINT`, no `cli.endpoint`) and nothing listening on `localhost:50051`, the CLI starts a daemon inside its own process and talks to that. It needs only a development database, so it is the quickest way to try catalog import and inspection. It cannot run an analysis: `crosscodex run start` fails with an error that says to start `crosscodexd` and set `cli.endpoint`, and no job is stored. Crosswalks, graph queries and edge cleaning need the daemon too. See [Deployment Modes](#deployment-modes).
+
+Embedded mode needs the binaries from step 1 on your `PATH`, plus Go and a container engine with Compose. Do not use it in the shell where you defined the `crosscodex` function in step 2 (run `unset -f crosscodex` first). It shares the steps for downloading, importing and inspecting catalogs, but sends them to the development database instead of the stack.
+
+```sh
+task dev:up          # PostgreSQL with AGE and pgvector on localhost:15432
+```
+
+`task dev:up` builds the database image, generates test certificates in `.test-output/certs/` and prints a DSN. The dev database requires mutual TLS, so copy the full DSN it prints:
+
+```sh
+<!-- secretlint-disable-next-line @secretlint/secretlint-rule-database-connection-string -- documentation example with dev-only credentials (user: postgres, password: integration, host: localhost) -->
+crosscodex config set database.dsn "postgres://postgres:integration@localhost:15432/crosscodex_test?sslmode=verify-full&sslrootcert=.test-output/certs/ca.pem&sslcert=.test-output/certs/client.pem&sslkey=.test-output/certs/client-key.pem"
+```
+
+Then download the catalogs (step 3) and run `catalog import`, `catalog list`, `catalog inspect`, `catalog controls`, `catalog validate` and `prompt render` as in steps 5 and 6. When you are done:
+
+```sh
+task dev:down                          # removes the development database container
+crosscodex config unset database.dsn  # stop pointing the CLI at it
+```
+
+## Upgrading
+
+v0.0.1 is the first release, so there is nothing to upgrade from. From the next release on, every breaking change (CLI flags and output, configuration keys, API fields, schema migrations that need manual steps) is listed here under the release that made it, with what to do.
+
+If you ran a development build, note the critique defaults changed before v0.0.1:
+
+- **One critic, vetoing.** `analysis.critique` now defaults to `models: [critic]`, `samples_per_model: 1`, `allow_shared_panel_models: true` and `veto: true`, with a new prompt (`critique` 2.0.0) that judges the pair without the panel's verdict or justifications and asks for the reason before the verdict. A rejected verdict is no longer a mapping; list it with `results export --stage analyzer --include-vetoed`, or set `veto: false` to keep the old flagging behaviour. Results cached under the old prompt are not reused.
+- **Every gateway config must define `critic`.** The shipped LiteLLM and Praxis configs and templates do, mapped to panel-3's model with reasoning left on. A gateway config of your own needs a `critic` alias, or set `analysis.critique.models` to aliases it has. Without it `crosscodexd` refuses to start when the gateway publishes its model list, and otherwise a job's critique stage fails at its model probe.
+- **New variables for rendered gateway configs.** `OPENAI_COMPAT_CRITIC_MODEL` and `OLLAMA_CRITIC_MODEL` choose the critic's model (default: the third panel model).
+- **Longer LLM timeout.** `deploy/config.yaml` sets `llm.timeout: 600`, `analysis.engine.task_timeout: 15m`, `analysis.engine.success_timeout: 30m` and `analysis.critique.max_tokens: 8192`, because a reasoning critic's call can take minutes.
+
+The changes made while CrossCodex was developed before the first release are kept in [Development history before v0.0.1](docs/pre-0.0.1-history.md). They matter only if you ran a development build.
+
 ## Architecture
 
-The target architecture consists of seven core services that can run embedded in a single process or distributed across multiple hosts. Today the monorepo provides implemented infrastructure (`pkg/config`, `pkg/db`, `pkg/storage`, `pkg/natsbus`, `pkg/tlsconfig`, `pkg/authn`, `pkg/tenant`, `pkg/telemetry`, `pkg/llmclient`) and implemented domain packages (`pkg/analyzer`, `pkg/attestation`, `pkg/oscal`, `pkg/graphdb`, `pkg/vectordb`, `pkg/prompt`). Implemented services include `internal/worker` (LLM task execution), `internal/synthesis` (viability ranking and quality diagnostics), `internal/graph` (compliance relationship graph), `internal/analysis` (analysis engine), `internal/catalog` (OSCAL catalog management), `internal/gateway` (API gateway), `internal/pipeline` (job orchestration), and the analyzer plugins (`internal/analyzer/classify`, `internal/analyzer/embedding`, `internal/analyzer/relationship`).
+CrossCodex is seven services in one Go module. `crosscodexd` runs them together in one process (role `all`, the layout v0.0.1 ships and tests end to end), or as separate processes selected with `--role` (see [Deployment Modes](#deployment-modes) for what is supported). Shared infrastructure lives in `pkg/` (`config`, `db`, `storage`, `natsbus`, `tlsconfig`, `authn`, `tenant`, `telemetry`, `llmclient`) and domain packages in `pkg/` (`analyzer`, `attestation`, `oscal`, `graphdb`, `vectordb`, `prompt`). The services are in `internal/`: `worker` (LLM task execution), `synthesis` (viability ranking and quality diagnostics), `graph` (compliance relationship graph), `analysis` (analysis engine), `catalog` (OSCAL catalog management), `gateway` (API gateway), `pipeline` (job orchestration), and the analyzer plugins (`internal/analyzer/`: `classify`, `embedding`, `relationship`, `requires`, `critique` and `artifacts`).
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {
@@ -941,9 +674,16 @@ The Ingestion service lives in its own repository, [complytime-labs/crosscodex-i
 
 ### Deployment Modes
 
+| Mode                                                                         | Status in v0.0.1           | What it is                                                                                                                                         |
+|------------------------------------------------------------------------------|----------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|
+| Embedded                                                                     | Supported, limited         | The CLI runs the services in its own process. Catalog import, list and inspect work; analysis, crosswalks, graph queries and edge cleaning do not. |
+| Single host, compose, role `all`                                             | **Supported**              | One `crosscodexd` process plus PostgreSQL, NATS and an LLM gateway in containers, with mutual TLS. This is the layout to deploy.                   |
+| Single host, LLM gateway Praxis (`LLM_GATEWAY=praxis`)                       | Experimental               | A spike on alpha software with known differences from LiteLLM; see [deploy/README.md](deploy/README.md#praxis-gateway).                            |
+| Separate roles (`--role gateway`, `pipeline`, `worker`, `graph`)             | Implemented, not supported | The daemon starts each role, and the tests exercise them, but no deployment recipe ships for them.                                                 |
+| Multi-host, external PostgreSQL and NATS clusters, FIPS 140 container images | Planned                    | Tracked in issue [#17](https://github.com/complytime-labs/crosscodex/issues/17). Nothing in v0.0.1 provides it.                                    |
+
 - **Embedded** -- All services in one process with auto-bootstrapped mTLS. Requires PostgreSQL with AGE and pgvector extensions (start with `task dev:up`). Local filesystem for object storage. Catalog import, list, and inspect work for OSCAL JSON documents. Analysis does not run in embedded mode: `crosscodex run start` fails with an error that says to start `crosscodexd` and set `cli.endpoint`, and no job is stored. Run `crosscodexd migrate` before starting `crosscodexd` against a database. `crosscodexd` (default `--role=all`) bootstraps a DB pool and NATS client and runs the graph, worker, and gateway/pipeline roles together in one process; analysis result persistence is durable end-to-end at the library layer (`internal/pipeline`, `pkg/analyzer`).
-- **Production (compose)** -- Single-host production stack with full mutual TLS across all services (PostgreSQL, NATS, the LLM gateway, CrossCodex gateway). One-command bring-up via `task deploy:up` after populating `deploy/.env` and generating certificates with `task deploy:certs`. The default LiteLLM gateway runs behind a stunnel sidecar to provide end-to-end mTLS; `LLM_GATEWAY=praxis` selects Praxis AI instead (spike). Every container drops all Linux capabilities (one-shot `backup-init` keeps the four it needs), runs with no-new-privileges and memory and pids limits, and all but `db-restore` have a read-only root filesystem. See [deploy/README.md](deploy/README.md) for setup, first-use CLI commands, and operations.
-- **Distributed** -- Services scale independently with external PostgreSQL cluster (AGE + pgvector), NATS cluster with JetStream, and S3-compatible object storage. Multi-host deployment and FIPS 140 container images tracked in issue [#17](https://github.com/complytime-labs/crosscodex/issues/17).
+- **Single host, compose** -- Full mutual TLS across all services (PostgreSQL, NATS, the LLM gateway, CrossCodex gateway). One-command bring-up via `task deploy:up` after populating `deploy/.env` and generating certificates with `task deploy:certs`; `task deploy:local` is the offline variant for trying it. The default LiteLLM gateway runs behind a stunnel sidecar to provide end-to-end mTLS. Every container drops all Linux capabilities (one-shot `backup-init` keeps the four it needs), runs with no-new-privileges and memory and pids limits, and all but `db-restore` have a read-only root filesystem. See [deploy/README.md](deploy/README.md) for setup, first-use CLI commands, and operations.
 
 See [Service Runtime Guide](docs/dev/service-runtime.md) for the `--role` flag, role precedence, health-check wiring, the shared `nats.url` every split role must set, and gateway startup preconditions.
 
@@ -1022,7 +762,7 @@ database:
 
 # TLS (Global Default)
 tls:
-  mode: "mutual"                  # off | server-only | mutual
+  mode: "mutual"                  # off | server-only | mutual. The default is "off", but every role that serves RPCs needs "mutual" with a CA (see "Transport security")
   ca: /etc/crosscodex/tls/ca.crt
   cert: /etc/crosscodex/tls/server.crt
   key: /etc/crosscodex/tls/server.key
@@ -1064,12 +804,14 @@ auth:
 # Analysis
 analysis:
   engine:
-    task_timeout: 5m                     # (0, 30m]; fail a stage when neither its own results nor any worker progress arrive for this long
-    success_timeout: 10m                 # (0, 24h], >= task_timeout, <= pipeline.stage_timeout; fail a stage (llm_unavailable) that receives only failed results for this long
+    task_timeout: 5m                     # (0, 30m]; fail a stage when neither its own results nor any worker progress arrive for this long; keep it above llm.timeout (deploy/config.yaml: 15m)
+    success_timeout: 10m                 # (0, 24h], >= task_timeout, <= pipeline.stage_timeout; fail a stage (llm_unavailable) that receives only failed results for this long (deploy/config.yaml: 30m)
     progress_flush_interval: 10s         # (0, 1h]; how often a running stage's task progress is saved (global only)
     max_retries: 3                       # Redispatches of a failed task
     retry_backoff: 1s                    # Base delay before a redispatch
     retry_on_timeout: false              # Re-send a timed-out LLM call (it may already be billed); tenant-overridable via tenant_overrides
+    max_truncated_rate: 0.05             # [0.0, 1.0]; stop a stage (llm_output_truncated) when more than this share of its tasks got no answer within max_tokens; 0 stops on any (global only)
+    sequential_stages: true              # Run stages that could run together (relationship and requires) one after another, so the queue asks for one stage's models at a time; false runs them concurrently, for a server that holds all their models at once (global only)
   classification:
     enabled: true                 # Runs the classify analyzer; embedding needs it
     model: ""                     # Inherits from llm.default_model
@@ -1101,16 +843,16 @@ analysis:
     max_error_rate: 0.34                 # [0, 1]; maximum fraction of votes that can fail
     max_source_chars: 1500               # Max runes of source control text
     max_target_chars: 800                # Max runes of target control text
-  critique:                              # Re-reads each verdict relationship and requires accepted and flags (or, with veto, drops) the ones it rejects (#260)
+  critique:                              # A critic re-reads each verdict relationship and requires accepted, from the two requirements alone, and drops (or, without veto, flags) the ones it rejects
     enabled: true                        # On by default; registered only while relationship or requires is enabled. false makes their verdicts final
-    models: [panel-1, panel-2, panel-3]  # Panel aliases, each different; required when enabled
-    allow_shared_panel_models: false     # As under relationship (global-only)
+    models: [critic]                   # Gateway aliases, each different; required when enabled. critic is one model whose reasoning the gateway leaves on
+    allow_shared_panel_models: true      # true: a single alias, or aliases answering as one model, are accepted (the critique is a single-critic second pass). false: refused as under relationship (global-only)
     samples_per_model: 1                 # Votes per model per pair; odd unless allow_even_samples
     allow_even_samples: false            # Allow an even samples_per_model
     sampling_temperature: 0.3            # [0, 2]
-    max_tokens: 300                      # Max tokens per LLM reply
+    max_tokens: 300                      # Max tokens per LLM reply, reasoning included (deploy/config.yaml: 8192 for the reasoning critic)
     consensus_threshold: 0.66            # [0.5, 1]; a verdict is rejected when REJECT votes / valid votes reach it
-    veto: false                          # false keeps a rejected verdict, flagged with outcome "rejected"; true drops it (vetoed). Global-only
+    veto: true                           # true drops a rejected verdict (vetoed: no mapping, no edge; listed with --include-vetoed); false keeps it, flagged with outcome "rejected". Global-only
     max_error_rate: 0.34                 # [0, 1]; more failed votes than this fails the critique, which keeps the verdict
     max_source_chars: 1500               # Max runes of source control text
     max_target_chars: 800                # Max runes of target control text
@@ -1164,7 +906,7 @@ analysis:
     panel_concurrency: 4                 # Completions in flight per pair
     retry_base_delay: 1m                 # Wait after a pair's first failed panel, doubling per failure
     retry_max_delay: 24h                 # Cap on that wait; at least retry_base_delay
-  result_cache:                          # LLM result reuse across a tenant's jobs (#243); needs attestation for the tenant
+  result_cache:                          # LLM result reuse across a tenant's jobs; needs attestation for the tenant
     enabled: true                        # Kill switch; per tenant via tenant_overrides. run start --no-cache skips lookups for one job
     lookup_batch_size: 1000              # [1, 10000]; cache keys per lookup query
     tenant_overrides: {}                 # tenant ID → {enabled, lookup_batch_size}
@@ -1248,7 +990,7 @@ All four fields are global-only (no `tenant_overrides`): the service and its cap
 
 - **Routing.** OSCAL JSON of any OSCAL model is stored unchanged, as before; every other document goes to ingestion. Known limitation: with ingestion configured, OSCAL XML and YAML also go to ingestion, so the advice to convert them with `oscal-cli` is no longer shown. Convert them to JSON first.
 - **Shared storage.** Ingestion writes its output to storage the gateway also reads: the same directory at the same absolute path (`storage.objects.base_path`, which must exist) or the same S3 bucket (`storage.objects.bucket`). The gateway accepts only output inside the calling tenant's own path and refuses any other URI. The embedded daemon shares its data directory.
-- **Structuring.** crosscodex-ingestion structures the document; crosscodex imports the output's elements by the IDs and groups the converter declares. Output without element roles (ingestion schema below 1.4) is refused with `FailedPrecondition`; convert the document again with schema 1.4 or later. The one exception is a document ingestion finds no structure in (schema 1.8 `structure_method: none`): its controls are extracted by an LLM under `catalog.llm_extraction` (below). No `catalog.structuring` setting exists any more; see "Upgrading".
+- **Structuring.** crosscodex-ingestion structures the document; crosscodex imports the output's elements by the IDs and groups the converter declares. Output without element roles (ingestion schema below 1.4), or of a schema major other than 1, is refused with `FailedPrecondition` and a message naming the accepted schema; convert the document again with a compatible ingestion service ([Which ingestion service to run](#which-ingestion-service-to-run)). The one exception is a document ingestion finds no structure in (schema 1.8 `structure_method: none`): its controls are extracted by an LLM under `catalog.llm_extraction` (below). No `catalog.structuring` setting exists any more; see "Upgrading".
 - **Provenance.** A stored catalog's `source_uri` is the converted document's storage key, and its extractor is `crosscodex-ingestion` at the output's `schema_version`.
 - **Groups.** Every import has the groups the converter declares: output with `group` elements produces group containers and a nested hierarchy, and output with none is flat. See [Import a structured source](#import-a-structured-source).
 - **Errors.** The ingestion service's error text is logged on the server and never returned. The caller gets a generic message with an error reference, to give to an operator, who finds the cause in the server log.
@@ -1256,6 +998,22 @@ All four fields are global-only (no `tenant_overrides`): the service and its cap
 - **Cost.** A conversion can take minutes on CPU; `ingestion.convert_timeout` and `ingestion.max_document_bytes` bound it, and `crosscodex.ingestion.conversion.duration_ms` shows how long conversions take. Conversion makes no LLM calls; extracting the controls of a document with no structure does (`catalog.llm_extraction`, one call per chunk).
 
 To try it locally, `task deploy:local INGESTION=1` (or `INGESTION=rustfs`) starts the service; see [deploy/README.md](deploy/README.md#document-ingestion-ingestion). How it works is in the [Service Runtime Guide](docs/dev/service-runtime.md#document-ingestion).
+
+#### Which ingestion service to run
+
+crosscodex requires a crosscodex-ingestion whose gRPC API (the `crosscodex/v1` `IngestionService`, `common.proto`) is wire-compatible with crosscodex's copy, and whose output uses schema major 1, minor 1.4 or later. The first is checked in CI by `task dev:proto:wire-compat`. The repositories release independently: no ingestion version matches a crosscodex version, and the `.proto` files need not be identical, only wire-compatible.
+
+The schema minor decides what an import can do:
+
+| Output schema                                                         | What crosscodex does with it                                                                      |
+|-----------------------------------------------------------------------|---------------------------------------------------------------------------------------------------|
+| 1.0 to 1.3 without element roles                                      | Refused: the output names no controls. `FailedPrecondition`, nothing stored                       |
+| a major other than 1, or a `schema_version` that is not `MAJOR.MINOR` | Refused the same way                                                                              |
+| 1.4 or later                                                          | Imported by the IDs and groups the converter declares                                             |
+| 1.7 or later                                                          | Also states whether the conversion lost content, which the import prints                          |
+| 1.8 or later                                                          | Also extracts the controls of a document with no structure with an LLM (`catalog.llm_extraction`) |
+
+An unsupported schema is refused before anything is stored, with a message saying which `schema_version` the service sent (at most 32 characters of it) and which schema this crosscodex reads. The deploy stack runs the release named in `compose.ingestion.yaml` by default; [deploy/README.md](deploy/README.md#document-ingestion-ingestion) says how to run another release or an unreleased build.
 
 #### Analyzer `enabled` settings
 
@@ -1310,50 +1068,64 @@ crosscodex/                      # Main monorepo
 
 ### Prerequisites
 
-- **Go >= 1.26** -- see `go.mod` for exact version
-- **Task** ([taskfile.dev](https://taskfile.dev)) -- install via `go install github.com/go-task/task/v3/cmd/task@latest`
-- **Buf** ([buf.build](https://buf.build)) -- for protobuf code generation
-- **Container engine** (podman or docker) -- for integration tests only
+The [Quick Start prerequisites](#prerequisites) cover building and running. To run the tests, add what the tasks you use need:
+
+- **Container engine with Compose** (Podman or Docker) for the integration and e2e suites.
+- **Venom** ([github.com/ovh/venom](https://github.com/ovh/venom)) for `task test:tooling`, `task test:e2e:venom` and `task test:stress:e2e`; **psql** and **pg_isready** for `task test:e2e:venom`; **jq** for `task test:e2e:venom:llm` and `task eval:crosswalk`.
+- **Git LFS** only for `task test:integration:ingestion`, whose four test PDFs are LFS objects.
+
+The Go version is the `go` line of [go.mod](go.mod). `task generate` runs `buf` with `go tool buf`, and `task dev:lint:proto` fetches `protolint` with `go run`, so neither needs installing.
 
 ### Build Commands
 
 ```bash
-# Build all binaries
+# Build all binaries into bin/
 task build
 
-# Run all tests
-task test
-
-# Run unit tests only
+# Unit tests (`task test` is an alias)
 task test:unit
+
+# Property-based tests only
+task test:property
+
+# Unit tests of the concurrency-heavy packages with the race detector
+task test:race
+
+# Every quality gate: lint, then unit tests, then the race tests
+task check
 
 # Lint
 task lint
 
-# Generate protobuf code
+# Generate protobuf code (output in the gitignored api/gen/)
 task generate
 ```
 
-Run `task --list` for all available commands including integration tests and development utilities.
+Integration, e2e, stress and tooling suites are separate tasks (below). Run `task --list` for all of them.
 
 ### Testing Strategy
 
-| Test Type       | Framework               | Status                                  |
-|-----------------|-------------------------|-----------------------------------------|
-| **Unit**        | Ginkgo/Gomega (BDD)     | Available (`task test:unit`)            |
-| **Integration** | Go testing + containers | Available (`task test:integration:all`) |
-| **E2E**         | Venom                   | Available (`task test:e2e`)             |
-| **Fuzz**        | Go native fuzzing       | Available (`task test:fuzz`)            |
+| Test Type       | Framework                              | Task                                                                   |
+|-----------------|----------------------------------------|------------------------------------------------------------------------|
+| **Unit**        | Ginkgo v2 and Gomega (BDD)             | `task test:unit`                                                       |
+| **Property**    | `pgregory.net/rapid`, inside Ginkgo    | `task test:property`                                                   |
+| **Race**        | The unit specs, with the race detector | `task test:race`                                                       |
+| **Integration** | Ginkgo and containers                  | `task test:integration:all`, or one `task test:integration:<name>`     |
+| **E2E**         | Venom                                  | `task test:e2e:venom` (hermetic), `task test:e2e:venom:llm` (real LLM) |
+| **Tooling**     | Venom                                  | `task test:tooling`                                                    |
+| **Fuzz**        | Go native fuzzing                      | `task test:fuzz`, human-run only (see below)                           |
 
 See [Sources of Test Material](docs/dev/test-sources.md) for where the catalogs, PDFs and HTML that evals and smoke runs use come from.
 
 #### Fuzz Tests
 
+Fuzzing is a human task: it saturates the machine, and coding agents must not run it.
+
 `task test:fuzz` fuzzes every `Fuzz*` target for `FUZZ_TIME` each (default `10s`). It runs one worker per CPU core, so expect it to occupy the machine. Narrow it with `PKGS`, for example `task test:fuzz PKGS=./pkg/backup FUZZ_TIME=1m`.
 
 `task test` already replays every target's seed corpus and committed `testdata/fuzz/` inputs, so known crashers are regression-tested on every run. CI does not fuzz pull requests or pushes, because fuzzing takes too long for a PR workflow. The nightly `Fuzz (nightly)` workflow fuzzes every target for 2m each, uploads any new crash inputs as the `fuzz-crashers` artifact, and (scheduled runs only) opens or comments on a "Nightly fuzz run failed" issue, which is closed by hand once a run passes. GitHub disables scheduled workflows in public repositories after 60 days without repository activity; re-enable it from the Actions tab.
 
-#### Stress Tests (#112)
+#### Stress Tests
 
 Gateway stress tests verify concurrent upload handling, resource limits, data integrity, and throughput under load.
 
@@ -1373,7 +1145,7 @@ task test:stress:e2e
 
 **E2E requirements:** `task test:stress:e2e` requires a podman runtime (rootless mode). The taskfile sets `TMPDIR=/workspace/.test-output/buildtmp` for build scratch. The container storage driver is taken from your podman configuration (`storage.conf`), matching the rest of the integration suite; if your environment has no overlay support, select vfs via `storage.conf` or `STORAGE_DRIVER=vfs` rather than relying on the taskfile.
 
-#### Embedded E2E Tests (#114)
+#### Embedded E2E Tests
 
 Embedded daemon end-to-end tests exercise startup (PKI, migrations, tenant provisioning, mTLS server), a full catalog round-trip over the mTLS gateway, graceful shutdown, and error paths.
 
@@ -1384,7 +1156,7 @@ task test:integration:embedded
 
 **Build tag:** Embedded e2e tests compile only under `-tags integration` and require `TEST_DATABASE_DSN`; the suite skips cleanly when it is unset. The podman `TMPDIR` / storage-driver notes under **Stress Tests** apply here too (environment-only, not baked into the Taskfile).
 
-#### Venom E2E Tests (#18)
+#### Venom E2E Tests
 
 Venom E2E suites exercise the `crosscodexd` daemon as a black box: they start the daemon and its PostgreSQL container, drive inline OSCAL through the mTLS gateway, and assert the resulting AGE graph.
 
@@ -1411,7 +1183,7 @@ task test:tooling
 
 ### Evaluating crosswalk quality
 
-`task eval:crosswalk` measures how well a deployment's crosswalk analysis finds the cross-framework references that an OSCAL catalog itself cites (for example, the SP 800-53 controls SSDF lists for each of its tasks). It runs a small, fixed set of source controls through a gateway you already run, so its cost is set by the profile and by the size of the catalogs, as the cost notes under Limits explain. It is for tuning models, prompts and retrieval settings; it is not a CI gate.
+`task eval:crosswalk` measures how well a deployment's crosswalk analysis finds the cross-framework references that an OSCAL catalog itself cites (for example, the SP 800-53 controls SSDF lists for each of its tasks). It runs a small, fixed set of source controls through a gateway you already run, so its cost is set by the profile and by the size of the catalogs, as the cost notes under Limits explain. It is for tuning models, prompts and retrieval settings; it is not a CI gate. For what scores to expect from your own models, and how to check your own catalogs, see [Checking that your setup gives reasonable results](docs/validating-results.md).
 
 ```bash
 task deploy:smoke:up OPENAI_COMPAT_HOST=<host:port>
@@ -1461,7 +1233,7 @@ Every layer enforces tenant isolation independently:
 
 | Layer            | Mechanism                                    | Purpose               |
 |------------------|----------------------------------------------|-----------------------|
-| **Gateway**      | mTLS client certificates, JWT sessions, RBAC | Identity verification |
+| **Gateway**      | mTLS client certificates, RBAC               | Identity verification |
 | **Services**     | Request metadata validation                  | Context propagation   |
 | **NATS**         | Tenant-scoped subjects and ACLs              | Message isolation     |
 | **PostgreSQL**   | Row-Level Security policies                  | Data isolation        |
@@ -1478,9 +1250,19 @@ Every layer enforces tenant isolation independently:
 
 X.509 client certificates are the only way to sign in today. The GSSAPI and SAML authenticators refuse every request.
 
+### Transport security (TLS)
+
+`tls.mode` is `off`, `server-only` or `mutual`. The compiled default is `off`, but a daemon cannot run on it:
+
+- Every `crosscodexd` role that serves RPCs (`all`, `gateway`, `pipeline` and `graph`) refuses to start unless its TLS target resolves to `mutual` with a CA configured (`tls.ca`, or the target's own override under `tls.targets`). These roles have no plaintext or server-only fallback, because clients are identified by their certificate. The `worker` role serves no RPCs.
+- The embedded daemon the CLI starts uses mutual TLS too, with a certificate set it generates under `$XDG_STATE_HOME/crosscodex/pki`.
+- The configuration accepts `off` and `server-only`, but they cannot run a serving role. For the connections a daemon makes, `off` is for development and tests only: a resolved mode of `off` makes the ingestion client dial plaintext.
+
+**The health endpoint is the one plaintext listener.** The `graph`, `pipeline` and `worker` roles each serve `GET /healthz` over plain, unauthenticated HTTP on `health.addr`. It defaults to `:9091`, which is every network interface. The reply is a status only (`healthy`, or `unhealthy` with the name of the failing dependency); errors are logged, not returned. Set `health.addr` to a loopback address (`127.0.0.1:9091`) or an address on an internal network that only your orchestrator and monitoring can reach, and do not publish the port. Two split roles on one host need different `health.addr` values. The `gateway` and `all` roles serve `/healthz` on `server.addr` under the gateway's TLS instead, and ignore `health.addr`. `crosscodexd healthcheck` probes the right one for the role. See [Service Runtime](docs/dev/service-runtime.md#health-checks).
+
 ### Roles and job access
 
-A certificate gets its tenant and roles from `auth.x509_mappings` (see [Key Configuration Examples](#key-configuration-examples)). The roles are `admin` and `reviewer`; neither includes the other. Every mapped certificate of a tenant is a user of that tenant, whatever its roles: today any user may import catalogs and start analysis jobs, and only the calls below that name a role check one. A finer authorization model is planned (#288).
+A certificate gets its tenant and roles from `auth.x509_mappings` (see [Key Configuration Examples](#key-configuration-examples)). The roles are `admin` and `reviewer`; neither includes the other. Every mapped certificate of a tenant is a user of that tenant, whatever its roles: today any user may import catalogs and start analysis jobs, and only the calls below that name a role check one. A finer authorization model is planned ([#288](https://github.com/complytime-labs/crosscodex/issues/288)).
 
 A job belongs to the user who started it. An admin of the tenant may read, cancel and retry every job of the tenant; any other user only its own. Asking about another user's job answers exactly as for a job that does not exist (`NOT_FOUND`), so the answer does not reveal that the job exists. Reviewer calls are the exception: they act on any completed job of the tenant.
 
@@ -1504,9 +1286,21 @@ A job belongs to the user who started it. An admin of the tenant may read, cance
 | `results determine` | `RecordDetermination` | `reviewer` who is an active registered reviewer, for any job of the tenant |
 | `results query` | `QueryGraph` | `admin` |
 | `admin cleaning run` / `findings`, `show` / `decide` | `EdgeCleaningService` | `admin` / `reviewer` or `admin` / active registered `reviewer` |
-| `admin ...` (tenants, certificates, retention, holds) | `AdminService` | `admin` |
+| `admin retention`, `admin hold` | `AdminService` (retention and legal-hold methods) | `admin` |
 
 The owner rule is enforced twice: the gateway checks the caller before answering, and the `jobs` row-level security policy shows a non-admin only the jobs whose `created_by` is that user (`app.current_user`). For an admin of the tenant `pkg/db` leaves `app.current_user` unset, so the policy confines the admin to its tenant only.
+
+### Unimplemented API methods
+
+The protobuf files declare some methods the server does not implement. They answer with the Connect code `Unimplemented`, and no CLI command calls them. Do not build on them:
+
+| Service                            | Not implemented                                                                                                                                                                  | Use instead                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+|------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `AdminService`                     | `CreateTenant`, `GetTenant`, `ListTenants`, `UpdateTenant`, `DeleteTenant`; `HealthCheck`, `GetServiceStatus`; `IssueCertificate`, `RevokeCertificate`, `ListCertificates`       | On the host: `crosscodexd admin tenant` and `crosscodexd admin identity` ([Tenant administration](docs/daemon-administration.md#tenant-administration)); the gateway's `Health` method or `/healthz`; the certificate tooling in [deploy/README.md](deploy/README.md#2-generate-tls-certificates). Only the retention and legal-hold methods (`ScanRetention`, `GetRetentionStats`, `ApplyRetentionPolicy`, `CreateHold`, `ReleaseHold`, `ListHolds`) work. |
+| `FeedbackService`                  | `GetVotes`, `GetUserVotes`, `EscalateMapping`                                                                                                                                    | Escalating is a vote: `crosscodex results vote --vote escalate`. `results review` lists what needs review.                                                                                                                                                                                                                                                                                                                                                  |
+| `PipelineService`                  | `GetJobTrace`                                                                                                                                                                    | `crosscodex run status <job-id>`; traces are in your OpenTelemetry backend ([Observability](#observability)).                                                                                                                                                                                                                                                                                                                                               |
+| `GraphService` on the `graph` role | everything except `Traverse`, `Query` and `SimilaritySearch` (for example `GetNode`, `GetEdge`, `TemporalQuery`, `CreateNode`, `CreateEdge`, `BulkCreateEdges`, `SupersedeFact`) | Graph writes happen only through the materializers that follow the NATS events; read with `crosscodex results query`.                                                                                                                                                                                                                                                                                                                                       |
+| Document ingestion                 | `source_uri` in `SubmitDocumentRequest` and `ConvertDocumentRequest`                                                                                                             | Send the document's bytes as `content`; `crosscodex catalog import <file>` does. A URL is never fetched.                                                                                                                                                                                                                                                                                                                                                    |
 
 ### FIPS 140 Support
 
@@ -1589,785 +1383,68 @@ JetStream provides persistent audit streams:
 
 See [Audit Streams Guide](docs/dev/audit-streams.md) for provenance headers, message inspection, and trace correlation.
 
-## Data Retention & Legal Holds
+## Retention, Review and Administration
 
-CrossCodex enforces per-data-class retention policy: expired data is archived to
-a secondary store and then purged from the primary store, unless a **legal hold**
-covers it. Every operation is scoped to a single tenant. Completed jobs and
-catalogs are purged as aggregates with their dependents: an expired catalog is
-archived as `{catalog, classifications, controls, containers}` and then purged together with
-its `classifications`, `controls`, `catalog_containers`, and `embeddings`. The archive deliberately
-omits `embeddings` (derived/regenerable, so purge-only); their lifetime is bound
-to the parent catalog's retention rather than an independent
-`retention.tiers.embeddings` tier. For how the engine works internally, see the
-[Retention Lifecycle](docs/dev/retention.md) guide.
+These commands have their own guides. Each lists the commands, options, roles needed and refusals.
 
-### Client CLI (`crosscodex admin`)
+- **[Data retention and legal holds](docs/retention-and-legal-holds.md)** (`crosscodex admin retention`, `crosscodex admin hold`). Expired data is archived and then purged per tenant, unless a legal hold covers it. `crosscodex admin retention scan --dry-run` previews a purge without changing data. Needs an admin certificate; purges need `database.purge_dsn` and `retention.archive` on the daemon.
+- **[Mapping feedback](docs/mapping-feedback.md)** (`crosscodex results review`, `vote`, `determine`). Reviewers vote on a completed job's mappings and mark wrong ones invalid. Needs the `reviewer` role.
+- **[Edge cleaning](docs/edge-cleaning.md)** (`crosscodex admin cleaning`). Finds redundant, contradictory and stale mapping verdicts, previews a retire plan, and records reviewer decisions. Nothing is deleted: retiring supersedes graph edges. Needs the daemon.
+- **[Daemon administration](docs/daemon-administration.md)** (`crosscodexd migrate`, `crosscodexd admin ...`). Schema migration, retention scans, artifact reconciliation, backups, and tenant and identity administration, run on the daemon's host, and cron examples for scheduling them.
 
-All admin commands take `--tenant`, which must match the tenant the caller is
-authenticated for; the server authorizes every request against the caller's
-tenant.
-
-```sh
-# Scan and enforce the retention lifecycle for a tenant.
-crosscodex admin retention scan --tenant acme
-
-# Preview without mutating any data.
-crosscodex admin retention scan --tenant acme --dry-run
-
-# Show retention-eligible counts and the active-hold total.
-crosscodex admin retention stats --tenant acme
-```
-
-### Legal Hold Lifecycle
-
-A legal hold prevents matching data from being purged for as long as it is
-active. An empty scope field is a wildcard (matches everything), so a hold with
-no `--job`/`--created-before` covers the whole tenant.
-
-```sh
-# Create a hold. --name is required. The server forces the hold's tenant to the
-# caller's tenant, so a hold can never be planted for another tenant.
-crosscodex admin hold create --tenant acme --name "litigation-2026-014"
-
-# Narrow a hold to one job and/or only data created before a cutoff (RFC3339),
-# and optionally auto-release it at a future timestamp.
-crosscodex admin hold create --tenant acme --name "audit-hold" \
-  --job job-abc123 \
-  --created-before 2026-01-01T00:00:00Z \
-  --expires-at 2026-12-31T00:00:00Z
-
-# List active holds (alias: ls).
-crosscodex admin hold list --tenant acme
-
-# Release a hold by name. Released holds remain visible in `list` as an audit
-# trail but no longer block purges.
-crosscodex admin hold release --tenant acme --name "litigation-2026-014"
-```
-
-Hold names are unique among a tenant's active holds: creating a second active hold with a name the tenant already uses fails with `AlreadyExists`. Another tenant's holds never conflict and are never revealed: two tenants may each hold the same name. Releasing touches only your tenant's hold; a name with no active hold of your tenant (never created, already released, another tenant's, or only a global hold's) fails with `NotFound` and `nothing was released`, so a script never mistakes a no-op for a release. `--tenant` is required on every admin command because the server requires admin requests to name their tenant; pass the tenant your client certificate authenticates.
-
-### Mapping Feedback (`crosscodex results`)
-
-Reviewers vote on a completed job's mappings and, when a mapping is wrong, determine it invalid. A mapping is one synthesized verdict of the job; its `mapping_id` is the ID `results export` prints. The commands need the `reviewer` role (see [Key Configuration Examples](#key-configuration-examples)) and a completed job.
-
-```sh
-# List the job's mappings that need review. --filter is contested (the default: escalated,
-# highly disputed or low-confidence), low-confidence, high-disagreement, escalated or unvoted.
-crosscodex results review <job-id> --filter unvoted --page-size 20
-
-# Vote: --vote is agree, disagree, refine or escalate. refine needs --suggest <relationship type>.
-crosscodex results vote <job-id> <mapping-id> --vote refine --suggest SUBSET_OF \
-  --rationale 'target is narrower' --evidence source=audit-2026
-
-# Decide. Exactly one of --valid or --invalid, with a --rationale.
-crosscodex results determine <job-id> <mapping-id> --invalid --rationale 'different scope' --evidence ticket=SEC-17
-```
-
-- **Votes are signals.** A reviewer's latest vote on a mapping is the one counted. `agreement_score` is agree votes over counted votes. A mapping `needs_escalation` with any `escalate` vote, or with at least one vote and an agreement score below `feedback.min_agreement`. `--rationale` is required except for `agree` (at most 4096 bytes); `--evidence key=value` may repeat (at most 32 entries).
-- **The queue.** Items are ordered by (source, target). `review` prints the next page's command when more remain; `--page-size` is 1 to 1000 (default 50). `--filter` `low-confidence` lists mappings below `feedback.low_confidence`; `high-disagreement`, voted mappings below `feedback.min_agreement`; `unvoted`, mappings with no vote. Each item names why it is listed.
-- **Determinations decide.** Votes alone never change a mapping. The rationale is required and permanent; the determination is signed (a `feedback.determination` in-toto link, which needs `attestation.private_key_path` and `attestation.public_key_path`) and recorded, then applied to the graph. `determine` prints the status and whether the graph changed. The caller must be an active registered reviewer (`crosscodexd admin reviewer add`), as for cleaning decisions.
-
-| Review now | `--invalid` | `--valid` |
-|---|---|---|
-| none, `valid`, `stale` | retires the mapping's live edges; refused when it has none (cleaning retired it, or its job's edges are gone) | recorded; no graph change |
-| `invalid` | refused: already invalid, naming the determination | restores the retired edges; refused when a graph rebuild removed them (run `crosscodexd admin cleaning --reproject` first) |
-
-A valid determination on an already restored mapping stores no edge IDs, so `results` stops showing it as `restored`; the restore stays in the audit record. Determinations never change a mapping's relationship type: to change it, record `--invalid` and re-run the analysis.
-
-Mapping reads are tenant-wide: a reviewer can act on a mapping of a job another user started.
-
-Where each call works:
-
-| Shape | Votes, queue | Determinations |
-|---|---|---|
-| role `all` | in process | in process |
-| `gateway` + `graph` | the gateway forwards to the graph role | same |
-| embedded daemon | in process | refused with `FailedPrecondition`: "mapping determinations need the crosscodexd daemon (role all, or gateway with a graph role)" |
-
-Configuration (global only: a review threshold belongs to the deployment's review process, not to a tenant's data):
-
-```yaml
-feedback:
-  min_agreement: 0.5    # [0, 1]; below this a voted mapping needs escalation and lists as high disagreement
-  low_confidence: 0.5   # [0, 1]; the review queue lists a mapping below this confidence as low confidence
-```
-
-See [Mapping Feedback](docs/dev/feedback.md) for the tables, transitions, write order and errors.
-
-### Edge Cleaning (`crosscodex admin cleaning`)
-
-Detect redundant, contradictory and stale mapping verdicts, then review them. A verdict is one job's judgement of one control pair, written as `<job>:<source>:<target>`; a finding is what a signal raised about one or more verdicts. Retiring a verdict supersedes its graph edges (sets `valid_to`); nothing is deleted, so as-of queries still show the history. Retiring changes only the graph (the `crosscodex crosswalk` export and graph queries): `crosscodex results`, which reads `vote_summaries`, still lists retired verdicts, each marked with its cleaning state (see [Reading a job's mappings](#9-read-a-jobs-mappings)).
-
-`crosscodexd` serves `EdgeCleaningService` in role `all`, and in role `gateway`, which forwards it to the `graph` role (see "Upgrading"). The embedded daemon fails the commands with `Unavailable` and says edge cleaning needs the crosscodexd daemon; the daemon's other roles serve no gateway, so they have nothing to call.
-
-```sh
-# 1. Preview (changes nothing). The output ends with the exact apply command.
-crosscodex admin cleaning run --tenant acme
-
-# 2. Apply the previewed plan; the token binds the apply to that plan.
-crosscodex admin cleaning run --apply --expect <token> --tenant acme
-
-#    If the graph write of an apply or decision stopped part-way, finish it.
-#    No token, no catalog scope.
-crosscodex admin cleaning run --resume --tenant acme
-
-# 3. List findings; filter with --signal, --status, --source-catalog with --target-catalog.
-crosscodex admin cleaning findings --tenant acme --status pending
-
-# 4. Read one finding. The output ends with the exact decide command and state token.
-crosscodex admin cleaning show <finding-id> --tenant acme
-
-# 5. Decide with that state token.
-crosscodex admin cleaning decide <finding-id> --verdict dismiss \
-  --rationale "false positive" --expect <state-token> --tenant acme
-```
-
-- **Preview and apply.** `run --apply` recomputes the plan and refuses it, writing nothing, unless its token equals the preview's. The token covers the scope, the tenant's effective cleaning policy and every planned finding with its evidence and edges, so a policy change, or a graph or findings change that alters the plan, refuses the apply: preview again. `--source-catalog` and `--target-catalog` (both or neither) limit a run to one catalog pair, in either direction; pass the same pair to the apply.
-- **Unfinished graph writes.** If the graph write of an apply or decision stops part-way, the command fails with `FailedPrecondition`, saying how many findings were applied to the graph out of how many and to run `run --resume`; a failed decide also says the decision was recorded, so do not decide again. While any recorded change is not yet applied to the graph, preview, apply and decide are refused and tell you to run `run --resume`.
-- **Decide.** `--verdict` is `retire`, `dismiss` or `restore`. `retire` is allowed from `reported`, `pending`, `dismissed` or `restored`; `dismiss` from `reported` or `pending`; `restore` from `retired`. A `cleared` finding takes no decision. `--retire-verdict <job>:<source>:<target>` (repeatable, `retire` only) names which of the finding's verdicts to retire; without it, `retire` removes the verdicts the signal targets, and a finding whose signal targets none (`equivalence_fanout`) needs it. A decision against a finding that changed since `show` is refused: run `show` again and use the new state token. `--rationale` is required and may not be blank.
-- **Stale findings are per job.** `stale_prompt` and `stale_model` raise one finding per job, not per verdict: `show`, `findings` and `run` print the job's catalogs, when it completed and how many of its live verdicts the run read, and the detail lists each stale stage's recorded and current value. Its ID depends only on the signal and the job, so retiring or restoring one of the job's verdicts through another finding does not re-raise a dismissed one; a change to a stale stage or its values does. Under action `retire`, and for a reviewer's `retire`, it removes the job's live verdicts (all of them count against `max_retire_per_run` on a run), or only those `--retire-verdict` names, which must be among them; `restore` recreates exactly what was retired, whatever the job's size.
-- **Restore.** Restoring recreates each retired edge as a new live edge with a new ID, derived from the retired edge and the restore decision; the retired edge stays superseded. See the Upgrading note on `mapping_id`.
-- **Statuses.** `reported` (listed only), `pending` (in the review queue), `retired`, `dismissed`, `restored`, and `cleared` (a later pass over its catalog pair no longer detects it).
-- **Roles.** `run` needs `admin`. `findings` and `show` need `reviewer` or `admin`. `decide` needs `reviewer`, which `admin` does not include, and the caller must be an active reviewer of the tenant (`crosscodexd admin reviewer add`). Grant `reviewer` with an `auth.x509_mappings` entry for the reviewer's own certificate, not the admin's (see [Key Configuration Examples](#key-configuration-examples)); a caller without it is refused with `PermissionDenied`.
-- **Signing.** Apply and decide sign what they record as in-toto links with `attestation.private_key_path` and `attestation.public_key_path`, whatever `attestation.enabled` says. With either path empty, apply and decide are refused with a message naming both settings; preview, resume, `findings` and `show` still work. With both set but not loadable as a key pair, `crosscodexd` in role `all` refuses to start.
-- **JSON.** `--json` prints the response with the proto field names (snake_case), including zero counts and empty lists; protojson renders 64-bit integers such as `summary.skipped_edges` as strings.
-
-The policy lives in the `cleaning` config section. Each signal's `action` is `report` (record the finding), `human` (queue it as `pending` for a reviewer) or `retire` (retire its target verdicts on apply). Defaults:
-
-```yaml
-cleaning:
-  max_retire_per_run: 1000        # at least 1; an apply that would retire more verdicts is refused
-  signals:
-    equivalence_fanout:           # a control EQUIVALENT to two or more controls of one other catalog
-      action: report              # report or human; retire is rejected
-    cross_job_contradiction:      # jobs disagree on a pair; targets every verdict but the latest job's
-      action: report
-    low_agreement:                # the panel's agreement_fraction is below the threshold
-      action: report
-      min_agreement_fraction: 0.5 # (0, 1]; valid only on low_agreement
-    conflicts_with:               # a CONFLICTS_WITH verdict
-      action: report
-    stale_prompt:                 # a job stage's prompt version differs from the one the tenant resolves now
-      action: report
-    stale_model:                  # a job stage's panel aliases or llm.model_revisions changed since
-      action: report
-  tenant_overrides:
-    acme:
-      max_retire_per_run: 200
-      signals:
-        conflicts_with:
-          action: human
-```
-
-Every field is tenant-overridable: `max_retire_per_run` and each signal's `action` and `min_agreement_fraction`. An unset override field inherits the global value, and overrides are validated like the globals. A stage that predates recording, or a prompt version unknown on either side, is never stale.
-
-See [Edge Cleaning](docs/dev/cleaning.md) for the signal rules, tokens, write order and the audit record.
-
-#### Re-projecting after a graph rebuild
-
-A rebuilt graph (the rebuild runbook in the #148 upgrade note of [`docs/dev/design-principles.md`](docs/dev/design-principles.md)) holds every new job's edges live again, while the stored findings and determinations still say `retired` or `restored`. `crosscodexd admin cleaning --reproject` writes them back. It runs on the host like the other one-shots, opens the database and graph, and makes no LLM call and no NATS connection.
-
-```sh
-crosscodexd admin cleaning --reproject --tenant acme --dry-run   # preview, writes nothing
-crosscodexd admin cleaning --reproject --tenant acme
-crosscodexd admin cleaning --reproject --all-tenants
-```
-
-- **Preview first.** Both engines (cleaning findings, then mapping reviews) print counts, `retired N, relinked N, staled N, in_sync N`, and one line per item that is not in sync; with `--dry-run` each line starts with `would`. Without `--dry-run`, both engines first run as a dry run, and if either refuses, nothing is written.
-- **Actions.** `retire`: a retired finding's or invalid review's verdict has a live edge again, so it is superseded (at the decision's time, or at the edge's `valid_from` when that is later). `relink`: a restored verdict's stored edge IDs are replaced with its live edges. `stale`: the verdict is gone, because the graph was rebuilt from new jobs. `in_sync`: nothing to do.
-- **Which decision wins.** Within each engine the latest decision wins: among the findings that target a verdict, its latest retire or restore decision; for a mapping, its latest determination. The engines do not compare decisions with each other. Each replays its own latest decision, cleaning first, so when both have decided on one verdict, the verdict ends up retired if either engine's latest decision retires it.
-- **Stale.** A verdict is gone, and its finding or review `stale`, only when the graph holds no `SEMANTIC_MATCH` edge of it at all (its source, target and job), live or superseded, under any edge ID. An edge the other engine retired in the same run counts as present. For a review, its original edge (ID equal to `mapping_id`) or any of its stored edge IDs also count, and the review stays `in_sync`. A finding or review whose job retention purged has no verdicts left to read, so its live edges cannot be retired. It is judged by its stored edge IDs and the graph's edges of its verdict, and is `stale` only when the graph holds none of them. A stale finding or review takes a signed record (`decided_by` is `reproject`, naming the missing verdicts) and no decision. A later cleaning pass that detects the finding again raises it as `new`. Run a new pass afterwards (`crosscodex admin cleaning run`, then `--apply`) to raise findings on the new jobs' verdicts.
-- **Refusals.** It refuses, writing nothing, while a finding or determination is not yet applied to the graph (run `crosscodex admin cleaning run --resume`, or record a determination, which first applies the outstanding ones). Without `--dry-run` it needs `attestation.private_key_path` and `attestation.public_key_path`.
-- **`--all-tenants`** covers active tenants only and needs [`database.tenant_admin_dsn`](#tenant-administration); a failing tenant does not stop the rest, as for the other one-shots. A second run reports every item `in_sync`.
-
-### Database Migration (`crosscodexd migrate`)
-
-`crosscodexd` never migrates. Before the first start, and after every upgrade, run:
-
-```sh
-crosscodexd migrate
-```
-
-It connects as the schema owner (`database.migration_dsn`, env `CROSSCODEX_DATABASE_MIGRATION_DSN`), applies pending migrations, sets the passwords of `app_user`, `graph_user`, `purge_user`, `tenant_admin` and `backup_user` from the passwords in `database.dsn`, `database.graph_dsn`, `database.purge_dsn`, `database.tenant_admin_dsn` and `backup.dsn`, and provisions `tenants.default_tenant`. It is idempotent. It refuses, changing nothing, a database an earlier pre-release build migrated past the current baseline (see [Upgrading](#upgrading)); recreate that database. The daemon and the `crosscodexd admin` commands that open the application database (`retention scan`, `reconcile artifacts`, and `adjudicate artifacts` including `review`, `show` and `decide`) refuse a superuser, `BYPASSRLS` or table-owner connection, and a schema that is not at the latest migration. `admin tenant`, `admin identity` (`database.tenant_admin_dsn`) and `admin backup` (`backup.dsn`) do not run these checks. See [Database Migrations](docs/dev/migrations.md). The embedded `crosscodex` CLI is unchanged: it migrates and provisions with the DSN it is given.
-
-### Daemon One-Shot (`crosscodexd admin`)
-
-For on-host operation (e.g. an external scheduler running next to the daemon),
-`crosscodexd` exposes in-process one-shot commands. Like `healthcheck` and
-`version`, they are **unauthenticated by design**. They run locally against the
-daemon's configured resources and select their tenant with `--tenant`, or run
-for every active tenant with `--all-tenants` (`retention scan --all-tenants`
-covers every tenant, deleted and suspended included, because a deleted tenant's
-job data still follows retention):
-
-```sh
-crosscodexd admin retention scan --tenant acme
-crosscodexd admin retention scan --tenant acme --dry-run
-crosscodexd admin retention scan --all-tenants
-
-crosscodexd admin reconcile artifacts --tenant acme
-crosscodexd admin reconcile artifacts --tenant acme --dry-run --max-edges 10000
-crosscodexd admin reconcile artifacts --all-tenants --dry-run
-
-crosscodexd admin adjudicate artifacts --tenant acme
-crosscodexd admin adjudicate artifacts --tenant acme --dry-run
-crosscodexd admin adjudicate artifacts --tenant acme --reproject
-crosscodexd admin adjudicate artifacts --all-tenants --max-pairs 500
-
-crosscodexd admin cleaning --reproject --tenant acme --dry-run
-
-crosscodexd admin adjudicate artifacts review --tenant acme
-crosscodexd admin adjudicate artifacts show --tenant acme --pair 3f9c0a1b2d4e5f60
-crosscodexd admin adjudicate artifacts decide --tenant acme --pair 3f9c0a1b2d4e5f60 --verdict rejected --reviewer jdoe --expect <token>
-```
-
-`retention scan` and an `adjudicate artifacts` run without `--dry-run` or
-`--reproject` publish audit events, so they attach to the daemon's NATS server. They refuse to start
-when `nats.url` is empty, because embedded mode would start a second JetStream
-server on the daemon's store directory. They also refuse a server whose audit
-streams do not exist yet, and never create or update a stream, so a one-shot
-cannot change the daemon's stream retention. Start the daemon first.
-
-`--all-tenants` and `--tenant` are mutually exclusive, and `adjudicate
-artifacts review` and `decide` take `--tenant` only. With `--all-tenants`:
-
-- **Tenant list:** the command lists tenants through
-  [`database.tenant_admin_dsn`](#tenant-administration) and skips suspended ones.
-  It refuses to run when that DSN is unset.
-- **Order and output:** tenants run one at a time in ID order, on one set of
-  connections opened for the whole run. Each report on stdout is preceded by a
-  `tenant: <id>` line.
-- **Failures:** a failing tenant does not stop the rest. Its error goes to
-  stderr, and once every tenant has run the command prints
-  `<n> of <m> tenants failed: <ids>` and exits `1`. If the command's
-  connections or configuration cannot be opened at all (for example the
-  database, graph or NATS is unreachable, or the adjudicator's prompts or LLM
-  client cannot be set up), the command prints that one error and exits `1`
-  without running any tenant.
-- **No active tenants** (`retention scan`: no tenants): the command says so on stderr and exits `0`.
-
-`reconcile artifacts` links equivalent artifacts across controls and catalogs:
-
-- **Exact duplicates:** artifacts with the same type and normalized name join one
-  `ArtifactGroup` node through `MEMBER_OF` edges.
-- **Overlapping names:** groups of one type whose names overlap (token-set overlap of
-  0.6 or more) get a scored `SAME_AS` edge.
-
-It never merges or deletes nodes. Every run is a full pass, and re-running it over
-an unchanged graph writes no graph elements (it re-queues open pairs for
-adjudication, which leaves already-queued pairs unchanged), so it is safe to
-schedule (cron, Kubernetes CronJob) once per tenant or once with `--all-tenants`.
-
-- **Overlapping runs:** do not run two reconciles for the same tenant at the same
-  time.
-- **`--max-edges`:** defaults to 50000. A run that would add more `SAME_AS` edges
-  fails before writing anything; this usually means an over-broad artifact name.
-- **Exit codes:** 0 on success, 1 on failure, 2 on usage errors.
-- **`--dry-run`:** the `new_*` counts report what the run would have written.
-
-`reconcile artifacts` also queues every overlapping-name pair for
-adjudication in PostgreSQL (`artifact_pair_verdicts`). It skips pairs that are
-closed, meaning confirmed or rejected, and reports them in its `closed` row. It
-therefore needs the database as well as the graph.
-
-`adjudicate artifacts` asks an LLM panel whether each queued pair really
-denotes one artifact. Token overlap over-matches containment: "Policy" scores
-1.0 against "Password Policy".
-
-- **Confirmed:** the panel says yes. The scored edge is superseded by a
-  `SAME_AS` edge with `determination_type` `llm_panel`.
-- **Rejected:** the panel says no. The scored edge is superseded and nothing
-  replaces it.
-- **Undecided:** the panel split or fell below
-  `analysis.artifact_adjudication.consensus_threshold`. Automation does not
-  retry the pair; only a [human verdict](#human-verdicts) can change it.
-- **Failed:** too many calls failed or replies did not parse. The pair is
-  retried after a backoff (`retry_base_delay`, doubling per failure up to
-  `retry_max_delay`; 1 minute and 24 hours by default) and is abandoned after
-  `max_attempts` failures.
-- **LLM unavailable:** if every call for a pair fails because the LLM gateway
-  is unavailable or not configured, the rate limit is hit, the credentials
-  cannot be resolved or are rejected, or the model is not allowed, the
-  tenant's run stops, the command exits `1`, and the pair is
-  not charged a failure. An outage or a wrong key therefore cannot abandon the
-  queue; fix the cause and run the command again. With `--all-tenants`, an
-  outage stops each tenant's run in turn: every tenant fails fast on its first
-  pair, no attempts are charged, and the command exits `1` naming them.
-- **Human verdicts win:** automation never overwrites a pair a human decided
-  with `decide` (see [Human verdicts](#human-verdicts)). If one lands while
-  the panel is running, the panel's opinion is stored as dissent and the
-  graph keeps the human verdict.
-
-Other behavior:
-
-- **Scheduling:** run `reconcile artifacts` first, then `adjudicate
-  artifacts`, each on its own schedule. Concurrent adjudicators are safe:
-  each pair is leased to one run at a time, and a pair whose lease expired
-  before its panel started is skipped and retried by a later run.
-- **`--max-pairs`:** the most pairs sent to the panel per tenant per run
-  (default 200), which bounds LLM spend. Every pair costs
-  `len(models) × samples_per_model` completions.
-- **Report:** `reset` (with `--reproject`: verdicts marked for
-  re-projection), `recovered` (verdicts from earlier runs written to the graph
-  now), `orphaned` (confirmations whose groups are gone from the graph),
-  `leased`, `confirmed`, `rejected`, `undecided`, `failed`, `abandoned`,
-  `dissent` (a human decided the pair meanwhile), `stale` (another run decided
-  it meanwhile), `expired` (lease expired before the panel started), `fenced`
-  (a newer verdict replaced the one being written to the graph, or another
-  run took over the write; the newer verdict is written next) and `busy`
-  (another run is writing the pair's verdict to the graph and finishes it).
-- **Audit:** every panel call publishes an LLM audit event to the
-  `AUDIT_LLM` stream (see [Audit Trails](#audit-trails)), so a real run also
-  attaches to the daemon's NATS server (see above). A tenant run's events
-  share the job ID
-  `artifact-adjudication-<uuid>`, logged as `run.id`.
-- **`--dry-run`:** reports `pending`, `due` and `unprojected` counts without
-  leasing, calling the LLM or writing verdicts or graph elements. It opens no
-  LLM client and no NATS connection, so it runs on a host without an LLM
-  gateway or NATS (the configuration check below still applies). Like every
-  command that opens the database, it does not migrate: it refuses an
-  outdated schema and points at `crosscodexd migrate`.
-- **`--reproject`:** with `--tenant` only. Marks the tenant's projected
-  confirmed and rejected verdicts, LLM-panel and human alike, unprojected and
-  writes them back to the graph (`reset` counts them), then stops: it leases
-  no pairs and makes no LLM calls, so like `--dry-run` it needs no LLM
-  gateway or NATS. Use it after rebuilding the tenant's graph, then run
-  without `--reproject` to adjudicate due pairs. It cannot be combined with
-  `--dry-run`, `--max-pairs` or `--all-tenants`.
-- **Configuration:** the command refuses to run until
-  `analysis.artifact_adjudication.enabled` is `true` and `models` is set (see
-  [Key Configuration Examples](#key-configuration-examples)). `review` and
-  `decide` do not.
-- **Prompt:** the panel uses the `artifact_same_as` prompt. Like any other
-  prompt, a YAML file with that `name` in `$XDG_DATA_HOME/crosscodex/prompts/`
-  or in a directory listed in `prompt.layer_paths` overrides it. Artifact
-  names and samples come from analyzed catalogs, so they are flattened to one
-  line, stripped of invisible characters, capped and escaped before they reach
-  the prompt.
-- **Exit codes:** 0 on success, 1 on failure, 2 on usage errors.
-- **Clocks:** leases, and the claims that reserve a verdict while it is
-  written to the graph, are timed by the clock of the host running the
-  command (`adjudicate` or `decide`). Keep every such host in sync (NTP);
-  otherwise a skewed host can take a pair whose lease or claim has not yet
-  expired. A host whose clock runs far ahead holds its claims that far into
-  the future: until then every run skips the pair (`--dry-run` still counts
-  it as `unprojected`) and its verdict does not reach the graph.
-  `--reproject` does not clear a claim; clearing one early takes a manual
-  database update of that pair's row.
-
-After rebuilding a tenant's graph, re-run the reconciler, then run
-`crosscodexd admin adjudicate artifacts --tenant <tenant> --reproject` to write
-the tenant's verdicts back to the graph, human verdicts included.
-
-`crosscodexd admin backup` captures, lists, verifies and restores PostgreSQL (WAL-G base backups plus WAL archiving for PITR), tenant object stores, and the JetStream audit streams:
-
-```sh
-crosscodexd admin backup run
-crosscodexd admin backup list
-crosscodexd admin backup verify [--point ID]
-crosscodexd admin backup restore --point ID
-```
-
-- `backup run` — captures Postgres, every tenant's objects and the audit streams into a new backup point.
-- `backup list` — lists complete backup points (and incomplete ones separately).
-- `backup verify` — checks blob/snapshot checksums, WAL-G base backup presence, WAL continuity and staleness.
-- `backup restore` — restores objects and audit streams from a backup point; Postgres is restored separately with `crosscodex-db-restore`.
-
-Exit codes: 0 ok, 1 failure or stale, 2 usage error. See [deploy/README.md, Backups](deploy/README.md#backups) for setup, the run/verify/restore procedures, and PITR.
-
-#### Human verdicts
-
-`adjudicate artifacts review`, `show` and `decide` let a person settle the
-`SAME_AS` pairs the panel could not, or overrule a panel verdict. The workflow
-has three steps: list, read, decide.
-
-```sh
-crosscodexd admin adjudicate artifacts review --tenant acme --limit 20
-crosscodexd admin adjudicate artifacts show --tenant acme --pair 3f9c0a1b2d4e5f60
-crosscodexd admin adjudicate artifacts decide --tenant acme --pair 3f9c0a1b2d4e5f60 --verdict confirmed --reviewer jdoe --expect <token>
-```
-
-**1. `review`** lists up to `--limit` pairs (default 100), oldest first, that
-need a person:
-
-- `undecided` and `abandoned` pairs;
-- human verdicts that a later panel run disagreed with (its opinion is stored
-  as dissent).
-
-Its columns are `PAIR` (the pair ref), `STATUS`, `BY` (who decided it:
-`llm_panel`, `human`, or `token_overlap` for an abandoned pair), `VOTES`,
-`TYPE`, `LOW` and `HIGH` (the two artifact groups' names), `SCORE` (token
-overlap) and `DISSENT` (the dissenting verdict, or `-`). `VOTES` is the
-current panel verdict's split:
-
-- `2/3 same`: two of three valid votes said the groups are the same;
-- `2/3 same (1 failed)`: the same, with one more vote that failed and did not
-  count;
-- `unreadable`: the stored votes cannot be decoded; `show` prints the error;
-- `-`: no panel verdict (an abandoned or human-decided pair).
-
-Names come from analyzed catalogs, so they are flattened to one line,
-stripped of control and invisible characters and capped before they are
-printed. With nothing to review it prints `no pairs need review`.
-
-**2. `show`** prints everything a reviewer needs to decide one pair, so the
-decision rests on the panel's reasoning and not only its vote count:
-
-```text
-PAIR        3f9c0a1b2d4e5f60
-TYPE        policy
-LOW         Access Control Policy
-HIGH        Access Policy
-SCORE       0.71
-STATUS      undecided
-BY          llm_panel / artifact-adjudicator
-CONFIDENCE  0.50
-DECIDED     2026-10-13T09:14:02.51Z
-PROMPT      artifact_same_as v1.1.0
-
-VOTES (1 same, 1 distinct, 1 failed; 2 valid of 3)
-  voter-a  same  high
-    Both titles name the organization's access control policy ...
-  voter-b  distinct  medium
-    The second document scopes only remote access ...
-  voter-c  failed  -
-
-PANEL DISSENT
-  none
-
-RELATED PAIRS (showing 1 of 1 that share a group)
-  7d21e0c4b9a85f36  confirmed  llm_panel  Access Policy | Access Control Standard
-
-EXPECT    9be41c07d3a2f685
-To decide: crosscodexd admin adjudicate artifacts decide --tenant acme --pair 3f9c0a1b2d4e5f60 --verdict <confirmed|rejected> --reviewer <id> --expect 9be41c07d3a2f685
-```
-
-The example is illustrative; values vary. Its sections:
-
-- **Header:** the pair, its artifact groups, the token-overlap `SCORE`, the
-  current `STATUS`, who decided it (`BY` is determination type / decider),
-  `CONFIDENCE`, `DECIDED` time and the prompt that produced the panel verdict.
-- **`VOTES`:** the split, then each vote's voter, decision (`same`,
-  `distinct` or `failed`), confidence and justification.
-- **`PANEL DISSENT`:** on a human verdict, the panel's opinion, labelled
-  `overridden by the human verdict` (the panel verdict the person replaced),
-  `given after the human verdict (disputed)` (a later panel run disagreed;
-  the pair is in `review`) or `given after the human verdict (agrees)`. A
-  dissent that cannot be decoded is labelled `unreadable`. Otherwise `none`.
-- **`LAST ERROR`:** shown only when the last panel attempt failed.
-- **`RELATED PAIRS`:** other pairs that share a group with this one, with
-  their status and decider. `--related <n>` sets how many to list (default
-  20, must be positive); the heading says how many exist in total.
-- **`EXPECT`:** the token `decide` needs, and a ready-to-edit `decide`
-  command.
-
-Everything printed from stored data is cleaned the same way as `review`.
-`show` changes nothing. If the stored votes cannot be decoded, it prints the
-pair with an `unreadable` `VOTES` section and the `EXPECT` token anyway, then
-exits 1 with the error; the pair can still be decided.
-
-**3. `decide`** records the verdict, using the `EXPECT` token from `show`
-(see the `--expect` item below).
-
-To change a verdict the panel already reached, find the pair with `--name`:
-
-```sh
-crosscodexd admin adjudicate artifacts review --tenant acme --name "access policy"
-crosscodexd admin adjudicate artifacts decide --tenant acme --pair 7d21e0c4b9a85f36 --verdict rejected --reviewer jdoe --expect <token>
-```
-
-`review --name <text>` lists, instead of the review queue, up to `--limit`
-pairs in any status (pending, confirmed, rejected, undecided, abandoned),
-whoever decided them, whose `LOW` or `HIGH` name contains the text. Matching
-ignores case, and `%`, `_` and `\` match only themselves. The text must be
-1–200 bytes of plain text (no control or invisible characters). Same columns,
-oldest first; on a pair a person decided, `DISSENT` shows the panel's
-opinion, such as the verdict the person overrode. With no match it prints `no pairs match "<text>"`.
-
-`decide` records `--verdict confirmed` or `--verdict rejected` on one pair:
-
-- **Pair ref:** `--pair` is the `PAIR` column of `review`, 16 lowercase hex
-  characters derived from the pair's internal key. It is opaque and safe to
-  paste; the key itself embeds artifact names and is never printed. A ref
-  that matches no pair of the tenant records nothing. `review` lists only
-  pairs that need a person; use `review --name` to find the ref of any
-  other pair, such as one the panel confirmed or rejected.
-- **`--expect`:** required. The `EXPECT` value `show` printed for this pair.
-  It identifies the state you read: the verdict, who decided it, its
-  confidence, decision time, score, votes and dissent. If another person or
-  a panel run changed the pair since, `decide` records nothing and says `pair
-  <ref> changed since you viewed it: it is now ...`. Run `show` again, read
-  the new reasoning, and decide with the new token. Queue bookkeeping
-  (retries, leases, projection) does not change the token. Repeating a
-  verdict the pair already holds from a person is accepted with any valid
-  token. Without `--expect`, `decide` exits 2 and names the `show` command
-  to run.
-- **`--reviewer`:** required. The ID of the person recording the verdict,
-  stored as `determined_by` on the verdict and on a confirmation's graph
-  edge (at most 256 bytes, no control or invisible characters). It must be
-  a registered, non-deleted reviewer of the tenant (`crosscodexd admin
-  reviewer add`, see [Tenant administration](#tenant-administration));
-  otherwise `decide` records nothing and names the command to run. It is not
-  authenticated: like every `crosscodexd admin` command, `decide` trusts
-  whoever can run it on the host.
-- **Authority:** a human verdict outranks the panel, and automation never
-  changes it. Any pair can be decided, including one the panel decided or
-  another person decided; a panel verdict it overrides is kept as dissent.
-  Repeating a pair's current human verdict changes nothing and prints
-  `unchanged` (the original `determined_by` is kept), unless a later panel
-  run disagreed with it (the pair is in `review`). Then `decide` with the same
-  verdict re-affirms it: it records `--reviewer` and the new decision time,
-  writes a fresh graph edge for a confirmation (the earlier human edge ends
-  at the new decision time), prints `re-affirmed over the panel's later
-  dissent`, and the pair leaves `review`. The panel's opinion stays as
-  dissent.
-- **Graph:** `decide` writes the verdict to the graph at once. A confirmation
-  adds a `SAME_AS` edge with `determination_type` `human` and confidence 1;
-  either verdict supersedes every other current `SAME_AS` edge between the
-  two groups (the token-overlap candidate, a panel edge, an earlier human
-  edge). It then prints the projection report: `recovered` (verdicts written
-  to the graph), `orphaned` (confirmations whose groups are gone from the
-  graph), `fenced` and `busy` (as for `adjudicate artifacts`).
-- **Delays:** if an `adjudicate` run is writing the pair's previous verdict
-  to the graph at that moment, `decide` records the verdict, prints that it
-  reaches the graph when that run finishes or by re-running `decide` after a
-  printed time, and leaves the pair to that run. If its own graph write
-  fails, it says the verdict is recorded and when to re-run (up to
-  `lease_duration` later). Re-running `decide` with the same arguments never
-  records the verdict twice; it finishes the graph write.
-- **Requirements:** neither command needs
-  `analysis.artifact_adjudication.enabled`, an LLM gateway or NATS; they open
-  only the database and the graph. `lease_duration` bounds how long one
-  write may hold a pair, so it is validated (must be positive) even when
-  adjudication is disabled, and a non-positive value fails config load.
-- **Rebuilds:** `adjudicate artifacts --reproject` writes human verdicts back
-  to a rebuilt graph along with the panel's.
-- **Exit codes:** 0 on success, 1 on failure, 2 on usage errors.
-
-#### Tenant administration
-
-```sh
-crosscodexd admin tenant create  --tenant acme --display-name "Acme Corp"
-crosscodexd admin tenant list
-crosscodexd admin tenant inspect --tenant acme
-crosscodexd admin tenant suspend --tenant acme
-crosscodexd admin tenant resume  --tenant acme
-crosscodexd admin tenant import  --file tenants.yaml
-```
-
-These commands connect as the least-privilege `tenant_admin` role, never the
-app or owner credential. Set `database.tenant_admin_dsn` (or
-`CROSSCODEX_DATABASE_TENANT_ADMIN_DSN`) to a DSN for that role.
-`crosscodexd migrate` creates the role; set its password yourself. The commands
-refuse to run while the DSN is empty.
-
-- **`create`:** creates the tenant and its graph, or renames an existing one
-  without changing its status. Prints `created` or `updated`. Display names
-  must not be blank or contain control characters.
-- **`suspend` / `resume`:** while suspended, the gateway refuses every request
-  from the tenant except health checks, until `resume`. Queued pipeline work
-  still drains. Prints `suspended` or `already suspended`, and `resumed` or
-  `already active`. Both refuse a deleted tenant; run `tenant restore` first.
-- **`import`:** applies a YAML file in one transaction, so either every tenant
-  is created or renamed, or none is. Renaming a deleted tenant is refused,
-  as with `create`:
-
-  ```yaml
-  tenants:
-    - tenant_id: acme
-      display_name: Acme Corp
-  ```
-
-Tenants and reviewers are never removed, because their judgements are
-permanent. They are soft-deleted, and a deleted one can be hidden behind a
-pseudonym:
-
-```sh
-crosscodexd admin tenant delete   --tenant acme --by alice --reason "contract ended"
-crosscodexd admin tenant restore  --tenant acme --by alice --reason "contract renewed"
-crosscodexd admin tenant hide     --tenant acme --by alice --reason "customer requested"
-crosscodexd admin tenant unhide   --tenant acme --by alice --reason "audit follow-up"
-crosscodexd admin reviewer add     --tenant acme --reviewer jdoe --by alice --reason "joined review team"
-crosscodexd admin reviewer list    --tenant acme
-crosscodexd admin reviewer delete  --tenant acme --reviewer jdoe --by alice --reason "left the team"
-crosscodexd admin reviewer restore --tenant acme --reviewer jdoe --by alice --reason "rejoined"
-crosscodexd admin reviewer hide    --tenant acme --reviewer jdoe --by alice --reason "privacy request"
-crosscodexd admin reviewer unhide  --tenant acme --reviewer jdoe --by alice --reason "audit follow-up"
-crosscodexd admin identity trace   --pseudonym hidden-reviewer-0123456789abcdef --by alice --reason "audit query"
-crosscodexd admin identity export  --out /secure/crosscodex-audit-2026-10-22.jsonl
-```
-
-These also connect as `tenant_admin`. Every command except `reviewer list`
-and `identity export` changes or reveals an identity, so it requires `--by` (who is acting, 1-256
-bytes) and `--reason` (1-500 bytes), is signed with the attestation keys
-(`attestation.private_key_path` and `attestation.public_key_path`) and is
-recorded in the database's audit log. Without the keys or
-`database.tenant_admin_dsn` the commands refuse to run and change nothing.
-
-- **`tenant delete`:** the tenant's data and verdicts are kept, but the
-  gateway and every service refuse it. Retention still applies to its job
-  data. `create` cannot rename a deleted tenant.
-- **`tenant restore`:** brings a deleted tenant back as `suspended`; run
-  `crosscodexd admin tenant resume` to reactivate it. A hidden tenant must be
-  unhidden first.
-- **`reviewer add`:** registers a reviewer so `adjudicate artifacts decide`
-  and `crosscodex admin cleaning decide` (which also needs the `reviewer`
-  role) accept them. Prints `added`, or `already registered`. A deleted
-  reviewer is restored with `reviewer restore`, not added again.
-- **`reviewer delete` / `restore`:** a deleted reviewer's verdicts stay, but
-  `decide` refuses new ones from them. Restoring makes them active again.
-  On a deleted tenant, `reviewer add` and `restore` are refused; `delete`,
-  `hide` and `unhide` still work.
-- **`hide` / `unhide`:** only a deleted tenant or reviewer can be hidden.
-  `hide` prints the pseudonym (`hidden-tenant-…` or `hidden-reviewer-…`),
-  which then replaces the ID in `tenant list`, `reviewer list`, `retention
-  scan --all-tenants` and `adjudicate artifacts show`. The pseudonym stays
-  the same across unhide and hide again. Hiding is not erasure: the real ID
-  remains in stored verdicts, graph edges and audit records. Tenant and
-  reviewer IDs starting with `hidden-` are reserved.
-- **`identity trace`:** prints the kind, tenant, identity, status and hidden
-  flag behind a pseudonym. The lookup itself is recorded.
-- **`identity export`:** writes the whole audit log to `--out` as JSON Lines,
-  one event per line in `event_id` order, and prints `exported <n> identity
-  events to <path>`. Each line has `event_id`, `occurred_at` (RFC 3339, UTC),
-  `action`, `kind`, `tenant_id`, `identity_id`, `actor`, `db_user`, `reason`,
-  `request` and `attestation` (base64 of the stored bytes, so their SHA-256
-  can be recomputed) and `attestation_sha256`. The file is sensitive: it
-  holds the real IDs of hidden tenants and reviewers, so store it securely.
-  It is created with mode `0600` and never overwrites an existing file. It is
-  written as `<path>.partial` first and moved into place only when complete;
-  a failed export removes the partial file. It reads only, so it needs no
-  `--by`, `--reason` or attestation keys. Run it before decommissioning a
-  database (see [Decommissioning](deploy/README.md#decommissioning)).
-- **Exit codes:** 0 on success, 1 on failure, 2 on usage errors.
-
-### Configuration Reference
-
-```yaml
-retention:
-  # Default retention per data class. Each value is "indefinite", "<n>y",
-  # "<n>d", or any Go duration (e.g. "720h"). An empty value means "keep".
-  defaults:
-    attestation: indefinite
-    job_results: 90d
-    catalogs: 2y
-    embeddings: 90d
-    # Audit-class tiers are accepted for config completeness but do NOT drive
-    # engine purges — the retention engine never purges audit data. Audit
-    # retention is enforced by JetStream stream MaxAge via
-    # nats.streams.audit_llm_retention / audit_events_retention
-    # (see docs/dev/audit-streams.md).
-    audit_decisions: indefinite
-    audit_llm: 90d
-    audit_events: 30d
-
-  # Optional cron expression for the in-daemon scheduler. Empty = disabled
-  # (drive scans externally via the one-shot instead; see below).
-  scan_schedule: ""
-
-  # Archive backend for data moved out of the primary store before purge.
-  archive:
-    backend: local          # local | s3 | "" (disabled)
-    local:
-      path: /var/lib/crosscodex/archive
-    s3:
-      bucket: crosscodex-archive
-      storage_class: GLACIER
-
-  # Per-tenant overrides. Non-empty fields replace the matching default;
-  # empty fields fall back to the default.
-  tenants:
-    acme:
-      job_results: 1y
-
-database:
-  # Purge runs under a dedicated, RLS-scoped purge_user role that the
-  # delete-path immutability triggers accept. When purge_dsn is unset, scans
-  # still run but purges fail closed rather than deleting under the wrong role.
-  purge_dsn: "${PURGE_DATABASE_DSN}"   # e.g. postgres://purge_user:...@localhost:5432/crosscodex
-
-backup:
-  # postgres:// URL for backup_user (LOGIN REPLICATION).
-  # Required when destination.backend is set. Never logged.
-  # CROSSCODEX_BACKUP_DSN sets this field from the environment.
-  dsn: ""
-  destination:
-    backend: ""           # local | s3 | "" (backup disabled; fails closed)
-    local:
-      path: ""              # absolute; must not overlap storage.objects.base_path
-    s3:
-      bucket: ""
-      region: ""
-      endpoint: ""           # S3-compatible stores; enables path-style addressing
-      storage_class: ""
-  max_age:
-    # `admin backup verify` reports a store stale once its newest backup
-    # point is older than this. Each value must be greater than zero.
-    postgres: 26h
-    objects: 26h
-    nats: 26h
-
-feedback:
-  # Review queue thresholds, fractions in [0, 1]; global only (see Mapping Feedback).
-  min_agreement: 0.5     # below this a voted mapping needs escalation and lists as high disagreement
-  low_confidence: 0.5    # below this confidence the queue lists a mapping as low confidence
-```
-
-### External Cron Example
-
-When `retention.scan_schedule` is left empty, drive scans from an external
-scheduler using the daemon one-shot. Example crontab entry running a nightly
-scan of every tenant at 02:00:
-
-```cron
-0 2 * * *  crosscodexd admin retention scan --all-tenants >> /var/log/crosscodex/retention.log 2>&1
-```
-
-To scan only one tenant, use `--tenant acme` in place of `--all-tenants`. Do not
-schedule both at the same time: non-dry-run scans share one global lock, so one
-of them would fail every night (see [Backups](deploy/README.md#backups)).
-
-Artifact deduplication runs the same way. Reconcile first, then adjudicate:
-
-```cron
-0 3 * * *  crosscodexd admin reconcile artifacts --all-tenants >> /var/log/crosscodex/reconcile.log 2>&1
-30 3 * * * crosscodexd admin adjudicate artifacts --all-tenants >> /var/log/crosscodex/adjudicate.log 2>&1
-```
+The user documentation index is [docs/README.md](docs/README.md).
 
 ## Uninstall
 
-To fully remove CrossCodex:
+Remove what the flows you used created.
 
-1. **Remove the binary** (location depends on your install method):
+1. **Stop and remove the stacks.** Dropping volumes deletes the database, object store, and the attestation and TLS key volumes; keep a backup first if you need the data.
+
    ```sh
-   rm $(which crosscodex)
+   task deploy:local:down VOLUMES=1   # the local stack from the Quick Start; also removes .local/crosscodex (its PKI and CA key)
+   task deploy:down VOLUMES=1         # the production stack, if you brought it up with deploy:up
+   task dev:down                      # the embedded-mode development database container
    ```
 
-2. **Remove configuration**:
+   Pass the same `INGESTION=`, `RETENTION=` and `LLM_GATEWAY=` values you used to bring a stack up (see [deploy/README.md](deploy/README.md)). For the production stack also delete `deploy/certs/` (its PKI) and, if you no longer need it, `deploy/.env`. `task test:integration:clean` removes every integration-test container and volume. Container images, built or pulled ([Run a published release](deploy/README.md#run-a-published-release)), stay in your container engine's storage; remove them with `podman image rm` (or `docker image rm`) when you no longer need them.
+
+2. **Remove the binaries** from where you put them: `bin/` in the checkout (`task clean` removes it), or the directory you installed a download or a copy into, for example:
+
+   ```sh
+   rm -f ~/.local/bin/crosscodex ~/.local/bin/crosscodexd
+   ```
+
+3. **Remove configuration** (written by `crosscodex config set`):
+
    ```sh
    rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/crosscodex"
    ```
 
-3. **Remove data** (prompt layers):
+4. **Remove data** (the embedded daemon's object storage under `data/`, and prompt layers):
+
    ```sh
    rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/crosscodex"
    ```
 
-4. **Remove state** (daemon PID, embedded TLS certificates):
+5. **Remove state** (daemon PID, embedded TLS certificates and attestation keys, embedded NATS data):
+
    ```sh
    rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/crosscodex"
    ```
 
-5. **Remove project-level configuration** (run in each project directory):
+6. **Remove project-level configuration** (run in each directory where you ran `crosscodex project init`):
+
    ```sh
    rm -rf .crosscodex/
    ```
 
-6. **Remove shell completions** (if installed):
+7. **Remove shell completions** (if you ran `crosscodex completion bash --install`):
+
    ```sh
    rm -f ~/.bash_completion.d/crosscodex
    ```
+
+8. **Remove the checkout**, which holds the downloaded `catalogs/*.json`, `.test-output/` and the gitignored build output.
 
 - **Issues**: [github.com/complytime-labs/crosscodex/issues](https://github.com/complytime-labs/crosscodex/issues)
 - **Discussions**: [github.com/complytime-labs/crosscodex/discussions](https://github.com/complytime-labs/crosscodex/discussions)

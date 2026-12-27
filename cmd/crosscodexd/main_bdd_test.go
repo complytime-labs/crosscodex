@@ -229,3 +229,22 @@ func captureStream(stream **os.File, fn func() int) (int, string) {
 func captureStderr(fn func() int) (int, string) {
 	return captureStream(&os.Stderr, fn)
 }
+
+var _ = Describe("runMain version selection", func() {
+	DescribeTable("prints the version and exits 0 without starting the daemon",
+		func(args ...string) {
+			code, out := captureStream(&os.Stdout, func() int { return runMain(args) })
+			Expect(code).To(Equal(0))
+			Expect(out).To(HavePrefix("crosscodexd "))
+			Expect(out).NotTo(ContainSubstring("starting"))
+		},
+		Entry("version subcommand", "version"),
+		Entry("--version flag", "--version"),
+		Entry("-version flag", "-version"),
+	)
+
+	It("rejects an unknown flag with exit code 2", func() {
+		code, _ := captureStderr(func() int { return runMain([]string{"--bogus"}) })
+		Expect(code).To(Equal(2))
+	})
+})

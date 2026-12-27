@@ -210,6 +210,34 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 		Entry("an inline 1.3 output naming the requested mapping", canaryRoleless("1.3", true), "canary-mapping", 3),
 	)
 
+	DescribeTable("refuses output of an unsupported schema as a failed precondition that names the accepted versions, stores nothing and counts it",
+		func(data []byte, wantEcho string) {
+			seed()
+			cats, ctrls, conts := snapshot()
+			tp, err := telemetrytest.NewTestProvider()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(tp.Shutdown(context.Background())).To(Succeed()) })
+			bus := &natsbustest.Fake{}
+
+			_, err = parseWith(newService(catalog.WithMeter(tp.MeterProvider().Meter("test")), catalog.WithBus(bus)), data, "")
+
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+			Expect(err).To(MatchError(catalog.ErrUnsupportedSchema))
+			Expect(err).To(MatchError(And(ContainSubstring(wantEcho), ContainSubstring("schema 1.4 or later within major 1"),
+				ContainSubstring("Upgrade or downgrade the ingestion service"), ContainSubstring("Nothing was stored"))))
+			Expect(err).NotTo(MatchError(ContainSubstring("CANARY-CONTENT")))
+			Expect(len(err.Error())).To(BeNumerically("<", 600), "an untrusted schema_version must not make the message unbounded")
+			expectUnchanged(cats, ctrls, conts)
+			Expect(bus.Published()).To(BeEmpty())
+			Expect(structuredOutcomes(tp)).To(Equal(map[outcome]int64{{"none", "unsupported_schema"}: 1}))
+		},
+		Entry("a different major", ingestionDoc("2.0", map[string]any{"element_id": "p", "content": "CANARY-CONTENT"}), `schema_version "2.0"`),
+		Entry("a schema_version that is not MAJOR.MINOR", ingestionDoc("v1", map[string]any{"element_id": "p", "content": "CANARY-CONTENT"}), `schema_version "v1"`),
+		Entry("a hostile, oversized schema_version, echoed truncated and escaped",
+			ingestionDoc("CANARY\n"+strings.Repeat("9", 5000), map[string]any{"element_id": "p"}), `schema_version "CANARY\n`),
+		Entry("a null schema_version", []byte(`{"schema_version":null,"elements":[{"element_id":"p","type":"paragraph","content":"CANARY-CONTENT"}]}`), "schema_version is not MAJOR.MINOR"),
+	)
+
 	It("refuses unstructured 1.8 output without an extractor, without echoing it, stores nothing and counts it", func() {
 		seed()
 		cats, ctrls, conts := snapshot()
@@ -969,7 +997,6 @@ var _ = Describe("ParseCatalog with ingestion output", func() {
 			Expect(err).NotTo(MatchError(ContainSubstring(hidden)))
 			expectUnchanged(cats, ctrls, conts)
 		},
-		Entry("an unsupported schema major", ingestionDoc("2.0", map[string]any{}), "schema_version"),
 		Entry("output breaking the schema", ingestionDoc("1.0", map[string]any{"content": "  "}), "elements[0]"),
 	)
 

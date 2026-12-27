@@ -467,6 +467,8 @@ message SubmitDocumentRequest {
   // TenantContext extracted from auth, not in request body
   oneof source {
     bytes content = 1;
+    // NOT IMPLEMENTED: a request that sets it is refused with UNIMPLEMENTED,
+    // and no URL is ever fetched. Send the document's bytes as content.
     string source_uri = 2;
   }
   ContentMetadata metadata = 3;

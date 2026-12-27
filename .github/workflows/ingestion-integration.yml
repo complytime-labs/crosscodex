@@ -4,6 +4,15 @@ name: Ingestion integration
 # crosscodex-ingestion image (several GB: torch + Docling), brings the deploy
 # stack up over the shared volume and over RustFS, and imports a real PDF.
 #
+# Which ingestion: the stack defaults to the published release
+# (ghcr.io/complytime-labs/crosscodex-ingestion:v0.0.1,
+# deploy/compose.ingestion.yaml), but no release is published yet, so this
+# job builds ingestion's main branch instead (CROSSCODEX_INGESTION_SOURCE,
+# deploy/compose.ingestion-source.yaml), at the commit main points to when
+# the job starts. That also tests crosscodex against the next ingestion
+# release. Once a release exists, drop the "Resolve" step to test the
+# release users get.
+#
 # Kept out of ci.yml because the build and run take tens of minutes. It runs
 # only when something it exercises changes, on main, or on demand.
 
@@ -50,12 +59,25 @@ jobs:
         with:
           github-token: ${{ github.token }}
 
-      # The ingestion image tag embeds the pinned upstream commit, so hashing
-      # the overlay keys the cache on exactly the image being built.
+      # Resolved once, so the build and the image cache key name one commit.
+      - name: Resolve the ingestion commit to build
+        id: ingestion
+        env:
+          INGESTION_REPO: https://github.com/complytime-labs/crosscodex-ingestion.git
+        run: |
+          sha=$(git ls-remote "${INGESTION_REPO}" refs/heads/main | cut -f1)
+          if ! printf '%s' "${sha}" | grep -qxE '[0-9a-f]{40}'; then
+            echo "::error::could not resolve main of ${INGESTION_REPO} (got '${sha}')"
+            exit 1
+          fi
+          echo "Building crosscodex-ingestion at ${sha}"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "CROSSCODEX_INGESTION_SOURCE=${INGESTION_REPO}#${sha}" >> "$GITHUB_ENV"
+
       - uses: ./.github/actions/integration-setup
         with:
           image-tar-path: /tmp/crosscodex-ingestion.tar
-          image-cache-key: ingestion-image-${{ runner.os }}-${{ hashFiles('deploy/compose.ingestion.yaml') }}
+          image-cache-key: ingestion-image-${{ runner.os }}-${{ steps.ingestion.outputs.sha }}
 
       # deploy/.env is gitignored. The suite needs the file but no real
       # provider: no LLM runs, so the API keys are placeholders and the
@@ -80,7 +102,8 @@ jobs:
         run: |
           # A tar here came from an exact cache hit; actions/cache only
           # uploads on a miss, and podman save cannot overwrite an archive.
-          image=$(grep -m1 -oE 'crosscodex-ingestion:[0-9a-f]{40}' deploy/compose.ingestion.yaml)
+          # The tag compose.ingestion-source.yaml gives the built image.
+          image=crosscodex-ingestion:source
           if [ ! -e /tmp/crosscodex-ingestion.tar ] && podman image inspect "$image" >/dev/null 2>&1; then
             podman save -o /tmp/crosscodex-ingestion.tar "$image"
           fi

@@ -387,9 +387,18 @@ CREATE TABLE IF NOT EXISTS job_stage_progress (
     -- `run status` can say a stage is waiting for its turn on the shared
     -- workers. A timestamp only: the row names no other job or tenant.
     last_waiting_at  TIMESTAMPTZ,
+    -- Why tasks_failed failed: a JSON array of {"reason", "model", "count"}
+    -- objects, one per (reason, model), counts summing to tasks_failed.
+    -- reason is a member of the closed set analysis.FailureReason; model is
+    -- the alias the task was sent to ("" for the default model). The upsert
+    -- merges it per (reason, model) like the counters; the store checks the
+    -- elements and the sum when it reads, since a CHECK cannot look inside
+    -- the array.
+    failures         JSONB NOT NULL DEFAULT '[]'::jsonb,
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, job_id, stage_name),
     CONSTRAINT job_stage_progress_done_check CHECK (tasks_done = tasks_succeeded + tasks_failed),
+    CONSTRAINT job_stage_progress_failures_check CHECK (jsonb_typeof(failures) = 'array'),
     -- Composite so the check names the row's own tenant: foreign key checks
     -- bypass RLS, so a job_id alone would let one tenant attach a row to
     -- another tenant's job.

@@ -3,8 +3,34 @@ version: "3"
 vars:
   MODULE: '{{.MODULE | default "github.com/complytime-labs/crosscodex"}}'
   CONTAINER_ENGINE: '{{.CONTAINER_ENGINE | default "podman"}}'
-  REGISTRY: '{{.REGISTRY | default "ghcr.io/complytime-labs"}}'
-  TAG: '{{.TAG | default "latest"}}'
+  # Which images the stack runs. TAG names the version; CROSSCODEX_IMAGE_PREFIX
+  # names where the images come from. Empty (the default) means the images
+  # this repo builds locally (crosscodexd:<TAG>, crosscodex-db:<TAG>, ...);
+  # a registry path ending in "/" (ghcr.io/complytime-labs/ for releases)
+  # means published images: the build is skipped and compose pulls
+  # <prefix>crosscodexd:<TAG> and the rest. Both resolve as a CLI var, then
+  # the process env, then a TAG= / CROSSCODEX_IMAGE_PREFIX= line in
+  # deploy/.env (which compose itself also reads), then the default; deploy:up
+  # exports the result so the task and compose always agree. IMAGE_REF_ERROR
+  # is empty or says what is wrong with them; the tasks that use them fail on
+  # it (a failing global would break every task in the repo).
+  TAG_DOTENV:
+    sh: |
+      f="{{.ROOT_DIR}}/deploy/.env"
+      if [ -f "$f" ]; then sed -nE 's/^(export[[:space:]]+)?TAG=//p' "$f" | tail -n 1; fi
+  IMAGE_PREFIX_DOTENV:
+    sh: |
+      f="{{.ROOT_DIR}}/deploy/.env"
+      if [ -f "$f" ]; then sed -nE 's/^(export[[:space:]]+)?CROSSCODEX_IMAGE_PREFIX=//p' "$f" | tail -n 1; fi
+  TAG: '{{.TAG | default .TAG_DOTENV | default "latest"}}'
+  IMAGE_PREFIX: '{{.CROSSCODEX_IMAGE_PREFIX | default .IMAGE_PREFIX_DOTENV | default ""}}'
+  IMAGE_REF_ERROR: >-
+    {{if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" .TAG)}}TAG is {{quote .TAG}}, which is not an image tag
+    (letters, digits, _ . - only, at most 128). Set TAG to a release such as v0.0.1, or leave it unset for latest.
+    {{- else if not (regexMatch "^([a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)*/)?$" .IMAGE_PREFIX)}}CROSSCODEX_IMAGE_PREFIX
+    is {{quote .IMAGE_PREFIX}}: it must be empty (images built here) or a lowercase registry path ending in "/", such as ghcr.io/complytime-labs/.
+    {{- else if and .IMAGE_PREFIX (eq .TAG "latest")}}CROSSCODEX_IMAGE_PREFIX is {{quote .IMAGE_PREFIX}} but TAG is latest: releases
+    publish only version tags. Set TAG to the release to run, such as TAG=v0.0.1.{{end}}
   VERSION: '{{.VERSION | default "dev"}}'
   GIT_COMMIT:
     sh: git rev-parse HEAD 2>/dev/null || echo unknown
@@ -140,6 +166,11 @@ vars:
   # deploy:up through COMPOSE_OVERLAY (local:down builds its own list). Only
   # the local stack takes it:
   # the ingestion overlay is not hardened for production (deploy/README.md).
+  # The service runs the published crosscodex-ingestion image
+  # (CROSSCODEX_INGESTION_IMAGE overrides it, read by compose itself), or,
+  # with CROSSCODEX_INGESTION_SOURCE (the CLI var or env), one built from that
+  # git URL#ref or path: local exports it and local_up.sh then adds
+  # compose.ingestion-source.yaml.
   LOCAL_INGESTION: '{{.INGESTION | default "0"}}'
   LOCAL_INGESTION_OVERLAYS: '{{if or (eq .LOCAL_INGESTION "1") (eq .LOCAL_INGESTION "rustfs")}}{{.ROOT_DIR}}/deploy/compose.ingestion.yaml{{end}}{{if eq .LOCAL_INGESTION "rustfs"}} {{.ROOT_DIR}}/deploy/compose.rustfs.yaml{{end}}'
   # Opt-in fast build path. LOCAL=1 builds the Go binaries on the host and copies
@@ -174,12 +205,26 @@ vars:
 
 tasks:
   build:
-    desc: Build the crosscodexd, crosscodex-cli, and DB images (LOCAL=1 for the fast host-build path)
+    desc: >-
+      Build the crosscodexd, crosscodex-cli, DB and LiteLLM stunnel images (LOCAL=1 for the fast host-build path);
+      with CROSSCODEX_IMAGE_PREFIX set, build nothing: the stack runs the published images
+    # Both up and certs:load depend on build; build each image once per run.
+    run: when_changed
+    vars:
+      IMAGE_CHECK: '{{if .IMAGE_REF_ERROR}}{{fail .IMAGE_REF_ERROR}}{{end}}'
     cmds:
       # App images: hermetic in-container build (default) or copy host-built
-      # static binaries (LOCAL=1). The DB image is always built the same way.
-      - task: '{{if eq .LOCAL "1"}}build:app:local{{else}}build:app:hermetic{{end}}'
-      - task: build:db
+      # static binaries (LOCAL=1). The DB and stunnel images are always built
+      # the same way.
+      - task: '{{if .IMAGE_PREFIX}}build:published{{else if eq .LOCAL "1"}}build:app:local{{else}}build:app:hermetic{{end}}'
+      - task: '{{if .IMAGE_PREFIX}}build:published{{else}}build:db{{end}}'
+      - task: '{{if .IMAGE_PREFIX}}build:published{{else}}build:litellm-tls{{end}}'
+
+  build:published:
+    internal: true
+    run: once
+    cmds:
+      - echo "Using the published images {{.IMAGE_PREFIX}}crosscodexd, crosscodex-db and crosscodex-litellm-tls at {{.TAG}} (CROSSCODEX_IMAGE_PREFIX is set); nothing to build."
 
   build:app:hermetic:
     internal: true
@@ -240,6 +285,18 @@ tasks:
         -t crosscodex-db:{{.TAG}}
         -f {{.ROOT_DIR}}/deploy/db/Containerfile {{.ROOT_DIR}}/deploy/db
 
+  build:litellm-tls:
+    internal: true
+    desc: Build the stunnel mTLS front for LiteLLM
+    # Built here rather than by compose (no build: in
+    # compose.gateway-litellm.yaml) so that, with CROSSCODEX_IMAGE_PREFIX set,
+    # compose pulls the published image instead of building one under its name.
+    cmds:
+      - >
+        {{.CONTAINER_ENGINE}} build
+        -t crosscodex-litellm-tls:{{.TAG}}
+        -f {{.ROOT_DIR}}/deploy/litellm/Containerfile {{.ROOT_DIR}}/deploy/litellm
+
   certs:
     desc: Generate the deploy TLS PKI and load it into the per-service server cert volumes (crosscodex-certs-<service>), crosscodex-client-certs and crosscodex-attestation-keys
     cmds:
@@ -262,7 +319,7 @@ tasks:
       # in the shared-server-key layout of earlier releases. A replacement
       # mints a new CA and client cert (keeping a valid attestation keypair),
       # changing the fingerprint and forcing certs:load to reload every
-      # volume (docs: deploy/README.md, "Upgrading").
+      # volume (docs: deploy/README.md, "Upgrading from a shared server key").
       - go run {{.ROOT_DIR}}/deploy/certgen/gen.go --verify {{.CERTS_DIR}}
 
   certs:load:
@@ -337,7 +394,7 @@ tasks:
           -v {{.VOLUME}}:/certs \
           -v {{.CERTS_DIR}}:/src:ro,z \
           --entrypoint sh \
-          crosscodex-db:{{.TAG}} \
+          {{.IMAGE_PREFIX}}crosscodex-db:{{.TAG}} \
           -c 'rm -f /certs/.fingerprint && find /certs -mindepth 1 -delete && for p in {{.PAIRS}}; do cp "/src/${p%%:*}" "/certs/${p#*:}" || exit 1; done && chown 0:{{.CERT_GID}} /certs/* && chmod 0644 /certs/*.pem && chmod 0640 /certs/*-key.pem && cp /src/.fingerprint /certs/'
     # Re-load whenever the volume is absent, its fingerprint no longer matches
     # the host PKI, it holds anything besides FILES and .fingerprint, or any
@@ -352,7 +409,7 @@ tasks:
     status:
       - |
         want="$(cd {{.CERTS_DIR}} && for p in {{.PAIRS}}; do sha256sum "${p%%:*}"; done | cut -d' ' -f1 | tr '\n' ' ')"
-        got="$({{.CONTAINER_ENGINE}} run --rm -v {{.VOLUME}}:/certs:ro,z --entrypoint sh crosscodex-db:{{.TAG}} -c 'cd /certs && LC_ALL=C ls -A | tr "\n" " " && printf "%s " "$(cat .fingerprint 2>/dev/null)" && for p in {{.PAIRS}}; do sha256sum "${p#*:}" 2>&1; done | cut -d" " -f1 | tr "\n" " "')"
+        got="$({{.CONTAINER_ENGINE}} run --rm -v {{.VOLUME}}:/certs:ro,z --entrypoint sh {{.IMAGE_PREFIX}}crosscodex-db:{{.TAG}} -c 'cd /certs && LC_ALL=C ls -A | tr "\n" " " && printf "%s " "$(cat .fingerprint 2>/dev/null)" && for p in {{.PAIRS}}; do sha256sum "${p#*:}" 2>&1; done | cut -d" " -f1 | tr "\n" " "')"
         test "${got}" = ".fingerprint {{.FILES}} $(cat {{.CERTS_DIR}}/.fingerprint) ${want}"
 
   up:
@@ -372,6 +429,39 @@ tasks:
       # one of a fixed set of strings chosen by the COMPOSE_CMD var above.
       PRAXIS_SUBPATH_GUARD:
         sh: '{{if eq .LLM_GATEWAY "praxis"}}bash "{{.ROOT_DIR}}/scripts/check-praxis-compose.sh" "{{.COMPOSE_CMD}}"{{else}}true{{end}}'
+      # Before deps, so a bad TAG or CROSSCODEX_IMAGE_PREFIX stops the task
+      # before anything is built.
+      IMAGE_CHECK: '{{if .IMAGE_REF_ERROR}}{{fail .IMAGE_REF_ERROR}}{{end}}'
+      # The names of the deploy/.env keys that fail each precondition below,
+      # space-separated (empty when none does). Computed here because go-task
+      # shows a precondition's msg but not its output, so the messages template
+      # these names in. Each holds only key names (shell identifiers), never a
+      # value. Empty when deploy/.env is absent: the first precondition
+      # reports that.
+      ENV_MISSING_KEYS:
+        sh: |
+          f="{{.ROOT_DIR}}/deploy/.env"
+          if [ -f "$f" ]; then
+            for k in POSTGRES_PASSWORD APP_USER_PASSWORD GRAPH_USER_PASSWORD OPENAI_API_KEY CROSSCODEX_LLM_API_KEY CROSSCODEX_LLM_DEFAULT_MODEL CROSSCODEX_LLM_EMBEDDING_MODEL; do
+              grep -qE "^${k}=.+" "$f" || printf '%s ' "$k"
+            done
+          fi
+      # Every uncommented key whose value contains change-me (any case), so an
+      # uncommented role DSN that still carries the placeholder counts too.
+      ENV_PLACEHOLDER_KEYS:
+        sh: |
+          f="{{.ROOT_DIR}}/deploy/.env"
+          if [ -f "$f" ]; then
+            sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*[Cc][Hh][Aa][Nn][Gg][Ee]-[Mm][Ee].*/\2/p' "$f" | tr '\n' ' '
+          fi
+      ENV_UNSAFE_PASSWORD_KEYS:
+        sh: |
+          f="{{.ROOT_DIR}}/deploy/.env"
+          if [ -f "$f" ]; then
+            for k in POSTGRES_PASSWORD APP_USER_PASSWORD GRAPH_USER_PASSWORD; do
+              if grep -E "^${k}=" "$f" | grep -qvE "^${k}=[A-Za-z0-9._~-]+$"; then printf '%s ' "$k"; fi
+            done
+          fi
     requires:
       vars:
         - name: LLM_GATEWAY
@@ -390,6 +480,9 @@ tasks:
       CROSSCODEX_CLIENT_CERTS_VOLUME: "{{.CLIENT_CERTS_VOLUME}}"
       CROSSCODEX_ATTESTATION_KEYS_VOLUME: "{{.ATTESTATION_KEYS_VOLUME}}"
       CROSSCODEX_GATEWAY_PORT: "{{.GATEWAY_PORT}}"
+      # The images the task built or validated, so compose runs exactly those.
+      TAG: "{{.TAG}}"
+      CROSSCODEX_IMAGE_PREFIX: "{{.IMAGE_PREFIX}}"
     preconditions:
       - sh: "test -f {{.ROOT_DIR}}/deploy/.env"
         msg: "deploy/.env missing. Copy deploy/.env.example to deploy/.env and fill it in."
@@ -397,26 +490,20 @@ tasks:
       # rather than at first DB connect / LLM call. The three database
       # passwords are also enforced by compose (${...:?}); checked here too so
       # all required keys fail the same way, up front.
-      - sh: |
-          missing=""
-          for k in POSTGRES_PASSWORD APP_USER_PASSWORD GRAPH_USER_PASSWORD OPENAI_API_KEY CROSSCODEX_LLM_API_KEY CROSSCODEX_LLM_DEFAULT_MODEL CROSSCODEX_LLM_EMBEDDING_MODEL; do
-            grep -qE "^${k}=.+" {{.ROOT_DIR}}/deploy/.env || missing="${missing} ${k}"
-          done
-          test -z "${missing}" || { echo "deploy/.env is missing or has empty values for:${missing}" >&2; exit 1; }
-        msg: "deploy/.env is missing one or more required keys (see stderr for names)."
+      - sh: test -z "{{.ENV_MISSING_KEYS}}"
+        msg: "deploy/.env is missing or has empty values for: {{trim .ENV_MISSING_KEYS}}. Set each one (see deploy/.env.example), then rerun."
+      # Fail closed on an unedited copy of deploy/.env.example: every
+      # credential the operator must choose (the three database passwords and
+      # the commented-out role DSNs) ships as "change-me", which is public in
+      # this repository, so anyone could log in with it.
+      - sh: test -z "{{.ENV_PLACEHOLDER_KEYS}}"
+        msg: "deploy:up refused to start: deploy/.env still holds the change-me placeholder from deploy/.env.example in: {{trim .ENV_PLACEHOLDER_KEYS}}. That value is public, so anyone could log in with it. Replace each with a fresh secret, e.g. openssl rand -hex 24 (inside a DSN, replace only the change-me password), then rerun."
       # compose.yaml interpolates the database passwords into postgres://
       # URLs unescaped, so a character such as '%', '@', '/' or ':' would
       # break the DSN (or change its meaning). Allow only URL-unreserved
       # characters; hex from `openssl rand -hex 24` always qualifies.
-      - sh: |
-          bad=""
-          for k in POSTGRES_PASSWORD APP_USER_PASSWORD GRAPH_USER_PASSWORD; do
-            if grep -E "^${k}=" {{.ROOT_DIR}}/deploy/.env | grep -qvE "^${k}=[A-Za-z0-9._~-]+$"; then
-              bad="${bad} ${k}"
-            fi
-          done
-          test -z "${bad}" || { echo "deploy/.env has database passwords that are not URL-safe:${bad}" >&2; exit 1; }
-        msg: "deploy/.env database passwords may contain only A-Z a-z 0-9 . _ ~ - because compose.yaml embeds them in postgres:// URLs (see stderr for names). Generate each with: openssl rand -hex 24"
+      - sh: test -z "{{.ENV_UNSAFE_PASSWORD_KEYS}}"
+        msg: "deploy/.env database passwords may contain only A-Z a-z 0-9 . _ ~ - because compose.yaml embeds them in postgres:// URLs; not URL-safe: {{trim .ENV_UNSAFE_PASSWORD_KEYS}}. Generate each with: openssl rand -hex 24"
     cmds:
       # --force-recreate: podman-compose recreates a container only when its
       # compose config hash changes, not when its image is rebuilt under the
@@ -544,6 +631,9 @@ tasks:
       CROSSCODEX_ATTESTATION_KEYS_VOLUME: "{{.SMOKE_ATTESTATION_KEYS_VOLUME}}"
       CROSSCODEX_GATEWAY_PORT: "{{.SMOKE_GATEWAY_PORT}}"
       CERTS_DIR: "{{.SMOKE_CERTS_DIR}}"
+      # smoke_up.sh inspects the certs volumes with the db image deploy:up used.
+      TAG: "{{.TAG}}"
+      CROSSCODEX_IMAGE_PREFIX: "{{.IMAGE_PREFIX}}"
       # Gateway under test; smoke_up.sh exports it to its child deploy:up,
       # where the process env beats deploy/.env. PRAXIS_MODELS_ENDPOINT is
       # pinned the same way (CLI or env, else false) so a value persisted in
@@ -576,7 +666,16 @@ tasks:
       # renderer's default: three distinct models for OPENAI_COMPAT_HOST, the
       # chat model three times for Ollama.
       OPENAI_COMPAT_PANEL_MODELS: '{{.OPENAI_COMPAT_PANEL_MODELS | default ""}}'
+      # One model name for the critic alias (the critique stage), sent no
+      # thinking kwargs so it reasons. Empty selects the third panel model.
+      OPENAI_COMPAT_CRITIC_MODEL: '{{.OPENAI_COMPAT_CRITIC_MODEL | default ""}}'
+      # Per-model thinking kwargs for the OPENAI_COMPAT_HOST gateway config:
+      # comma-separated <model>=<kwargs> (enable_thinking, reasoning_effort, both
+      # or none) for models whose chat template rejects the default pair. Empty
+      # sends both to every model (scripts/generate-llm-gateway-config.sh).
+      OPENAI_COMPAT_THINKING_KWARGS: '{{.OPENAI_COMPAT_THINKING_KWARGS | default ""}}'
       OLLAMA_PANEL_MODELS: '{{.OLLAMA_PANEL_MODELS | default ""}}'
+      OLLAMA_CRITIC_MODEL: '{{.OLLAMA_CRITIC_MODEL | default ""}}'
       # smoke_up.sh builds the baked-model Ollama image directly (the equivalent
       # integration task is internal / not CLI-callable); it needs the engine.
       CONTAINER_ENGINE: "{{.CONTAINER_ENGINE}}"
@@ -622,7 +721,8 @@ tasks:
     desc: >-
       Bring up a persistent, offline stack to try CrossCodex under its own identity (project crosscodex-local, port 50251, PKI in .local/crosscodex/pki),
       then build the CLI and print how to connect (LOCAL=1 for the fast host-build path; INGESTION=1 adds document ingestion, INGESTION=rustfs also
-      moves object storage to RustFS; RETENTION=1 enables retention purges and catalog retire; REPLACE_PKI=1 accepts replacing a PKI that fails verification)
+      moves object storage to RustFS, CROSSCODEX_INGESTION_SOURCE=<git URL#ref or path> builds an unreleased ingestion instead of pulling the release;
+      RETENTION=1 enables retention purges and catalog retire; REPLACE_PKI=1 accepts replacing a PKI that fails verification)
     vars:
       LLM_GATEWAY: "{{.LOCAL_LLM_GATEWAY}}"
       INGESTION: "{{.LOCAL_INGESTION}}"
@@ -658,6 +758,9 @@ tasks:
       # Overlays local_up.sh appends to its offline overlay (empty unless
       # INGESTION is 1 or rustfs).
       INGESTION_OVERLAYS: "{{.LOCAL_INGESTION_OVERLAYS}}"
+      # An unreleased ingestion to build instead of pulling (local_up.sh
+      # refuses it without INGESTION).
+      CROSSCODEX_INGESTION_SOURCE: '{{.CROSSCODEX_INGESTION_SOURCE | default ""}}'
       # Read by the child `task deploy:up` (certs:generate).
       REPLACE_PKI: "{{.REPLACE_PKI}}"
       # The local stack's own overlays: its daemon drop-in (reviewer mapping)
@@ -673,7 +776,16 @@ tasks:
       OPENAI_COMPAT_CHAT_MODEL: '{{.OPENAI_COMPAT_CHAT_MODEL | default ""}}'
       OPENAI_COMPAT_EMBED_MODEL: '{{.OPENAI_COMPAT_EMBED_MODEL | default ""}}'
       OPENAI_COMPAT_PANEL_MODELS: '{{.OPENAI_COMPAT_PANEL_MODELS | default ""}}'
+      # One model name for the critic alias (the critique stage), sent no
+      # thinking kwargs so it reasons. Empty selects the third panel model.
+      OPENAI_COMPAT_CRITIC_MODEL: '{{.OPENAI_COMPAT_CRITIC_MODEL | default ""}}'
+      # Per-model thinking kwargs for the OPENAI_COMPAT_HOST gateway config:
+      # comma-separated <model>=<kwargs> (enable_thinking, reasoning_effort, both
+      # or none) for models whose chat template rejects the default pair. Empty
+      # sends both to every model (scripts/generate-llm-gateway-config.sh).
+      OPENAI_COMPAT_THINKING_KWARGS: '{{.OPENAI_COMPAT_THINKING_KWARGS | default ""}}'
       OLLAMA_PANEL_MODELS: '{{.OLLAMA_PANEL_MODELS | default ""}}'
+      OLLAMA_CRITIC_MODEL: '{{.OLLAMA_CRITIC_MODEL | default ""}}'
       CONTAINER_ENGINE: "{{.CONTAINER_ENGINE}}"
     cmds:
       # local_roles.sh prints the tenant_admin DSN (and, with RETENTION=1, the
@@ -687,7 +799,14 @@ tasks:
       # code is gitignored, so a fresh clone needs it before the build.
       # CGO_ENABLED=0 mirrors the release binary, as smoke_up.sh does.
       - task: :dev:generate
-      - CGO_ENABLED=0 go build -o {{.LOCAL_DIR}}/bin/crosscodex {{.ROOT_DIR}}/cmd/crosscodex
+      # Stamped like the stack's images (same VERSION, GIT_COMMIT, BUILD_DATE),
+      # so `crosscodex version` shows which commit this CLI and the stack share.
+      - >-
+        CGO_ENABLED=0 go build
+        -ldflags '-X {{.MODULE}}/internal/version.Version={{.VERSION}}
+        -X {{.MODULE}}/internal/version.GitCommit={{.GIT_COMMIT}}
+        -X {{.MODULE}}/internal/version.BuildDate={{.BUILD_DATE}}'
+        -o {{.LOCAL_DIR}}/bin/crosscodex {{.ROOT_DIR}}/cmd/crosscodex
       - |
         echo
         echo "CrossCodex is running offline at https://localhost:{{.LOCAL_GATEWAY_PORT}} (compose project {{.LOCAL_PROJECT}})."

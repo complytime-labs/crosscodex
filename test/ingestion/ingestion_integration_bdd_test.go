@@ -519,8 +519,9 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 		// checked against the source and not against ingestion's output alone.
 		// lostIDs are oracle IDs the mapping is known not to read. They, the
 		// dropped entries, the causes and the verdict expected here hold for
-		// the ingestion commit pinned in deploy/compose.ingestion.yaml and
-		// change with that pin.
+		// the ingestion build the suite runs (the release
+		// deploy/compose.ingestion.yaml names, or CROSSCODEX_INGESTION_SOURCE)
+		// and change with it.
 		DescribeTable("imports a PDF through a document mapping under the publisher's own IDs",
 			func(pdfPath, mapping, oraclePath string, lostIDs []string, mayAddGroups bool,
 				wantVerdict pb.IngestionContentLoss, wantCauses map[string]int64, wantLossCauses []string, wantBodyRows int64) {
@@ -582,7 +583,7 @@ func ingestionBehavior(name string, overlays func() []string, s3 bool, extraEnv 
 				}
 				stored := s.readObject(s3, tenantID+"/"+resp.GetDocumentId())
 				Expect(json.Unmarshal(stored, &output)).To(Succeed())
-				Expect(output.SchemaVersion).To(Equal("1.8"), "the pinned ingestion writes output schema 1.8")
+				Expect(output.SchemaVersion).To(Equal("1.8"), "the ingestion under test writes output schema 1.8")
 				Expect(output.Metadata.StructureMethod).To(Equal("mapping"))
 				Expect(output.Metadata.Source.Mapping.ID).To(Equal(mapping))
 				Expect(os.WriteFile(filepath.Join(outDir, strings.TrimSuffix(filepath.Base(pdfPath), ".pdf")+".structured.json"), stored, 0o600)).To(Succeed())

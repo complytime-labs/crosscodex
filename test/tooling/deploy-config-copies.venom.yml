@@ -50,3 +50,27 @@ testcases:
           - result.systemout ShouldContainSubstring "total_distinct=1"
           - result.systemout ShouldNotContainSubstring "distinct=0"
           - result.systemout ShouldNotContainSubstring "copies=0"
+
+  - name: every golang builder image runs go.mod's Go version
+    steps:
+      - type: exec
+        script: |
+          cd "{{.root}}"
+          # go.mod's go line is the floor the code needs (govulncheck fixes);
+          # an older builder fails or silently downloads a toolchain, a newer
+          # one builds release images with a Go the repo never tested.
+          want=$(sed -n 's/^go //p' go.mod)
+          [ -n "$want" ] || echo "MISMATCH go.mod has no go line"
+          n=0
+          for f in deploy/Dockerfile test/grpc/Containerfile; do
+            got=$(sed -nE 's#^FROM ([a-z0-9.]+/)*golang:([^@ ]+).*#\2#p' "$f")
+            n=$((n + 1))
+            if [ "$got" != "$want" ]; then
+              echo "MISMATCH $f builds with golang:${got:-<none>} but go.mod says go $want: set its FROM to golang:$want (tag and digest) or bump go.mod in the same change"
+            fi
+          done
+          echo "checked=$n"
+        assertions:
+          - result.code ShouldEqual 0
+          - result.systemout ShouldContainSubstring "checked=2"
+          - result.systemout ShouldNotContainSubstring MISMATCH
