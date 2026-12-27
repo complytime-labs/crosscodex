@@ -7,7 +7,12 @@ import "crosscodex/v1/common.proto";
 option go_package = "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex/v1;crosscodexv1";
 
 // IngestionService handles document conversion using Docling.
-// Converts PDF, DOCX, HTML to structured JSON without OSCAL knowledge.
+//
+// crosscodex and crosscodex-ingestion each keep their own copy of this file and
+// common.proto and release independently. The copies must stay wire-compatible
+// (task dev:proto:wire-compat checks it); they need not be identical.
+// Converts PDF, DOCX, HTML and text, and JSON, CSV and XLSX through a
+// registered mapping, to structured JSON without OSCAL knowledge.
 //
 // COUPLING: Output feeds into catalog.ParseCatalog
 service IngestionService {
@@ -25,13 +30,15 @@ message ConvertDocumentRequest {
   TenantContext tenant_context = 1;
   oneof source {
     bytes content = 2;        // Raw file upload
+    // crosscodex never sets it and its gateway refuses it with UNIMPLEMENTED:
+    // send the document's bytes as content.
     string source_uri = 3;    // URL to fetch
   }
   ContentMetadata metadata = 4;
   // ID of a mapping registered on the ingestion server (crosscodex-ingestion
-  // README "Structured sources"). Required for JSON, CSV and XLSX input, which
-  // is read through a structured mapping. Optional for PDF, DOCX, HTML and TXT
-  // input: a document mapping for that format replaces the fallback structurer;
+  // docs/usage/structured-sources.md). Required for JSON, CSV and XLSX input,
+  // which is read through a structured mapping. Optional for PDF, DOCX, HTML
+  // and TXT input: a document mapping for that format replaces the fallback structurer;
   // leave empty to use the fallback. Same field number and meaning as
   // crosscodex-ingestion's ConvertDocumentRequest.mapping.
   string mapping = 5;
@@ -66,8 +73,16 @@ message Document {
   ContentMetadata metadata = 3;
   AuditMetadata audit = 4;
   JobStatus conversion_status = 5;
-  string structured_json_uri = 6;  // Object storage path to output
+  // Object storage path to the output; its format is the JSON Schema in
+  // src/crosscodex_ingestion/schemas/structured-output-v1.json
+  // (crosscodex-ingestion docs/usage/output-format.md).
+  string structured_json_uri = 6;
   Error error = 7;  // If conversion failed
+  // Object storage path to the signed in-toto link for this conversion.
+  // Empty until the job completes, and for jobs converted with
+  // ATTESTATION_ENABLED=false. Verify it with scripts/verify_attestation.py
+  // (docs/usage/attestation.md).
+  string attestation_uri = 8;
 }
 
 message GetDocumentResponse {

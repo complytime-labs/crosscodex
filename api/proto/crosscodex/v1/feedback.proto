@@ -15,16 +15,21 @@ service FeedbackService {
   // Submit vote on a mapping
   rpc SubmitVote(SubmitVoteRequest) returns (SubmitVoteResponse);
 
-  // Get votes for a mapping
+  // Get votes for a mapping.
+  // NOT IMPLEMENTED: answers UNIMPLEMENTED. GetReviewQueue reports each
+  // mapping's vote aggregation.
   rpc GetVotes(GetVotesRequest) returns (GetVotesResponse);
 
-  // Get user's voting history
+  // Get user's voting history.
+  // NOT IMPLEMENTED: answers UNIMPLEMENTED.
   rpc GetUserVotes(GetUserVotesRequest) returns (GetUserVotesResponse);
 
   // Get mappings needing review
   rpc GetReviewQueue(GetReviewQueueRequest) returns (GetReviewQueueResponse);
 
-  // Escalate mapping for expert review
+  // Escalate mapping for expert review.
+  // NOT IMPLEMENTED: answers UNIMPLEMENTED. Escalating is a vote: call
+  // SubmitVote with VOTE_TYPE_ESCALATE.
   rpc EscalateMapping(EscalateMappingRequest) returns (EscalateMappingResponse);
 
   // Record determination (final human decision)

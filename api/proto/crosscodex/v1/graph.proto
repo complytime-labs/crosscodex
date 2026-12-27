@@ -19,15 +19,22 @@ option go_package = "github.com/complytime-labs/crosscodex/api/gen/go/crosscodex
 // (or, when the request has none, the method); the cause is in the server
 // logs under that trace ID and method.
 service GraphService {
-  // Create node (typically a catalog control)
+  // Create node (typically a catalog control).
+  // NOT AVAILABLE on the served graph role: it mounts a read-only GraphService
+  // and answers UNIMPLEMENTED. Graph writes happen only through the NATS
+  // materializers.
   rpc CreateNode(CreateNodeRequest) returns (CreateNodeResponse);
 
   // Create relationship edge.
+  // NOT AVAILABLE on the served graph role: answers UNIMPLEMENTED (see
+  // CreateNode).
   // temporal.confidence must be a finite number from 0 to 1 inclusive;
   // any other value is rejected with INVALID_ARGUMENT.
   rpc CreateEdge(CreateEdgeRequest) returns (CreateEdgeResponse);
 
   // Bulk create edges from synthesis.
+  // NOT AVAILABLE on the served graph role: answers UNIMPLEMENTED (see
+  // CreateNode).
   // A request with more edges than graph.max_bulk_edges (server config,
   // default 1000) is rejected with INVALID_ARGUMENT and writes nothing;
   // split the edges into requests at or under the limit. Every edge's
@@ -35,10 +42,14 @@ service GraphService {
   // the whole request is rejected with INVALID_ARGUMENT.
   rpc BulkCreateEdges(BulkCreateEdgesRequest) returns (BulkCreateEdgesResponse);
 
-  // Get node by ID
+  // Get node by ID.
+  // NOT AVAILABLE on the served graph role: answers UNIMPLEMENTED; read with
+  // Query or Traverse.
   rpc GetNode(GetNodeRequest) returns (GetNodeResponse);
 
-  // Get edge by ID
+  // Get edge by ID.
+  // NOT AVAILABLE on the served graph role: answers UNIMPLEMENTED; read with
+  // Query or Traverse.
   rpc GetEdge(GetEdgeRequest) returns (GetEdgeResponse);
 
   // Traverse graph from starting node
@@ -51,10 +62,13 @@ service GraphService {
   rpc SimilaritySearch(SimilaritySearchRequest)
       returns (SimilaritySearchResponse);
 
-  // Temporal query: graph state at specific time
+  // Temporal query: graph state at specific time.
+  // NOT AVAILABLE on the served graph role: answers UNIMPLEMENTED.
   rpc TemporalQuery(TemporalQueryRequest) returns (QueryResponse);
 
-  // Update node/edge to mark as superseded
+  // Update node/edge to mark as superseded.
+  // NOT AVAILABLE on the served graph role: answers UNIMPLEMENTED (see
+  // CreateNode).
   rpc SupersedeFact(SupersedeFactRequest) returns (SupersedeFactResponse);
 }
 

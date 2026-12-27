@@ -23,6 +23,7 @@ Usage:
   crosscodexd [--role ROLE] [command]
 
 Flags:
+  --version     Print version information and exit (same as the version command)
   --role ROLE   Service role to run: all, gateway, pipeline, worker, graph
                 (also: analysis, synthesis -- aliases for pipeline)
                 Overrides the "role" config value / CROSSCODEX_ROLE env var.
@@ -57,39 +58,51 @@ func effectiveRole(flagRole, cfgRole string) string {
 }
 
 func main() {
+	os.Exit(runMain(os.Args[1:]))
+}
+
+// runMain parses args, dispatches a subcommand or starts the daemon, and
+// returns the process exit code.
+func runMain(args []string) int {
 	flags := flag.NewFlagSet("crosscodexd", flag.ContinueOnError)
 	flags.Usage = printUsage
 	role := flags.String("role", "", "service role to run (all, gateway, worker, graph)")
+	showVersion := flags.Bool("version", false, "print version information and exit")
 
-	if err := flags.Parse(os.Args[1:]); err != nil {
+	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
-			os.Exit(0)
+			return 0
 		}
-		os.Exit(2)
+		return 2
+	}
+
+	if *showVersion {
+		printVersion()
+		return 0
 	}
 
 	if flags.NArg() > 0 {
 		switch flags.Arg(0) {
 		case "healthcheck":
-			os.Exit(runHealthcheck(*role))
+			return runHealthcheck(*role)
 		case "admin":
-			os.Exit(runAdmin(flags.Args()[1:]))
+			return runAdmin(flags.Args()[1:])
 		case "migrate":
-			os.Exit(runMigrate(flags.Args()[1:]))
-		case "version", "--version":
+			return runMigrate(flags.Args()[1:])
+		case "version":
 			printVersion()
-			return
+			return 0
 		case "help", "--help", "-h":
 			printUsage()
-			return
+			return 0
 		default:
 			fmt.Fprintf(os.Stderr, "unknown command: %s\n", flags.Arg(0))
 			fmt.Fprintln(os.Stderr, `Run "crosscodexd help" for usage.`)
-			os.Exit(1)
+			return 1
 		}
 	}
 
-	os.Exit(run(*role))
+	return run(*role)
 }
 
 // run executes the daemon and returns the process exit code. Deferred

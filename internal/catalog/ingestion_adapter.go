@@ -759,30 +759,38 @@ func ContentIdentity(data []byte) (kind, hash string, err error) {
 	return ContentKindBytes, storage.ContentHash(data), nil
 }
 
-// checkIngestionVersion returns the schema_version and its minor.
+// ingestionSchemaAdvice tells the caller which ingestion output this server
+// accepts and what to do about output it does not. It is derived from the
+// constants the adapter enforces: output below structureMethodMinor is refused
+// as role-less (ErrRolelessIngestionOutput).
+func ingestionSchemaAdvice() string {
+	return fmt.Sprintf("This server reads crosscodex-ingestion output schema %d.%d or later within major %d. "+
+		"Upgrade or downgrade the ingestion service (or ask an operator to) to a version that writes such output, then convert the document again",
+		supportedIngestionMajor, structureMethodMinor, supportedIngestionMajor)
+}
+
+// checkIngestionVersion returns the schema_version and its minor. The
+// version comes from an untrusted service response, so an error echoes at
+// most 32 characters of it, quoted.
 func checkIngestionVersion(v *string) (string, int, error) {
 	if v == nil {
-		return "", 0, fmt.Errorf(
-			"%w: schema_version is not MAJOR.MINOR (it is missing). This server reads ingestion output schema major %d; re-run conversion with a matching ingestion version",
-			ErrUnsupportedSchema, supportedIngestionMajor)
+		return "", 0, fmt.Errorf("%w: schema_version is not MAJOR.MINOR (it is missing). %s",
+			ErrUnsupportedSchema, ingestionSchemaAdvice())
 	}
 	m := ingestionVersionPattern.FindStringSubmatch(*v)
 	if m == nil {
-		return "", 0, fmt.Errorf(
-			"%w: schema_version %.32q is not MAJOR.MINOR. This server reads ingestion output schema major %d; re-run conversion with a matching ingestion version",
-			ErrUnsupportedSchema, *v, supportedIngestionMajor)
+		return "", 0, fmt.Errorf("%w: schema_version %.32q is not MAJOR.MINOR. %s",
+			ErrUnsupportedSchema, *v, ingestionSchemaAdvice())
 	}
 	major, err := strconv.Atoi(m[1])
 	if err != nil || major != supportedIngestionMajor {
-		return "", 0, fmt.Errorf(
-			"%w: schema_version %.32q has major %.16s, but this server reads major %d; re-run conversion with a matching ingestion version",
-			ErrUnsupportedSchema, *v, m[1], supportedIngestionMajor)
+		return "", 0, fmt.Errorf("%w: schema_version %.32q has major %.16s, but this server reads major %d. %s",
+			ErrUnsupportedSchema, *v, m[1], supportedIngestionMajor, ingestionSchemaAdvice())
 	}
 	minor, err := strconv.Atoi(m[2])
 	if err != nil {
-		return "", 0, fmt.Errorf(
-			"%w: schema_version %.32q has a minor that is not a small integer. This server reads ingestion output schema major %d; re-run conversion with a matching ingestion version",
-			ErrUnsupportedSchema, *v, supportedIngestionMajor)
+		return "", 0, fmt.Errorf("%w: schema_version %.32q has a minor that is not a small integer. %s",
+			ErrUnsupportedSchema, *v, ingestionSchemaAdvice())
 	}
 	return *v, minor, nil
 }

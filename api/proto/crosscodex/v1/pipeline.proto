@@ -30,7 +30,9 @@ service PipelineService {
   // Retry failed job
   rpc RetryJob(RetryJobRequest) returns (RetryJobResponse);
 
-  // Get job execution trace
+  // Get job execution trace.
+  // NOT IMPLEMENTED: answers UNIMPLEMENTED. Read progress with GetJob;
+  // traces are in the OpenTelemetry backend.
   rpc GetJobTrace(GetJobTraceRequest) returns (GetJobTraceResponse);
 
   // Get the record a stage would be stored with if it ran now: its prompt
