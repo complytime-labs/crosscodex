@@ -130,14 +130,14 @@ references:
 		runWith := func(controls string) string {
 			dir := GinkgoT().TempDir()
 			cand := `{"job_id":"j","candidates":[{"sourceControlId":"c-s/a","targetControlId":"c-t/b"}]}`
-			for name, content := range map[string]string{"candidates.json": cand, "controls-source.json": controls, "controls-target.json": `{"catalog_id":"c-t","controls":[{"control_id":"b","title":"B","statement":"line\nbreak"}]}`} {
+			for name, content := range map[string]string{"candidates.json": cand, "controls-source.json": controls, "controls-target.json": `{"catalog_id":"c-t","controls":[{"control_id":"c-t/b","title":"B","statement":"line\nbreak"}]}`} {
 				Expect(os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600)).To(Succeed())
 			}
 			return dir
 		}
 
 		It("prints one JSON line per candidate pair", func() {
-			dir := runWith(`{"catalog_id":"c-s","controls":[{"control_id":"a","title":"A","statement":"say \"x\""}]}`)
+			dir := runWith(`{"catalog_id":"c-s","controls":[{"control_id":"c-s/a","title":"A","statement":"say \"x\""}]}`)
 			Expect(run([]string{"label-input", "--run", dir}, &stdout, &stderr)).To(Equal(0), stderr.String())
 			Expect(stdout.String()).To(Equal(`{"source":"a","target":"b","source_title":"A","source_text":"say \"x\"","target_title":"B","target_text":"line\nbreak"}` + "\n"))
 		})

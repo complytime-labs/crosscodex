@@ -31,7 +31,7 @@ case "$*" in
 	jq -n --arg id "${!#}" --arg h "${hash}" '{catalog_id: $id, content_hash: $h}'
 	;;
 *"catalog controls"*)
-	jq -n --arg id "${!#}" '{catalog_id: $id, controls: [{control_id: "c-1", title: "T", statement: "S"}]}'
+	jq -n --arg id "${!#}" '{catalog_id: $id, controls: [{control_id: ($id + "/c-1"), title: "T", statement: "S"}]}'
 	;;
 *"run start"*)
 	printf '{"job_id":"job-synth","status":"JOB_STATUS_PENDING"}\n'
