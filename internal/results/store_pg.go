@@ -158,12 +158,16 @@ func (s *PGStore) ListMappings(ctx context.Context, f Filter) (Page, error) {
 	err := s.observe(ctx, "ListMappings", f.TenantID, func(ctx context.Context) error {
 		return s.inTx(ctx, f.TenantID, func(tx db.Transaction) error {
 			var analysis *JobAnalysis
+			controlKnown := true
 			if f.JobID != "" {
 				config, err := requireCompleted(ctx, tx, "list mappings", f.TenantID, f.JobID)
 				if err != nil {
 					return err
 				}
 				if analysis, err = readAnalysis(ctx, tx, "list mappings", f.TenantID, config); err != nil {
+					return err
+				}
+				if f.ControlID, controlKnown, err = resolveControl(ctx, tx, "list mappings", f.TenantID, analysis, f.ControlID); err != nil {
 					return err
 				}
 			}
@@ -179,6 +183,11 @@ func (s *PGStore) ListMappings(ctx context.Context, f Filter) (Page, error) {
 			}
 			if err != nil {
 				return err
+			}
+			if !controlKnown && len(rows) == 0 {
+				if err := requireControlInJob(ctx, tx, "list mappings", f.TenantID, f.JobID, f.ControlID); err != nil {
+					return err
+				}
 			}
 			page = paginate(rows, f.PageSize)
 			page.Analysis = analysis
@@ -312,6 +321,66 @@ func readAnalysis(ctx context.Context, tx db.Transaction, op, tenantID string, c
 	return &JobAnalysis{Source: summary(cats.SourceID), Target: summary(cats.TargetID), Bidirectional: cats.Bidirectional}, nil
 }
 
+// resolveControl turns a filter's control ID into the stored one: a full
+// control ID stays as it is, and the identifier of one control in the job's
+// catalogs becomes that control's ID. known is false when neither catalog has
+// the control now, which is not yet an error: the job may have judged a
+// control that has since been removed (requireControlInJob decides). An empty
+// ID, or a job whose config names no catalog, resolves nothing.
+func resolveControl(ctx context.Context, tx db.Transaction, op, tenantID string, analysis *JobAnalysis, controlID string) (id string, known bool, err error) {
+	if controlID == "" || analysis == nil {
+		return controlID, true, nil
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT control_id FROM controls
+		WHERE tenant_id = $1 AND catalog_id = ANY($2::text[]) AND (control_id = $3 OR identifier = $3)
+		ORDER BY control_id`,
+		tenantID, []string{analysis.Source.ID, analysis.Target.ID}, controlID)
+	if err != nil {
+		return "", false, fmt.Errorf("%s: look up the control: %w", op, err)
+	}
+	var matches []string
+	for rows.Next() {
+		var match string
+		if err := rows.Scan(&match); err != nil {
+			return "", false, errors.Join(fmt.Errorf("%s: scan the control: %w", op, err), rows.Close())
+		}
+		matches = append(matches, match)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return "", false, fmt.Errorf("%s: read the control: %w", op, err)
+	}
+	switch {
+	case len(matches) == 0:
+		return controlID, false, nil
+	case slices.Contains(matches, controlID):
+		return controlID, true, nil
+	case len(matches) == 1:
+		return matches[0], true, nil
+	default:
+		return "", false, &AmbiguousControlError{ControlID: controlID, Matches: matches}
+	}
+}
+
+// requireControlInJob fails with an UnknownControlError unless the job
+// compared or judged controlID.
+func requireControlInJob(ctx context.Context, tx db.Transaction, op, tenantID, jobID, controlID string) error {
+	var found bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM vote_summaries
+		               WHERE tenant_id = $1 AND job_id = $2 AND (source_id = $3 OR target_id = $3))
+		    OR EXISTS (SELECT 1 FROM relationship_candidates
+		               WHERE tenant_id = $1 AND job_id = $2 AND (source_id = $3 OR target_id = $3))`,
+		tenantID, jobID, controlID).Scan(&found)
+	if err != nil {
+		return fmt.Errorf("%s: look for the control in job %s: %w", op, jobID, err)
+	}
+	if !found {
+		return &UnknownControlError{JobID: jobID, ControlID: controlID}
+	}
+	return nil
+}
+
 // candidatesSQL pages relationship_candidates by (job_id, source_id,
 // target_id). The job is checked for completion by requireCompleted. Real rows
 // sort after the empty cursor ("","","") because job_id is never empty.
@@ -340,9 +409,18 @@ func (s *PGStore) ListCandidates(ctx context.Context, f CandidateFilter) (Candid
 			if page.Analysis, err = readAnalysis(ctx, tx, "list candidates", f.TenantID, config); err != nil {
 				return err
 			}
+			var controlKnown bool
+			if f.ControlID, controlKnown, err = resolveControl(ctx, tx, "list candidates", f.TenantID, page.Analysis, f.ControlID); err != nil {
+				return err
+			}
 			rows, err := listCandidateRows(ctx, tx, f)
 			if err != nil {
 				return err
+			}
+			if !controlKnown && len(rows) == 0 {
+				if err := requireControlInJob(ctx, tx, "list candidates", f.TenantID, f.JobID, f.ControlID); err != nil {
+					return err
+				}
 			}
 			page.Candidates = rows
 			if len(rows) > f.PageSize {

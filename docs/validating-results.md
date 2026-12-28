@@ -141,7 +141,7 @@ Pick ten source controls at random. **Before looking at the results**, write dow
 crosscodex results candidates <job-id> --control <control-id>
 ```
 
-If it isn't listed, retrieval missed it. If it is, the panel or the critic turned it down.
+If it isn't listed, retrieval missed it. If it is, the panel or the critic turned it down. A control ID that is in neither catalog is an error, so a typo can't pass for a miss.
 
 ## When to check again
 

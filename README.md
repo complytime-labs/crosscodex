@@ -490,7 +490,7 @@ crosscodex results export <job-id> --format oscal-mapping --output mapping.json
 | `--stage synthesized\|analyzer` | both | `synthesized` (default) is the output after synthesis's confidence threshold and per-control cap, with a viability score per mapping. `analyzer` is the raw relationship analyzer consensus, with no viability: `export` omits `viabilityScore` and `isViable` from JSON and leaves the `viability_score` and `is_viable` CSV cells empty. |
 | `--min-confidence <0-1>` | both | Only mappings at or above this confidence. |
 | `--type <type>` | both | Only this relationship type; repeat for several. Case-insensitive. `NO_RELATIONSHIP` is excluded unless named here. |
-| `--control <id>` | both | Only mappings whose source or target is this control. |
+| `--control <id>` | both | Only mappings whose source or target is this control. Pass its full ID as `export` lists it (`<catalog-id>/<identifier>`), or the identifier `crosswalk` shows (`ac-2`) if only one of the job's catalogs has it. An ID in neither catalog is an error, so an empty result means the control has no matching mappings. |
 | `--include-non-viable` | both | Also return pairs synthesis filtered out (`synthesized` stage only). By default only viable mappings are returned. |
 | `--include-vetoed` | `export` | Also list pairs the critique stage vetoed (`analyzer` stage only; synthesis never receives them). By default a vetoed pair is not a mapping, and `summary` refuses the flag because it counts only mappings. Their `critique` CSV cell reads `vetoed: 0 upheld, 3 rejected, 0 failed; <reasons>`. Every analyzer-stage CSV export has that `critique` column (followed by `cleaning_state`), whose cell starts with the outcome (`rejected: ...`, `split: ...`) and is empty for an unreviewed mapping; JSON carries every reviewed mapping's `critique` with its outcome, votes and reasons. |
 | `--exclude-rejected` | `export`, `summary` | Leave out pairs the critique rejected without veto (outcome `rejected`, from a job run with `analysis.critique.veto: false`), for the strict view of that job (`analyzer` stage only; synthesized mappings are listed without their critique). Combines with `--include-vetoed`, which selects a different outcome. |
@@ -580,7 +580,13 @@ crosscodex config unset database.dsn  # stop pointing the CLI at it
 
 ## Upgrading
 
-v0.0.1 is the first release, so there is nothing to upgrade from. From the next release on, every breaking change (CLI flags and output, configuration keys, API fields, schema migrations that need manual steps) is listed here under the release that made it, with what to do.
+v0.0.1 was the first release. Every breaking change since (CLI flags and output, configuration keys, API fields, schema migrations that need manual steps) is listed here under the release that made it, with what to do.
+
+**v0.0.2**
+
+- **An unknown control ID is an error.** `results summary`, `export`, `candidates` and `debug` returned nothing, with exit code 0, for a control ID the job does not know, the bare identifier included (`--control ac-2`). The identifier now works when only one of the job's catalogs has it. An ID in neither catalog fails with `NotFound`, and an identifier in both fails with `InvalidArgument` and the full IDs to choose from. The same holds for `control_id` in `ListJobMappings` and `ListJobCandidates`. If you filtered by identifier in v0.0.1 and got nothing, run it again. `results debug` with a mapping ID needs the v0.0.2 CLI against a v0.0.2 server.
+
+**v0.0.1**
 
 If you ran a development build, note these defaults changed before v0.0.1:
 

@@ -150,7 +150,7 @@ func addMappingFlags(cmd *cobra.Command) {
 	cmd.Flags().String("stage", "synthesized", "mapping stage to read: synthesized or analyzer")
 	cmd.Flags().Float64("min-confidence", 0, "only mappings with confidence >= this value (0 to 1)")
 	cmd.Flags().StringSlice("type", nil, "only these relationship types (repeatable, case-insensitive)")
-	cmd.Flags().String("control", "", "only mappings whose source or target is this control id")
+	cmd.Flags().String("control", "", "only mappings whose source or target is this control: its full ID (<catalog-id>/<identifier>) or its identifier alone, if only one of the job's catalogs has it")
 	cmd.Flags().Bool("include-non-viable", false, "include pairs synthesis filtered out (synthesized stage only)")
 	cmd.Flags().Bool("include-vetoed", false, "include pairs the critique stage vetoed, with its votes and reasons (analyzer stage only)")
 	cmd.Flags().Bool("exclude-rejected", false, "leave out pairs the critique rejected but did not veto (analysis.critique.veto off), for the strict view (analyzer stage only)")
@@ -874,7 +874,7 @@ not run it as a formula.`,
 
 	cmd.Flags().String("format", "json", "output format (json or csv)")
 	cmd.Flags().String("output", "", "output file path (default: stdout)")
-	cmd.Flags().String("control", "", "only candidates whose source or target is this control id")
+	cmd.Flags().String("control", "", "only candidates whose source or target is this control: its full ID (<catalog-id>/<identifier>) or its identifier alone, if only one of the job's catalogs has it")
 
 	return cmd
 }
@@ -1020,27 +1020,24 @@ IDs of the job. Non-viable mappings are not listed.`,
 			lookup := args[1]
 
 			req := &pb.ListJobMappingsRequest{
-				JobId:     jobID,
-				ControlId: lookup,
-				Stage:     pb.MappingStage_MAPPING_STAGE_SYNTHESIZED,
+				JobId: jobID,
+				Stage: pb.MappingStage_MAPPING_STAGE_SYNTHESIZED,
+			}
+			// The server filter takes control IDs only and refuses an unknown
+			// one, so a mapping ID is matched here, whole, as the feedback
+			// service does (feedback.MappingID).
+			isMapping := strings.HasPrefix(lookup, analyzerresults.SemanticMatchEdgeIDKind+"_")
+			subject := "mapping " + untrusted(lookup)
+			if !isMapping {
+				req.ControlId = lookup
+				subject = "control " + untrusted(lookup)
 			}
 			mappings, _, err := listAllMappings(cmd.Context(), state.client, req)
 			if err != nil {
 				return err
 			}
-			subject := "control " + untrusted(lookup)
-			if len(mappings) == 0 && strings.HasPrefix(lookup, analyzerresults.SemanticMatchEdgeIDKind+"_") {
-				// Mapping IDs are matched whole, as the feedback service does
-				// (feedback.MappingID); the server filter takes control IDs only.
-				all, _, err := listAllMappings(cmd.Context(), state.client, &pb.ListJobMappingsRequest{
-					JobId: jobID,
-					Stage: pb.MappingStage_MAPPING_STAGE_SYNTHESIZED,
-				})
-				if err != nil {
-					return err
-				}
-				mappings = slices.DeleteFunc(all, func(m *pb.ControlMapping) bool { return m.GetMappingId() != lookup })
-				subject = "mapping " + untrusted(lookup)
+			if isMapping {
+				mappings = slices.DeleteFunc(mappings, func(m *pb.ControlMapping) bool { return m.GetMappingId() != lookup })
 			}
 
 			return emit(cmd,
