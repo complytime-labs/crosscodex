@@ -1,0 +1,26 @@
+deploy/Dockerfile
+  s_a164c3468b64fd::t_598adc7cc77f54 3-4
+.taskfiles/dev.yml
+  s_a164c3468b64fd::t_65502f576f58f7 7
+  s_a164c3468b64fd::t_598adc7cc77f54 9
+go.mod
+  s_a164c3468b64fd::t_598adc7cc77f54 3
+test/grpc/Containerfile
+  s_a164c3468b64fd::t_598adc7cc77f54 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "84c6961c25f2a6c9fa73204dcaf2b4e22bd14ea0",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
