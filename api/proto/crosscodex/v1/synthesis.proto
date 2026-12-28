@@ -119,10 +119,14 @@ message ControlMapping {
   string source_control_id = 2;
   string target_control_id = 3;
   RelationshipType relationship_type = 4;
-  // 0 to 1: the relationship panel's agreement (votes for relationship_type /
+  // 0 to 1: the relationship panel's agreement (votes for its winning type /
   // valid votes) times the mean analysis.relationship.confidence_weights
-  // weight of those votes' self-reported CONFIDENCE. The agreement alone is
-  // the agreement_fraction property of the mapping's SEMANTIC_MATCH edge.
+  // weight of those votes' self-reported CONFIDENCE. The winning type is
+  // relationship_type, except when EQUIVALENT won with less than
+  // analysis.relationship.equivalent_min_agreement: relationship_type is then
+  // CONTRIBUTES_TO and the mapping's SEMANTIC_MATCH edge has the property
+  // panel_relationship_type = EQUIVALENT. The agreement alone is that edge's
+  // agreement_fraction property.
   float confidence = 5;
   float viability_score = 6;
   bool is_viable = 7;

@@ -460,6 +460,10 @@ func validateAnalysis(a *AnalysisConfig, tracker *sourceTracker) error {
 		p = append(p, validateDistinctPanelModels("analysis.relationship.models", r.Models, tracker))
 	}
 	p = append(p, validateConfidenceWeights(&r.ConfidenceWeights, tracker))
+	if math.IsNaN(r.EquivalentMinAgreement) || r.EquivalentMinAgreement <= 0 || r.EquivalentMinAgreement > 1 {
+		p.add("analysis.relationship.equivalent_min_agreement", "analysis.relationship.equivalent_min_agreement %g%s must be in range (0, 1]: %w",
+			r.EquivalentMinAgreement, formatSource(tracker, "analysis.relationship.equivalent_min_agreement"), ErrInvalidConfig)
+	}
 	for _, at := range r.ActionableTypes {
 		if !validRelationshipTypes[at] {
 			p.add("analysis.relationship.actionable_types", "analysis.relationship.actionable_types: invalid type %q%s: %w",

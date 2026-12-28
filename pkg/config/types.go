@@ -875,6 +875,15 @@ type RelationshipConfig struct {
 	// one-sample panel, which always agrees with itself, still reports how
 	// sure its vote was.
 	ConfidenceWeights RelationshipConfidenceWeights `yaml:"confidence_weights" json:"confidence_weights"`
+	// EquivalentMinAgreement is the share of the panel's votes (models times
+	// samples_per_model, so a failed or unreadable vote counts against it) that
+	// must name EQUIVALENT for a mapping to be published as EQUIVALENT, the one
+	// type that tells a reader either requirement satisfies the other. Below
+	// it the mapping is kept, with the same confidence, as CONTRIBUTES_TO.
+	// The share is not rounded, so accepting two votes of three needs at most
+	// 2/3 (0.66 works; 0.67 needs all three). In (0, 1]; default 1, every
+	// vote. Global-only.
+	EquivalentMinAgreement float64 `yaml:"equivalent_min_agreement" json:"equivalent_min_agreement"`
 	// AllowSharedPanelModels lets the panel aliases resolve to the same
 	// upstream model, or the panel list a single alias. False (the default)
 	// makes the stage fail when they do,

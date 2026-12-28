@@ -46,6 +46,7 @@ var _ = Describe("NaN in a float setting", func() {
 		Entry("relationship high confidence weight", func(c *config.Config) { c.Analysis.Relationship.ConfidenceWeights.High = nan }, "analysis.relationship.confidence_weights.high"),
 		Entry("relationship medium confidence weight", func(c *config.Config) { c.Analysis.Relationship.ConfidenceWeights.Medium = nan }, "analysis.relationship.confidence_weights.medium"),
 		Entry("relationship low confidence weight", func(c *config.Config) { c.Analysis.Relationship.ConfidenceWeights.Low = nan }, "analysis.relationship.confidence_weights.low"),
+		Entry("relationship equivalent min agreement", func(c *config.Config) { c.Analysis.Relationship.EquivalentMinAgreement = nan }, "analysis.relationship.equivalent_min_agreement"),
 		Entry("candidates min embedding coverage", func(c *config.Config) { c.Analysis.Candidates.MinEmbeddingCoverage = nan }, "analysis.candidates.min_embedding_coverage"),
 		Entry("requires consensus threshold", func(c *config.Config) { c.Analysis.Requires.ConsensusThreshold = nan }, "analysis.requires.consensus_threshold"),
 		Entry("requires max error rate", func(c *config.Config) { c.Analysis.Requires.MaxErrorRate = nan }, "analysis.requires.max_error_rate"),
