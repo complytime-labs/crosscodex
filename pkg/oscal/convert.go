@@ -179,12 +179,13 @@ func ItemToControl(item ControlItem) oscalTypes.Control {
 }
 
 // CollectParams builds a parameter lookup map from catalog-level and control-level params.
-// Resolution order: param.Values[0] first (bare), then param.Label as
-// "[Assignment: <label>]", then the param.Select choices, else skip. Control params override catalog params.
+// Resolution order: param.Values[0] first (bare), then the param.Select choices, then param.Label as
+// "[Assignment: <label>]", else skip. Control params override catalog params.
 //
-// A selection (SP 800-53 Rev 5 organization-defined parameters such as
-// AC-11's) has neither label nor values; without its choices the statement
-// reads "by [ac-11_odp.01]" and loses its meaning. It renders as NIST prints
+// Without its choices a selection's statement loses its meaning: SP 800-53
+// Rev 5 gives AC-11's no label, so it would read "by [ac-11_odp.01]", and
+// SP 800-171r3 labels its selections "SELECTED PARAMETER VALUES", which says
+// nothing about them. A selection renders as NIST prints
 // it, "[Selection (one or more): a; b]". Choices may insert other parameters,
 // so selections render after every label and value is known; a choice that
 // inserts a selection (or itself) shows that parameter's ID instead of
@@ -207,12 +208,19 @@ func collectParams(catalog *oscalTypes.Catalog, ctrl oscalTypes.Control, fallbac
 			return
 		}
 		for _, param := range *list {
-			if value := resolveParamValue(param); value != "" {
-				params[param.ID] = value
+			switch {
+			case param.Values != nil && len(*param.Values) > 0 && (*param.Values)[0] != "":
+				// A set value, e.g. from a resolved profile.
+				params[param.ID] = (*param.Values)[0]
 				delete(selections, param.ID)
-			} else if param.Select != nil && param.Select.Choice != nil && len(*param.Select.Choice) > 0 {
+			case param.Select != nil && param.Select.Choice != nil && len(*param.Select.Choice) > 0:
 				selections[param.ID] = param.Select
 				delete(params, param.ID)
+			case param.Label != "":
+				// As NIST prints it, so the text reads as a blank to fill
+				// rather than as a value.
+				params[param.ID] = "[Assignment: " + param.Label + "]"
+				delete(selections, param.ID)
 			}
 		}
 	}
@@ -237,20 +245,4 @@ func collectParams(catalog *oscalTypes.Catalog, ctrl oscalTypes.Control, fallbac
 	}
 
 	return params
-}
-
-// resolveParamValue renders a parameter that is not a selection. A set value
-// (values[0], e.g. from a resolved profile) wins and renders bare. A label-only
-// organization-defined parameter renders as NIST prints it, "[Assignment:
-// <label>]", so the text reads as a blank to fill rather than as a value.
-func resolveParamValue(param oscalTypes.Parameter) string {
-	if param.Values != nil && len(*param.Values) > 0 && (*param.Values)[0] != "" {
-		return (*param.Values)[0]
-	}
-
-	if param.Label != "" {
-		return "[Assignment: " + param.Label + "]"
-	}
-
-	return ""
 }

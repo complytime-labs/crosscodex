@@ -613,6 +613,17 @@ var _ = Describe("Convert", func() {
 				oscalTypes.Parameter{ID: "sel", Select: &oscalTypes.ParameterSelection{
 					Choice: &[]string{"use {{ insert: param, p2 }}"}}},
 				"[Selection: use [Assignment: time period]]"),
+			Entry("SP 800-171r3 labelled selection as its choices, not its label",
+				oscalTypes.Parameter{ID: "A.03.12.05.ODP.01", Label: "SELECTED PARAMETER VALUES", Select: &oscalTypes.ParameterSelection{
+					HowMany: "one-or-more", Choice: &[]string{"interconnection security agreements", "after {{ insert: param, p2 }}"}}},
+				"[Selection (one or more): interconnection security agreements; after [Assignment: time period]]"),
+			Entry("set value over a labelled selection",
+				oscalTypes.Parameter{ID: "sel", Label: "agreement", Values: &[]string{"a"}, Select: &oscalTypes.ParameterSelection{
+					Choice: &[]string{"a", "b"}}},
+				"a"),
+			Entry("label of a selection without choices",
+				oscalTypes.Parameter{ID: "sel", Label: "agreement", Select: &oscalTypes.ParameterSelection{HowMany: "one"}},
+				"[Assignment: agreement]"),
 			Entry("no label, values or choices is omitted",
 				oscalTypes.Parameter{ID: "empty"},
 				""),
