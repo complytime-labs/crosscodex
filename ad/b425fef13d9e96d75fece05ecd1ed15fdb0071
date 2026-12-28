@@ -1,0 +1,32 @@
+README.md
+  h_4db53f42b9be42 493,583-589
+api/proto/crosscodex/v1/synthesis.proto
+  h_4db53f42b9be42 253-258,294-295
+cmd/crosscodex/results.go
+  h_4db53f42b9be42 153,877,1023-1033,1039-1040
+cmd/crosscodex/results_bdd_test.go
+  h_4db53f42b9be42 713,719-720,746-747
+docs/validating-results.md
+  h_4db53f42b9be42 144
+internal/results/service.go
+  h_4db53f42b9be42 353-354,361-368
+internal/results/service_bdd_test.go
+  h_4db53f42b9be42 359-374
+internal/results/store_pg.go
+  h_4db53f42b9be42 161,170-172,187-191,324-383,412-415,420-424
+internal/results/store_pg_integration_bdd_test.go
+  h_4db53f42b9be42 109-117,202-311
+internal/results/types.go
+  h_4db53f42b9be42 7,42,123,159-164,180-201
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "adb425fef13d9e96d75fece05ecd1ed15fdb0071",
+  "prompts": {},
+  "humans": {
+    "h_4db53f42b9be42": {
+      "author": "Trevor Vaughan <peiriannydd@gmail.com>"
+    }
+  }
+}
