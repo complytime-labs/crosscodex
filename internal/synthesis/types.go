@@ -16,7 +16,7 @@ type SynthesisRow struct {
 	TargetLevel           string
 	ConsensusRelationship string
 	ConfidenceFraction    float64
-	Unanimous             bool // true when all panel votes agreed on ConsensusRelationship
+	Unanimous             bool // true when all valid panel votes named one type: ConsensusRelationship, or EQUIVALENT when that was published as CONTRIBUTES_TO
 	// Analyzer is the analyzer that produced the row ("requires" or
 	// "relationship"). With SourceID and TargetID it identifies the
 	// vote_summaries row (analyzer_name) that receives ViabilityWeight.

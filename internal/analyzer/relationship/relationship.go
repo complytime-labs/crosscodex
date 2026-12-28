@@ -463,25 +463,35 @@ func (a *RelationshipAnalyzer) Aggregate(ctx context.Context, taskResults []anal
 
 	sort.Strings(order)
 	var pairResults []results.SemanticMatchResult
+	weakenedCount := 0
 	for _, key := range order {
 		ids := pairIDs[key]
 		c := ComputeConsensus(groups[key], a.cfg.ConfidenceWeights)
 		if c.Relationship == RelNoRelationship {
 			continue // no relationship found: nothing to persist for this pair
 		}
+		published := WeakenEquivalent(c, len(a.cfg.Models)*a.cfg.SamplesPerModel, a.cfg.EquivalentMinAgreement)
+		properties := map[string]string{
+			results.SemanticMatchContributionTypeKey: c.ContributionType.String(),
+			results.SemanticMatchUnanimousKey:        strconv.FormatBool(c.Unanimous),
+			"valid_vote_count":                       strconv.Itoa(c.ValidVoteCount),
+			"agreement_fraction":                     strconv.FormatFloat(c.AgreementFraction, 'f', -1, 64),
+		}
+		if published.Relationship != c.Relationship {
+			properties["panel_relationship_type"] = c.Relationship.String()
+			weakenedCount++
+		}
 		pairResults = append(pairResults, results.SemanticMatchResult{
 			SourceID: ids[0], TargetID: ids[1],
-			RelationshipType: c.Relationship.String(),
+			RelationshipType: published.Relationship.String(),
 			Confidence:       c.ConfidenceFraction,
 			Justifications:   winningJustifications(groups[key], c.Relationship, a.cfg.Models),
-			Properties: map[string]string{
-				results.SemanticMatchContributionTypeKey: c.ContributionType.String(),
-				results.SemanticMatchUnanimousKey:        strconv.FormatBool(c.Unanimous),
-				"valid_vote_count":                       strconv.Itoa(c.ValidVoteCount),
-				"agreement_fraction":                     strconv.FormatFloat(c.AgreementFraction, 'f', -1, 64),
-			},
+			Properties:       properties,
 		})
 	}
+
+	metadata["weakened_equivalent_count"] = strconv.Itoa(weakenedCount)
+	span.SetAttributes(attribute.Int("relationship.weakened_equivalent", weakenedCount))
 
 	resultData, err := json.Marshal(pairResults)
 	if err != nil {

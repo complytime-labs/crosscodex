@@ -2259,6 +2259,12 @@ logging:
 			Entry("rejects negative samples_per_model", func(c *config.Config) {
 				c.Analysis.Relationship.SamplesPerModel = -1
 			}, "analysis.relationship.samples_per_model", "must be positive"),
+			Entry("rejects a zero equivalent_min_agreement", func(c *config.Config) {
+				c.Analysis.Relationship.EquivalentMinAgreement = 0
+			}, "analysis.relationship.equivalent_min_agreement", "0 must be in range (0, 1]"),
+			Entry("rejects an equivalent_min_agreement above 1", func(c *config.Config) {
+				c.Analysis.Relationship.EquivalentMinAgreement = 1.1
+			}, "analysis.relationship.equivalent_min_agreement", "1.1 must be in range (0, 1]"),
 			Entry("rejects a zero high confidence weight", func(c *config.Config) {
 				c.Analysis.Relationship.ConfidenceWeights.High = 0
 			}, "analysis.relationship.confidence_weights.high", "0 must be in range (0, 1]"),
@@ -2361,6 +2367,17 @@ logging:
 				"CONTRIBUTES_TO", "COMPLEMENTS", "CONFLICTS_WITH",
 			}))
 			Expect(cfg.Analysis.Relationship.ConfidenceWeights).To(Equal(config.RelationshipConfidenceWeights{High: 1.0, Medium: 0.67, Low: 0.33}))
+			Expect(cfg.Analysis.Relationship.EquivalentMinAgreement).To(Equal(1.0))
+		})
+
+		It("loads relationship equivalent_min_agreement from a config file", func() {
+			GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+			path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+			writeTestFile(path, "analysis:\n  relationship:\n    equivalent_min_agreement: 0.66\n")
+
+			cfg, err := config.NewLoader().Load(context.Background(), config.WithConfigPath(path))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cfg.Analysis.Relationship.EquivalentMinAgreement).To(Equal(0.66))
 		})
 
 		It("loads relationship confidence_weights from a config file, keeping unset weights at their defaults", func() {

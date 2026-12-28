@@ -1,6 +1,8 @@
 package relationship_test
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -215,5 +217,38 @@ var _ = Describe("ComputeConsensus", func() {
 		Entry("equal weights of 1 reduce confidence to agreement", map[string]*relationship.Vote{
 			"m__s0": makeVote(relationship.RelEquivalent, relationship.ContribNone, relationship.ConfidenceLow),
 		}, config.RelationshipConfidenceWeights{High: 1, Medium: 1, Low: 1}, relationship.RelEquivalent, 1.0, 1.0),
+	)
+})
+
+var _ = Describe("WeakenEquivalent", func() {
+	consensus := func(types ...relationship.RelationshipType) relationship.Consensus {
+		votes := make(map[string]*relationship.Vote, len(types))
+		for i, t := range types {
+			votes[fmt.Sprintf("m__s%d", i)] = &relationship.Vote{Relationship: t, Confidence: relationship.ConfidenceHigh, ParseStatus: relationship.ParseOK}
+		}
+		return relationship.ComputeConsensus(votes, defaultConfidenceWeights)
+	}
+	const (
+		equivalent  = relationship.RelEquivalent
+		superset    = relationship.RelSupersetOf
+		partial     = relationship.RelPartial
+		contributes = relationship.RelContributesTo
+	)
+
+	DescribeTable("changes only the type of an EQUIVALENT too few of the panel voted for",
+		func(c relationship.Consensus, panelVotes int, minAgreement float64, want relationship.RelationshipType) {
+			got := relationship.WeakenEquivalent(c, panelVotes, minAgreement)
+			Expect(got.Relationship).To(Equal(want))
+			got.Relationship = c.Relationship
+			Expect(got).To(Equal(c))
+		},
+		Entry("all three votes keep it", consensus(equivalent, equivalent, equivalent), 3, 1.0, equivalent),
+		Entry("two of three weaken it", consensus(equivalent, equivalent, superset), 3, 1.0, contributes),
+		Entry("one of three, winning a three-way tie, weakens it", consensus(equivalent, superset, partial), 3, 1.0, contributes),
+		Entry("two votes with the third missing weaken it", consensus(equivalent, equivalent), 3, 1.0, contributes),
+		Entry("the only vote of a one-vote panel keeps it", consensus(equivalent), 1, 1.0, equivalent),
+		Entry("two of three keep it at a lower minimum", consensus(equivalent, equivalent, superset), 3, 0.66, equivalent),
+		Entry("another type is never changed", consensus(superset, superset, equivalent), 3, 1.0, superset),
+		Entry("no votes stay NO_RELATIONSHIP", consensus(), 3, 1.0, relationship.RelNoRelationship),
 	)
 })

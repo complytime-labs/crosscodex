@@ -125,6 +125,7 @@ func e2eAnalysisConfig() config.AnalysisConfig {
 			MaxSourceChars: 10000, MaxTargetChars: 10000, MaxTokens: 512,
 			SamplesPerModel: 1, SamplingTemperature: 0,
 			ConfidenceWeights:      config.RelationshipConfidenceWeights{High: 1.0, Medium: 0.67, Low: 0.33},
+			EquivalentMinAgreement: 1,
 			AllowSharedPanelModels: true,
 		},
 		Candidates: config.CandidateConfig{

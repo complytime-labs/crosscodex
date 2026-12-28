@@ -3,6 +3,7 @@ package relationship_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"strings"
 	"unicode/utf8"
@@ -461,7 +462,8 @@ var _ = Describe("RelationshipAnalyzer", func() {
 		})
 
 		It("scores each mapping as agreement x the winners' mean confidence weight, recording the agreement", func() {
-			aggCfg := config.RelationshipConfig{Models: []string{"llama3.2:3b"}, ConfidenceWeights: defaultConfidenceWeights}
+			aggCfg := config.RelationshipConfig{Models: []string{"llama3.2:3b"}, SamplesPerModel: 3,
+				ConfidenceWeights: defaultConfidenceWeights, EquivalentMinAgreement: 1}
 			aggAnalyzer := relationship.New(nil, nil, nil, aggCfg)
 
 			mkResult := func(taskID, response string) analyzer.TaskResult {
@@ -480,9 +482,64 @@ var _ = Describe("RelationshipAnalyzer", func() {
 			var parsed []results.SemanticMatchResult
 			Expect(json.Unmarshal(out.ResultData, &parsed)).To(Succeed())
 			Expect(parsed).To(HaveLen(1))
-			Expect(parsed[0].RelationshipType).To(Equal("EQUIVALENT"))
+			Expect(parsed[0].RelationshipType).To(Equal("CONTRIBUTES_TO"))
 			Expect(parsed[0].Confidence).To(Equal(0.557)) // 2/3 x (1.0 + 0.67) / 2
 			Expect(parsed[0].Properties).To(HaveKeyWithValue("agreement_fraction", "0.667"))
+		})
+
+		DescribeTable("publishes EQUIVALENT only with the configured share of the whole panel",
+			func(third analyzer.TaskResult, wantType string, wantConfidence float64, wantPanelType any) {
+				aggAnalyzer := relationship.New(nil, nil, nil, config.RelationshipConfig{Models: []string{"m-a", "m-b", "m-c"},
+					SamplesPerModel: 1, ConfidenceWeights: defaultConfidenceWeights, EquivalentMinAgreement: 1})
+				out, err := aggAnalyzer.Aggregate(context.Background(), []analyzer.TaskResult{
+					voteResult("relationship-AC-1--AC-2-m-a-s0", "RELATIONSHIP: EQUIVALENT\nJUSTIFICATION: same duty\nSANITY_CHECK: PASS\nCONFIDENCE: HIGH"),
+					voteResult("relationship-AC-1--AC-2-m-b-s0", "RELATIONSHIP: EQUIVALENT\nJUSTIFICATION: same duty too\nSANITY_CHECK: PASS\nCONFIDENCE: HIGH"),
+					third,
+				})
+				Expect(err).NotTo(HaveOccurred())
+
+				var parsed []results.SemanticMatchResult
+				Expect(json.Unmarshal(out.ResultData, &parsed)).To(Succeed())
+				Expect(parsed).To(HaveLen(1))
+				Expect(parsed[0].RelationshipType).To(Equal(wantType))
+				Expect(parsed[0].Confidence).To(Equal(wantConfidence))
+				Expect(parsed[0].Justifications).To(ContainElements("same duty", "same duty too"))
+				Expect(parsed[0].Properties).To(HaveKeyWithValue("contribution_type", ""))
+				if wantPanelType == nil {
+					Expect(parsed[0].Properties).NotTo(HaveKey("panel_relationship_type"))
+				} else {
+					Expect(parsed[0].Properties).To(HaveKeyWithValue("panel_relationship_type", wantPanelType))
+				}
+			},
+			Entry("every model agrees", voteResult("relationship-AC-1--AC-2-m-c-s0", "RELATIONSHIP: EQUIVALENT\nSANITY_CHECK: PASS\nCONFIDENCE: HIGH"),
+				"EQUIVALENT", 1.0, nil),
+			Entry("one model disagrees", voteResult("relationship-AC-1--AC-2-m-c-s0", "RELATIONSHIP: SUPERSET_OF\nJUSTIFICATION: wider\nSANITY_CHECK: PASS\nCONFIDENCE: HIGH"),
+				"CONTRIBUTES_TO", 0.667, "EQUIVALENT"),
+			Entry("one model's call failed", analyzer.TaskResult{TaskID: "relationship-AC-1--AC-2-m-c-s0", TaskType: "relationship", Error: errors.New("timeout")},
+				"CONTRIBUTES_TO", 1.0, "EQUIVALENT"),
+		)
+
+		It("counts every sample of every model as a panel vote, and reports how many mappings it weakened", func() {
+			aggAnalyzer := relationship.New(nil, nil, nil, config.RelationshipConfig{Models: []string{"m"},
+				SamplesPerModel: 3, ConfidenceWeights: defaultConfidenceWeights, EquivalentMinAgreement: 1})
+			const equivalent = "RELATIONSHIP: EQUIVALENT\nSANITY_CHECK: PASS\nCONFIDENCE: HIGH"
+			out, err := aggAnalyzer.Aggregate(context.Background(), []analyzer.TaskResult{
+				voteResult("relationship-AC-1--AC-2-m-s0", equivalent),
+				voteResult("relationship-AC-1--AC-2-m-s1", equivalent),
+				{TaskID: "relationship-AC-1--AC-2-m-s2", TaskType: "relationship", Error: errors.New("timeout")},
+				voteResult("relationship-AC-1--AC-3-m-s0", equivalent),
+				voteResult("relationship-AC-1--AC-3-m-s1", equivalent),
+				voteResult("relationship-AC-1--AC-3-m-s2", equivalent),
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			var parsed []results.SemanticMatchResult
+			Expect(json.Unmarshal(out.ResultData, &parsed)).To(Succeed())
+			Expect(parsed).To(HaveLen(2))
+			Expect(parsed[0].RelationshipType).To(Equal("CONTRIBUTES_TO"))
+			Expect(parsed[0].Properties).To(HaveKeyWithValue("panel_relationship_type", "EQUIVALENT"))
+			Expect(parsed[1].RelationshipType).To(Equal("EQUIVALENT"))
+			Expect(out.Metadata).To(HaveKeyWithValue("weakened_equivalent_count", "1"))
 		})
 
 		It("records the cleaned justifications of the valid votes for the consensus type, in panel order", func() {
@@ -546,3 +603,9 @@ var _ = Describe("RelationshipAnalyzer", func() {
 		})
 	})
 })
+
+// voteResult is a finished panel task that answered response.
+func voteResult(taskID, response string) analyzer.TaskResult {
+	return analyzer.TaskResult{TaskID: taskID, TaskType: "relationship", Result: &structpb.Struct{
+		Fields: map[string]*structpb.Value{"response": structpb.NewStringValue(response)}}}
+}

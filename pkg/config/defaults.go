@@ -159,6 +159,7 @@ analysis:
       high: 1.0
       medium: 0.67
       low: 0.33
+    equivalent_min_agreement: 1.0
     allow_shared_panel_models: false
   requires:
     enabled: false

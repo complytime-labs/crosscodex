@@ -135,3 +135,27 @@ func ComputeConsensus(votes map[string]*Vote, weights config.RelationshipConfide
 
 	return c
 }
+
+// WeakenEquivalent returns c as CONTRIBUTES_TO when it is EQUIVALENT but
+// fewer than minAgreement of the panel's panelVotes votes named that type, and
+// c unchanged otherwise. The plurality can crown EQUIVALENT with one vote of
+// three, because ties go to the strongest claim, and EQUIVALENT tells a reader
+// that either requirement satisfies the other. CONTRIBUTES_TO keeps the
+// mapping without that claim. Only the type changes: the confidence and
+// agreement still describe the votes that found the mapping, and the
+// contribution type stays unspecified because the panel did not choose one.
+func WeakenEquivalent(c Consensus, panelVotes int, minAgreement float64) Consensus {
+	if c.Relationship != RelEquivalent {
+		return c
+	}
+	votes := 0
+	for _, v := range c.AllVotes {
+		if v == RelEquivalent.String() {
+			votes++
+		}
+	}
+	if float64(votes)/float64(max(panelVotes, len(c.AllVotes))) < minAgreement {
+		c.Relationship = RelContributesTo
+	}
+	return c
+}
