@@ -1,6 +1,6 @@
 module github.com/complytime-labs/crosscodex
 
-go 1.26.12
+go 1.27.5
 
 require (
 	connectrpc.com/connect v1.21.1
