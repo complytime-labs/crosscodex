@@ -4,9 +4,9 @@ vars:
   MODULE: '{{.MODULE | default "github.com/complytime-labs/crosscodex"}}'
   BUILD_DIR: '{{.BUILD_DIR | default (printf "%s/bin" .ROOT_DIR)}}'
   # Minimum Go version -- the floor for stdlib fixes govulncheck reports
-  # (go1.26.12 covers crypto/x509, crypto/tls, net/http incl. GO-2026-6859 and GO-2026-7049, mime/multipart, html/template).
+  # (go1.27.5 covers net/http incl. HTTP/2, encoding/json and mime/multipart: GO-2026-7037 to -7039, -7049, -7051, -7052).
   # Bump this when upgrading Go; deps:update re-applies it after go get -u.
-  GO_VERSION: "1.26.12"
+  GO_VERSION: "1.27.5"
 
 tasks:
   default:
