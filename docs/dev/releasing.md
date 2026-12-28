@@ -19,16 +19,16 @@ So a failure leaves, at worst, a draft release and version-tagged images that no
 Do the steps in this order, because the deploy stack's default ingestion image names a release of the other repository.
 
 1. **Tag crosscodex-ingestion first.** `deploy/compose.ingestion.yaml` defaults to `ghcr.io/complytime-labs/crosscodex-ingestion:<version>`, and `deploy/.env.example` names the same reference, so that image must exist before a crosscodex release points at it. Check that the version in both files is the one you just released. If the ingestion version differs from the one the files name, change both in a commit first.
-2. **Make the ingestion package public** (see "GHCR visibility" below), then confirm an anonymous `podman pull` of it works.
-3. **Make CI test the published image.** In `.github/workflows/ingestion-integration.yml`, delete the "Resolve the ingestion commit to build" step. It exports `CROSSCODEX_INGESTION_SOURCE`, which makes the suite build ingestion's `main` instead of pulling the release. Two other things refer to that step and must change in the same commit: the image cache key (`steps.ingestion.outputs.sha`) and the "Save ingestion image for cache" step, which saves the locally built `crosscodex-ingestion:source`. Remove the cache or point both at the published reference, and update the header comment, which says no release exists yet. Merge it and wait for the workflow to pass on `main`.
+2. **Confirm the ingestion image is public:** an anonymous `podman pull` of the reference both files name works (see "GHCR visibility" below).
+3. **Check that CI passed on that image.** `.github/workflows/ingestion-integration.yml` pulls the release `deploy/compose.ingestion.yaml` names, so it must pass on `main` after that release was published. If it last ran before, start it by hand (`workflow_dispatch`). What the suite expects of an import follows the ingestion version: see [Expectations that follow the ingestion version](../../test/ingestion/testdata/README.md#expectations-that-follow-the-ingestion-version).
 4. **Check `main`.** CI is green, including `proto-wire-compat` (`task dev:proto:wire-compat`; see [Compatibility with ingestion](service-runtime.md#compatibility-with-crosscodex-ingestion)), and the "Upgrading" section of the README lists every breaking change since the last release.
 5. **Tag crosscodex** from the commit on `main` you checked, and push the tag. The tag is the only input: the workflow does not read a version from a file.
 6. **Watch the run.** When `publish` finishes, the release is public. Verify one binary and one image as a user would ([Verify a release](../../README.md#verify-a-release)).
-7. **After the first release only: make the GHCR packages public.**
+7. **After the first release only: check that the GHCR packages are public** (see below).
 
 ## GHCR visibility
 
-The first push of an image creates its package, and a new package in an organisation can start private, whatever the repository's visibility. A private package cannot be pulled without a login, so `deploy:up` with `CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/` would fail for every user. After the first release, open each package (`crosscodexd`, `crosscodex-cli`, `crosscodex-db`, `crosscodex-litellm-tls`, and `crosscodex-ingestion` in its repository) under the organisation's Packages, set its visibility to public, and confirm with an anonymous pull. Later tags of a package keep its visibility.
+The first push of an image creates its package, and a new package in an organisation can start private, whatever the repository's visibility. A private package cannot be pulled without a login, so `deploy:up` with `CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/` would fail for every user. `crosscodex-ingestion` was public from its first push. After the first release, try an anonymous pull of each image (`crosscodexd`, `crosscodex-cli`, `crosscodex-db`, `crosscodex-litellm-tls`). If one is refused, an organisation owner opens the package under the organisation's Packages and sets its visibility to public. Later tags of a package keep its visibility.
 
 ## When a run fails
 
