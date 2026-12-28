@@ -1,0 +1,21 @@
+README.md
+  s_cecf2509868d74::t_b5173b15f5af69 140,145,148-149,171,183-185
+deploy/README.md
+  s_cecf2509868d74::t_01dddf89a3412f 50-51,349-364
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b0f219ced6c7b3607acda0dcbe5ff0b76056af19",
+  "prompts": {},
+  "sessions": {
+    "s_cecf2509868d74": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c289deaf-fd42-462a-86fc-87be7c761a2b",
+        "model": "unknown"
+      },
+      "human_author": "Trevor Vaughan <peiriannydd@gmail.com>"
+    }
+  }
+}
