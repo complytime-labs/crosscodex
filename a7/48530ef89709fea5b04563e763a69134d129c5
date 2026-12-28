@@ -1,0 +1,34 @@
+internal/analyzer/relationship/relationship.go
+  s_cab0ae848ea7bc::t_f286ef3d466dfc 466,482,493-494
+  s_cab0ae848ea7bc::t_b8566433ddb44c 495
+internal/analyzer/relationship/relationship_bdd_test.go
+  s_cab0ae848ea7bc::t_af0e1716c08b4b 465-466,485,522-543
+  s_cab0ae848ea7bc::t_8d7b255ce21ce8 544
+api/proto/crosscodex/v1/synthesis.proto
+  s_cab0ae848ea7bc::t_f286ef3d466dfc 122,124-129
+README.md
+  s_cab0ae848ea7bc::t_f286ef3d466dfc 591,837
+  s_cab0ae848ea7bc::t_2f6a7e7af6fb5c 516
+docs/pre-0.0.1-history.md
+  s_cab0ae848ea7bc::t_f286ef3d466dfc 7
+internal/synthesis/types.go
+  s_cab0ae848ea7bc::t_f286ef3d466dfc 19
+pkg/config/types.go
+  s_cab0ae848ea7bc::t_f286ef3d466dfc 883-885
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a748530ef89709fea5b04563e763a69134d129c5",
+  "prompts": {},
+  "sessions": {
+    "s_cab0ae848ea7bc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "afe6aa48-006c-496b-a9fd-72f585d7bda8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
