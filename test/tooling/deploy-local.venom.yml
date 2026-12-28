@@ -149,3 +149,82 @@ testcases:
           - result.systemout ShouldNotContainSubstring task_exit=0
           - result.systemout ShouldContainSubstring "nested_task=deploy:down VOLUMES=1"
           - result.systemout ShouldContainSubstring pki=present
+
+  # go-task lets a variable exported in the caller's shell win over a task's
+  # env: block. An operator who runs a second stack exports exactly these, and
+  # the tasks then dropped that stack's volumes or replaced its PKI.
+
+  - name: deploy:local keeps its own identity when the shell exports another stack's
+    steps:
+      - type: exec
+        script: |
+          #!/bin/bash
+          # bash, not sh: the here-strings below are a bashism and CI's sh is dash.
+          out=$(FOREIGN_STACK=1 bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:local)
+          echo "$out"
+          owned=$(grep -E '^(COMPOSE_PROJECT_NAME|CROSSCODEX_CERTS_VOLUME|CROSSCODEX_CLIENT_CERTS_VOLUME|CROSSCODEX_ATTESTATION_KEYS_VOLUME|CROSSCODEX_GATEWAY_PORT|CERTS_DIR|OUT_DIR)=' <<<"$out")
+          echo "owned=$(wc -l <<<"$owned") leaked=$(grep -c '=foreign' <<<"$owned")"
+        assertions:
+          - result.systemout ShouldContainSubstring ran=local_up.sh
+          - result.systemout ShouldContainSubstring COMPOSE_PROJECT_NAME=crosscodex-local
+          - result.systemout ShouldContainSubstring "owned=7 leaked=0"
+
+  - name: deploy:local:down keeps its own identity when the shell exports another stack's
+    steps:
+      - type: exec
+        script: |
+          #!/bin/bash
+          # bash, not sh: the here-strings below are a bashism and CI's sh is dash.
+          out=$(FOREIGN_STACK=1 bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:local:down VOLUMES=1)
+          echo "$out"
+          owned=$(grep -E '^(COMPOSE_PROJECT_NAME|CROSSCODEX_CERTS_VOLUME|CROSSCODEX_CLIENT_CERTS_VOLUME|CROSSCODEX_ATTESTATION_KEYS_VOLUME|CROSSCODEX_GATEWAY_PORT|CERTS_DIR|COMPOSE_OVERLAY|CROSSCODEX_GATEWAY_CONFIG_DIR)=' <<<"$out")
+          echo "owned=$(wc -l <<<"$owned") leaked=$(grep -c '=foreign' <<<"$owned")"
+        assertions:
+          - result.systemout ShouldContainSubstring "nested_task=deploy:down VOLUMES=1"
+          - result.systemout ShouldContainSubstring COMPOSE_PROJECT_NAME=crosscodex-local
+          - result.systemout ShouldContainSubstring "owned=8 leaked=0"
+
+  - name: deploy:local:reviewer keeps its own identity when the shell exports another stack's
+    steps:
+      - type: exec
+        script: |
+          #!/bin/bash
+          # bash, not sh: the here-strings below are a bashism and CI's sh is dash.
+          out=$(FOREIGN_STACK=1 bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:local:reviewer REVIEWER=alice)
+          echo "$out"
+          owned=$(grep -E '^(COMPOSE_PROJECT_NAME|CROSSCODEX_CERTS_VOLUME|CROSSCODEX_CLIENT_CERTS_VOLUME|CROSSCODEX_ATTESTATION_KEYS_VOLUME|CROSSCODEX_GATEWAY_PORT|CERTS_DIR|OUT_DIR|GATEWAY_PORT)=' <<<"$out")
+          echo "owned=$(wc -l <<<"$owned") leaked=$(grep -c '=foreign' <<<"$owned")"
+        assertions:
+          - result.systemout ShouldContainSubstring ran=local_reviewer.sh
+          - result.systemout ShouldContainSubstring COMPOSE_PROJECT_NAME=crosscodex-local
+          - result.systemout ShouldContainSubstring "owned=8 leaked=0"
+
+  - name: deploy:smoke:up keeps its own identity when the shell exports another stack's
+    steps:
+      - type: exec
+        script: |
+          #!/bin/bash
+          # bash, not sh: the here-strings below are a bashism and CI's sh is dash.
+          out=$(FOREIGN_STACK=1 bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:smoke:up)
+          echo "$out"
+          owned=$(grep -E '^(COMPOSE_PROJECT_NAME|CROSSCODEX_CERTS_VOLUME|CROSSCODEX_CLIENT_CERTS_VOLUME|CROSSCODEX_ATTESTATION_KEYS_VOLUME|CROSSCODEX_GATEWAY_PORT|CERTS_DIR)=' <<<"$out")
+          echo "owned=$(wc -l <<<"$owned") leaked=$(grep -c '=foreign' <<<"$owned")"
+        assertions:
+          - result.systemout ShouldContainSubstring ran=smoke_up.sh
+          - result.systemout ShouldContainSubstring COMPOSE_PROJECT_NAME=crosscodex-smoke
+          - result.systemout ShouldContainSubstring "owned=6 leaked=0"
+
+  - name: deploy:smoke:down keeps its own identity when the shell exports another stack's
+    steps:
+      - type: exec
+        script: |
+          #!/bin/bash
+          # bash, not sh: the here-strings below are a bashism and CI's sh is dash.
+          out=$(FOREIGN_STACK=1 bash {{.root}}/test/tooling/lib/deploy-local.sh {{.root}} yes deploy:smoke:down)
+          echo "$out"
+          owned=$(grep -E '^(COMPOSE_PROJECT_NAME|CROSSCODEX_CERTS_VOLUME|CROSSCODEX_CLIENT_CERTS_VOLUME|CROSSCODEX_ATTESTATION_KEYS_VOLUME|CROSSCODEX_GATEWAY_PORT|CERTS_DIR|COMPOSE_OVERLAY)=' <<<"$out")
+          echo "owned=$(wc -l <<<"$owned") leaked=$(grep -c '=foreign' <<<"$owned")"
+        assertions:
+          - result.systemout ShouldContainSubstring "nested_task=deploy:down VOLUMES=1"
+          - result.systemout ShouldContainSubstring COMPOSE_PROJECT_NAME=crosscodex-smoke
+          - result.systemout ShouldContainSubstring "owned=7 leaked=0"
