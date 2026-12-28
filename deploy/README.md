@@ -572,7 +572,7 @@ The smoke test is fully isolated and ephemeral, so it can run alongside a live p
 - It runs under its own compose project (`crosscodex-smoke`), with its own data volumes, its own key volumes (`crosscodex-smoke-certs`, `crosscodex-smoke-client-certs` and `crosscodex-smoke-attestation-keys`) generated from a throwaway host cert dir, and its own published gateway port (`50151`, leaving production's `50051` untouched).
 - Everything — containers, data volumes, all three key volumes, and the temporary PKI dir — is torn down on exit, whether the test passes, fails, or is interrupted. Nothing survives the run.
 
-The isolation is driven entirely by environment variables (`COMPOSE_PROJECT_NAME`, `CROSSCODEX_CERTS_VOLUME`, `CROSSCODEX_CLIENT_CERTS_VOLUME`, `CROSSCODEX_ATTESTATION_KEYS_VOLUME`, `CROSSCODEX_GATEWAY_PORT`, `CERTS_DIR`) that the same `deploy:*` tasks and `compose.yaml` read; their defaults reproduce the production stack.
+The same `deploy:*` tasks and `compose.yaml` serve every stack. They read which one to act on from `COMPOSE_PROJECT_NAME`, `CROSSCODEX_CERTS_VOLUME`, `CROSSCODEX_CLIENT_CERTS_VOLUME`, `CROSSCODEX_ATTESTATION_KEYS_VOLUME`, `CROSSCODEX_GATEWAY_PORT` and `CERTS_DIR`, whose defaults are the production stack's. `deploy:smoke*` and `deploy:local*` set all of them themselves, so values exported in your shell do not redirect them. In v0.0.1 they did, and a teardown could drop another stack's volumes: with v0.0.1, unset these variables before running either.
 
 `deploy:smoke` is a thin wrapper over two tasks you can also run on their own to debug a failing run:
 
