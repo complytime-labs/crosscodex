@@ -79,8 +79,8 @@ carries the other 106 IDs, lists the row with the cause `unreadable`, and has th
 
 The dropped entries, causes and content-loss verdict the suite expects describe one ingestion build and must be
 rechecked when the ingestion the suite runs changes (the release `deploy/compose.ingestion.yaml` names, or
-`CROSSCODEX_INGESTION_SOURCE`). They were last checked against ingestion commit
-`ad0090896f4b6d1a0ac801081cc8c5fa8487e1f9` (schema 1.8). There the `nist-sp800-53b-pdf` mapping reads all 54 oracle IDs
+`CROSSCODEX_INGESTION_SOURCE`). They were last checked against the published
+ingestion release `v0.0.1` (commit `f5ee20e5ed221d6ea5c39c37d18cb7462c96d3cc`, schema 1.8). There the `nist-sp800-53b-pdf` mapping reads all 54 oracle IDs
 of the SP 800-53B excerpt. What it leaves out is three `furniture` entries (cause `page_furniture`) and one `row`
 entry (cause `rejoin_header`): a second header row on page 1, which holds no control. Both causes are routine, so
 the import's content-loss verdict is `not_reported`. The loss excerpt above leaves out the same kinds of entry (four `furniture`, one `rejoin_header` row) and one
