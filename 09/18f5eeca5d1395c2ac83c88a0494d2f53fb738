@@ -1,0 +1,31 @@
+.taskfiles/deploy.yml
+  s_a164c3468b64fd::t_f9b712de0f294d 29,33
+README.md
+  s_a164c3468b64fd::t_f9b712de0f294d 32,84,145,166,591,593,609,692
+deploy/README.md
+  s_a164c3468b64fd::t_f9b712de0f294d 33,47,50,354,357
+deploy/compose.yaml
+  s_a164c3468b64fd::t_f9b712de0f294d 35
+docs/dev/releasing.md
+  s_a164c3468b64fd::t_f9b712de0f294d 24
+deploy/.env.example
+  s_a164c3468b64fd::t_a7f3a1e5466eb3 39
+test/tooling/deploy-images.venom.yml
+  s_a164c3468b64fd::t_9e27732fc2930d 51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0918f5eeca5d1395c2ac83c88a0494d2f53fb738",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
