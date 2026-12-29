@@ -250,7 +250,12 @@ message ListJobMappingsRequest {
   bool include_non_viable = 5;   // SYNTHESIZED only: include pairs synthesis filtered out
   // Empty means every type except NO_RELATIONSHIP.
   repeated RelationshipType relationship_types = 6;
-  string control_id = 7;         // Optional: matches source or target
+  // Optional: matches source or target. With job_id, the full control ID
+  // (<catalog-id>/<identifier>) or the identifier alone. An identifier both of
+  // the job's catalogs have is INVALID_ARGUMENT, and an ID the job does not
+  // know is NOT_FOUND, so an empty response means the control has no matching
+  // mappings. Without job_id, the full control ID, matched as given.
+  string control_id = 7;
   Pagination pagination = 8;     // page_size default 50, max 1000
   // ANALYZER only: also list the pairs the critique stage vetoed, each with
   // its critique (ControlMapping.critique.vetoed is true). SYNTHESIZED never
@@ -286,7 +291,8 @@ message ListJobCandidatesRequest {
   // Required. The job must be completed, as for ListJobMappings; an unknown
   // job, or another tenant's job, is NOT_FOUND.
   string job_id = 2;
-  // Optional: matches source or target.
+  // Optional: matches source or target; read as ListJobMappingsRequest's
+  // control_id is with a job_id.
   string control_id = 3;
   // page_size default 50, max 1000 (larger or negative is INVALID_ARGUMENT).
   Pagination pagination = 4;

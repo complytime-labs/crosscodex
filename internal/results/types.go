@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	analyzerresults "github.com/complytime-labs/crosscodex/pkg/analyzer/results"
@@ -38,7 +39,7 @@ type Filter struct {
 	// cancelled jobs are excluded.
 	JobID             string
 	Stage             Stage
-	ControlID         string   // matches source or target; empty = any
+	ControlID         string   // matches source or target, see Reader; empty = any
 	MinConfidence     float64  // inclusive
 	IncludeNonViable  bool     // StageSynthesized only
 	IncludeVetoed     bool     // StageAnalyzer only: also list the pairs the job's critique vetoed
@@ -119,7 +120,7 @@ type Page struct {
 type CandidateFilter struct {
 	TenantID  string
 	JobID     string  // must name a completed job
-	ControlID string  // matches source or target; empty = any
+	ControlID string  // matches source or target, see Reader; empty = any
 	PageSize  int     // > 0
 	After     *Cursor // nil = first page
 }
@@ -155,6 +156,12 @@ type CandidatePage struct {
 
 // Reader lists mappings and candidates. Implementations confine reads to the
 // tenant in ctx.
+//
+// Within a job, a filter's ControlID is a control ID (<catalog-id>/<identifier>)
+// or the bare identifier of a control in the job's source or target catalog. An
+// identifier both catalogs have is an *AmbiguousControlError, and an ID the job
+// does not know an *UnknownControlError: an empty page always means that the
+// control has no matching rows. Without a job, ControlID is matched as given.
 type Reader interface {
 	ListMappings(ctx context.Context, f Filter) (Page, error)
 	ListCandidates(ctx context.Context, f CandidateFilter) (CandidatePage, error)
@@ -169,6 +176,28 @@ var ErrInvalidPageToken = errors.New("invalid page token")
 // ErrCorruptProvenance means a candidate's stored provenance is not the
 // array of generator contributions the pipeline writes.
 var ErrCorruptProvenance = errors.New("corrupt candidate provenance")
+
+// UnknownControlError means the filter's control ID names no control of the
+// job's catalogs and appears in none of the job's rows.
+type UnknownControlError struct {
+	JobID     string
+	ControlID string
+}
+
+func (e *UnknownControlError) Error() string {
+	return fmt.Sprintf("job %s has no control %q", e.JobID, e.ControlID)
+}
+
+// AmbiguousControlError means the filter's control ID is an identifier that
+// both of the job's catalogs have. Matches holds the full control IDs.
+type AmbiguousControlError struct {
+	ControlID string
+	Matches   []string
+}
+
+func (e *AmbiguousControlError) Error() string {
+	return fmt.Sprintf("control %q is in both catalogs of the job: %s", e.ControlID, strings.Join(e.Matches, ", "))
+}
 
 // JobNotCompletedError means the job exists but has not completed, so its
 // mappings are not final.

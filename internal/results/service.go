@@ -350,12 +350,22 @@ func relationshipNames(requested []pb.RelationshipType) ([]string, error) {
 // sees. noun names what the method lists, for the not-completed message.
 func (s *Service) readError(ctx context.Context, method, noun, jobID string, err error) error {
 	var notCompleted *JobNotCompletedError
+	var unknown *UnknownControlError
+	var ambiguous *AmbiguousControlError
 	switch {
 	case errors.Is(err, ErrJobNotFound):
 		return connect.NewError(connect.CodeNotFound, fmt.Errorf(
 			`job %q not found for this tenant. Check the job ID; "crosscodex run status <job-id>" shows a job you submitted`, jobID))
 	case errors.Is(err, ErrInvalidPageToken):
 		return connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.As(err, &unknown):
+		return connect.NewError(connect.CodeNotFound, fmt.Errorf(
+			`job %q has no control %q in its source or target catalog. Pass a control ID as "crosscodex results export %s" lists it (<catalog-id>/<identifier>), or the identifier alone; upper and lower case differ`,
+			unknown.JobID, unknown.ControlID, unknown.JobID))
+	case errors.As(err, &ambiguous):
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+			"control %q is in both the source and the target catalog of the job. Pass the full ID of the one you mean: %s",
+			ambiguous.ControlID, strings.Join(ambiguous.Matches, ", ")))
 	case errors.As(err, &notCompleted):
 		return connect.NewError(connect.CodeFailedPrecondition, notCompletedMessage(noun, notCompleted))
 	default:

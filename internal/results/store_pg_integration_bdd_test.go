@@ -106,6 +106,15 @@ func (e storeEnv) seedCatalog(tenantID, name, version string) string {
 	return id
 }
 
+// seedControl inserts a control of catalogID and returns its control ID, which
+// the import builds as <catalog-id>/<identifier>.
+func (e storeEnv) seedControl(tenantID, catalogID, identifier string) string {
+	id := catalogID + "/" + identifier
+	Expect(e.su.Exec(context.Background(), `INSERT INTO controls (tenant_id, control_id, catalog_id, identifier)
+		VALUES ($1, $2, $3, $4)`, tenantID, id, catalogID, identifier)).To(Succeed())
+	return id
+}
+
 // seedVote inserts a vote_summaries row with the contribution the pipeline
 // writes for consensus: "requires" rows come from the requires analyzer,
 // every other consensus from the relationship analyzer.
@@ -189,6 +198,116 @@ var _ = Describe("PGStore", func() {
 	filter := func(tenantID, jobID string, stage results.Stage) results.Filter {
 		return results.Filter{TenantID: tenantID, JobID: jobID, Stage: stage, RelationshipTypes: allTypes, PageSize: 100}
 	}
+
+	Describe("control filter of a job", func() {
+		var job, srcCat, tgtCat string
+
+		BeforeEach(func() {
+			srcCat = env.seedCatalog(env.tenantA, "Source", "1")
+			tgtCat = env.seedCatalog(env.tenantA, "Target", "1")
+			job = env.seedJobWithConfig(env.tenantA, "completed", fmt.Sprintf(`{"catalog_id":%q,"target_catalog_id":%q}`, srcCat, tgtCat))
+			for _, id := range []string{"s-1", "s-2", "shared"} {
+				env.seedControl(env.tenantA, srcCat, id)
+			}
+			for _, id := range []string{"t-1", "shared"} {
+				env.seedControl(env.tenantA, tgtCat, id)
+			}
+			for _, src := range []string{"s-1", "gone", "shared"} {
+				env.seedVote(env.tenantA, job, srcCat+"/"+src, tgtCat+"/t-1", "EQUIVALENT", 0.9, 0.8)
+				env.seedCandidate(env.tenantA, job, srcCat+"/"+src, tgtCat+"/t-1", 80, `[]`)
+			}
+			env.seedAnalysis(env.tenantA, job, fmt.Sprintf(
+				`[{"source_id":%q,"target_id":%q,"relationship_type":"EQUIVALENT","confidence":0.9}]`, srcCat+"/s-1", tgtCat+"/t-1"))
+		})
+
+		// list runs one of the three reads --control reaches and returns the
+		// source IDs of its rows.
+		list := func(read, control string) ([]string, error) {
+			sources := []string{}
+			if read == "candidates" {
+				page, err := env.store.ListCandidates(env.ctxA, results.CandidateFilter{
+					TenantID: env.tenantA, JobID: job, ControlID: control, PageSize: 100})
+				for _, c := range page.Candidates {
+					sources = append(sources, c.SourceID)
+				}
+				return sources, err
+			}
+			stage := results.StageSynthesized
+			if read == "analyzer" {
+				stage = results.StageAnalyzer
+			}
+			f := filter(env.tenantA, job, stage)
+			f.ControlID = control
+			page, err := env.store.ListMappings(env.ctxA, f)
+			for _, m := range page.Mappings {
+				sources = append(sources, m.SourceID)
+			}
+			return sources, err
+		}
+
+		DescribeTable("resolves the ID or refuses it, for every read",
+			func(read string) {
+				for _, id := range []string{"s-1", srcCat + "/s-1"} {
+					got, err := list(read, id)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(got).To(Equal([]string{srcCat + "/s-1"}), "control %s", id)
+				}
+
+				got, err := list(read, "s-2")
+				Expect(err).NotTo(HaveOccurred(), "a control without rows is a result, not an error")
+				Expect(got).To(BeEmpty())
+
+				for _, id := range []string{"totally-bogus", srcCat + "/totally-bogus", "S-1"} {
+					_, err = list(read, id)
+					var unknown *results.UnknownControlError
+					Expect(errors.As(err, &unknown)).To(BeTrue(), "control %s: %v", id, err)
+					Expect(unknown).To(Equal(&results.UnknownControlError{JobID: job, ControlID: id}))
+				}
+
+				_, err = list(read, "shared")
+				var ambiguous *results.AmbiguousControlError
+				Expect(errors.As(err, &ambiguous)).To(BeTrue(), "%v", err)
+				Expect(ambiguous.ControlID).To(Equal("shared"))
+				Expect(ambiguous.Matches).To(ConsistOf(srcCat+"/shared", tgtCat+"/shared"))
+			},
+			Entry("synthesized mappings", "synthesized"),
+			Entry("analyzer mappings", "analyzer"),
+			Entry("candidates", "candidates"),
+		)
+
+		It("still lists a control the job judged that has since left the catalog", func() {
+			got, err := list("synthesized", srcCat+"/gone")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal([]string{srcCat + "/gone"}))
+
+			f := filter(env.tenantA, job, results.StageSynthesized)
+			f.ControlID, f.MinConfidence = srcCat+"/gone", 0.99
+			page, err := env.store.ListMappings(env.ctxA, f)
+			Expect(err).NotTo(HaveOccurred(), "the other filters emptied the page, not the control ID")
+			Expect(page.Mappings).To(BeEmpty())
+		})
+
+		It("does not say that a control exists in a catalog outside the job", func() {
+			other := env.seedCatalog(env.tenantA, "Other", "1")
+			full := env.seedControl(env.tenantA, other, "o-1")
+			for _, id := range []string{"o-1", full} {
+				_, err := list("synthesized", id)
+				Expect(err).To(MatchError(&results.UnknownControlError{JobID: job, ControlID: id}))
+			}
+		})
+
+		It("does not say that another tenant's control exists", func() {
+			foreign := env.seedCatalog(env.tenantB, "Foreign", "1")
+			full := env.seedControl(env.tenantB, foreign, "f-1")
+			crossed := env.seedJobWithConfig(env.tenantA, "completed", fmt.Sprintf(`{"catalog_id":%q}`, foreign))
+			for _, id := range []string{"f-1", full} {
+				f := filter(env.tenantA, crossed, results.StageSynthesized)
+				f.ControlID = id
+				_, err := env.store.ListMappings(env.ctxA, f)
+				Expect(err).To(MatchError(&results.UnknownControlError{JobID: crossed, ControlID: id}))
+			}
+		})
+	})
 
 	Describe("synthesized stage", func() {
 		var job string

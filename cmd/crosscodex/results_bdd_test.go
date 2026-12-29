@@ -710,16 +710,14 @@ var _ = Describe("Results mappings via ListJobMappings", func() {
 				RelationshipType: pb.RelationshipType_RELATIONSHIP_TYPE_EQUIVALENT, Confidence: 0.9}
 		}
 
-		It("shows only the named mapping when the control lookup finds nothing", func() {
+		It("shows only the named mapping, without sending the mapping ID as a control ID", func() {
 			fake.pages = []*pb.ListJobMappingsResponse{
-				mappingsPage(""),
 				mappingsPage("", mapping("other", pb.RelationshipType_RELATIONSHIP_TYPE_EQUIVALENT), wanted()),
 			}
 			stdout, _, err := execute(newCmd(), "debug", "job-1", mappingID)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(fake.calls).To(HaveLen(2))
-			Expect(fake.calls[0].GetControlId()).To(Equal(mappingID))
-			Expect(fake.calls[1].GetControlId()).To(BeEmpty())
+			Expect(fake.calls).To(HaveLen(1))
+			Expect(fake.calls[0].GetControlId()).To(BeEmpty())
 			Expect(stdout).To(And(
 				ContainSubstring("Found 1 mapping(s)"),
 				ContainSubstring("Mapping: AC-1 -> t-1 (RELATIONSHIP_TYPE_EQUIVALENT)"),
@@ -745,8 +743,8 @@ var _ = Describe("Results mappings via ListJobMappings", func() {
 					ContainSubstring("crosscodex results export job-1"),
 				))
 			},
-			Entry("a control ID", "nope", mappingsPage("")),
-			Entry("a mapping ID of another pair", mappingID, mappingsPage(""),
+			Entry("a control without mappings", "s-2", mappingsPage("")),
+			Entry("a mapping ID of another pair", mappingID,
 				mappingsPage("", mapping("other", pb.RelationshipType_RELATIONSHIP_TYPE_EQUIVALENT))),
 		)
 	})

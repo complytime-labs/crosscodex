@@ -356,6 +356,22 @@ var _ = Describe("Service.ListMappings", func() {
 			Expect(err.Error()).To(ContainSubstring("crosscodex run status"))
 		})
 
+		It("maps a control ID that is in neither catalog to NotFound, saying which ID to pass", func() {
+			reader.err = &results.UnknownControlError{JobID: "job-1", ControlID: "s-9"}
+			_, err := call(context.Background(), validRequest())
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+			Expect(err.Error()).To(ContainSubstring(`job "job-1" has no control "s-9"`))
+			Expect(err.Error()).To(ContainSubstring("crosscodex results export job-1"))
+		})
+
+		It("maps a control ID both catalogs have to InvalidArgument, listing the full IDs", func() {
+			reader.err = &results.AmbiguousControlError{ControlID: "ac-1", Matches: []string{"cat-a/ac-1", "cat-b/ac-1"}}
+			_, err := call(context.Background(), validRequest())
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+			Expect(err.Error()).To(ContainSubstring(`"ac-1"`))
+			Expect(err.Error()).To(ContainSubstring("cat-a/ac-1, cat-b/ac-1"))
+		})
+
 		It("maps an invalid page token to InvalidArgument and keeps the actionable message", func() {
 			reader.err = fmt.Errorf("decode cursor: %w: malformed; pass the next_page_token from the previous response unchanged", results.ErrInvalidPageToken)
 			_, err := call(context.Background(), validRequest())
