@@ -1,0 +1,39 @@
+pkg/retention/collector_bdd_test.go
+  s_a164c3468b64fd::t_d6c390bb31ec9d 222-223
+  s_a164c3468b64fd::t_a6da9d705020e0 5-6,24-29,31-34,194-221,224-271
+pkg/retention/hold.go
+  s_a164c3468b64fd::t_8f6e0f741fb7fa 8,36-38,70,79
+pkg/retention/collector.go
+  s_a164c3468b64fd::t_8f6e0f741fb7fa 6-7,11,13,92-93,98-99,103-105,147-152,159-187,212-219,236,244-250
+pkg/retention/candidate.go
+  s_a164c3468b64fd::t_8f6e0f741fb7fa 39-46
+pkg/retention/engine_integration_bdd_test.go
+  s_a164c3468b64fd::t_d6c390bb31ec9d 848
+  s_a164c3468b64fd::t_d9119a75c52885 831-847,849-877
+api/proto/crosscodex/v1/admin.proto
+  s_a164c3468b64fd::t_36a40154abd3d5 287-290
+cmd/crosscodex/admin.go
+  s_a164c3468b64fd::t_26bb439582fe50 194
+docs/dev/retention.md
+  s_a164c3468b64fd::t_3ccdd69aa81c40 33-38,40-42
+docs/retention-and-legal-holds.md
+  s_a164c3468b64fd::t_2239555e8589b5 59-67
+pkg/retention/hold_bdd_test.go
+  s_a164c3468b64fd::t_72401588e8958f 102-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "bf037fbb8e27bf16a943b61183fb89d6f77f6ed0",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "unknown"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
