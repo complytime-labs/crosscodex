@@ -47,6 +47,8 @@ CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/   # the trailing slash is requi
 TAG=v0.0.1
 ```
 
+Check out the same release first (`git checkout v0.0.1`). The compose files and `deploy/config.yaml` come from the checkout and the images from `TAG`, so a newer checkout can give an older daemon settings it does not know. To try a release without an LLM provider, see [Try a release offline](#try-a-release-offline).
+
 Nothing is built: compose pulls `<prefix>crosscodexd:<TAG>`, `crosscodex-db` and `crosscodex-litellm-tls`. Releases publish only version tags, and there is no `:latest`, so a prefix with `TAG` unset or `latest` is refused with a message saying so, as is a prefix that is not a lowercase registry path ending in `/`. With the prefix empty (the default) the local build described below applies. Every release image carries a provenance attestation you can verify; see [Verify a release](../README.md#verify-a-release). `crosscodex-db` is published for `linux/amd64` only; the other images also have `linux/arm64`.
 
 ### Database roles
@@ -343,6 +345,22 @@ When the gateway is healthy, the task builds the CLI into `.local/crosscodex/bin
 `.local/crosscodex/pki` also holds the stack's CA private key, which can mint client certificates the stack accepts as `admin` or, with OU `reviewer`, as `reviewer`; it is gitignored, keep it to yourself. Put nothing else in it: the next `task deploy:local` refuses to run while it holds a file the generator does not manage, and names the file (see [Generate TLS certificates](#2-generate-tls-certificates)). A PKI that fails verification is replaced only with `task deploy:local REPLACE_PKI=1`. CPU-only inference on the baked model is slow: expect an analysis of a small catalog to take minutes.
 
 `deploy:local` also gives the daemon two things the production stack does not get by default: `compose.local.yaml` mounts `local.config.yaml` as a `conf.d` drop-in, which maps client certificates with O `CrossCodex` and OU `reviewer` to the `reviewer` role, and the `tenant_admin` DSN is set, with a password generated once into `.local/crosscodex/role-passwords.env` (mode 0600) unless you set `CROSSCODEX_DATABASE_TENANT_ADMIN_DSN` yourself in `deploy/.env` or the environment.
+
+#### Try a release offline
+
+`deploy:local` builds the images from the checkout unless `deploy/.env` names a release. To try the published images, check out the release and set the same two values as for [`deploy:up`](#run-a-published-release):
+
+```bash
+git checkout v0.0.1
+# in deploy/.env:
+#   CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/
+#   TAG=v0.0.1
+task deploy:local
+```
+
+`crosscodexd`, `crosscodex-db` and `crosscodex-litellm-tls` are then pulled. The offline model image is not published, so it is still built here, and Go is still needed for the certificates and the CLI. `crosscodex-db` is `linux/amd64` only.
+
+Either CLI works with the stack. `.local/crosscodex/bin/crosscodex` is built from the checkout, so with the release checked out it is the release's code, though `crosscodex version` calls it `dev`. To use the binary you downloaded, put its path in place of `.local/crosscodex/bin/crosscodex` in the command above and keep the same flags.
 
 #### A reviewer identity
 

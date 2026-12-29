@@ -137,13 +137,15 @@ install -m 0755 crosscodexd-linux-amd64 ~/.local/bin/crosscodexd
 
 Check the download against `checksums.txt` (`sha256sum --check --ignore-missing checksums.txt`) and, with the [GitHub CLI](https://cli.github.com/), [verify its provenance](#verify-a-release). A tagged release also publishes the container images the production stack runs ([Run a published release](deploy/README.md#run-a-published-release)).
 
-To build from a checkout instead:
+Step 2 also needs a checkout, for the compose files and tasks that run the stack. Check out the release you downloaded, so the configuration matches it; `main` may already have moved on:
 
 ```sh
 git clone https://github.com/complytime-labs/crosscodex.git
 cd crosscodex
-task build
+git checkout v0.0.1
 ```
+
+To build the binaries from the checkout instead of downloading them, run `task build` there.
 
 `task build` writes `bin/crosscodex` and `bin/crosscodexd`. Put them on your `PATH`, either for this shell or permanently:
 
@@ -166,7 +168,7 @@ gh attestation verify oci://ghcr.io/complytime-labs/crosscodexd:v0.0.1 --repo co
 
 `--repo` is required (or `--owner`): it is the identity the attestation must name. The command fails if the file or image does not match an attestation from that repository. The images (`crosscodexd`, `crosscodex-cli`, `crosscodex-db`, `crosscodex-litellm-tls`) also carry an SPDX SBOM and BuildKit's own provenance, attached to the image index; read them with a BuildKit-aware tool such as `docker buildx imagetools inspect`. `crosscodex-db` is published for `linux/amd64` only; the other images also have `linux/arm64`. There is no `:latest` tag: name the release.
 
-The local stack in step 2 builds its own copy of the CLI, which matches the stack exactly, and steps 3 to 9 use that copy. You need `bin/` for embedded mode, for `crosscodexd migrate` and `crosscodexd admin`, and to run the CLI outside the checkout.
+The local stack in step 2 builds its own copy of the CLI from the checkout, and steps 3 to 9 use that copy. You need `bin/` for embedded mode, for `crosscodexd migrate` and `crosscodexd admin`, and to run the CLI outside the checkout.
 
 ### 2. Start the local stack
 
@@ -178,7 +180,9 @@ openssl rand -hex 24   # run three times; set POSTGRES_PASSWORD, APP_USER_PASSWO
 task deploy:local
 ```
 
-The other values in `deploy/.env.example` can stay as they are for the local stack. The first run builds several images and takes a while. The task ends by building the CLI into `.local/crosscodex/bin/crosscodex` and printing how to call it with the stack's client certificate.
+The other values in `deploy/.env.example` can stay as they are for the local stack. To run the release's published images instead of building them from the checkout, also uncomment `CROSSCODEX_IMAGE_PREFIX` and `TAG` before `task deploy:local` ([Try a release offline](deploy/README.md#try-a-release-offline)).
+
+The first run builds several images (with the published ones, only the offline model's) and takes a while. The task ends by building the CLI into `.local/crosscodex/bin/crosscodex` and printing how to call it with the stack's client certificate.
 
 The stack listens on port `50251` with mutual TLS. Define a shell function so the commands that follow can be typed as `crosscodex ...`; it adds the endpoint and certificate flags to every call. Run this from the repository root:
 
