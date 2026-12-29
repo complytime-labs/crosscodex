@@ -1,0 +1,40 @@
+internal/rpcserver/rpcserver.go
+  s_a164c3468b64fd::t_7affee64f2077f 15,101-109,121-125
+internal/gateway/server.go
+  s_a164c3468b64fd::t_7affee64f2077f 76-85,88,93,99,103,105,115
+internal/rpcserver/rpcserver_bdd_test.go
+  s_a164c3468b64fd::t_7c505f90bf2d7e 10,87-88,90-95
+  s_a164c3468b64fd::t_f4656d92a865cc 89,96
+internal/gateway/document.go
+  s_a164c3468b64fd::t_7affee64f2077f 41-44
+internal/gateway/export_test.go
+  s_a164c3468b64fd::t_9d93a9363e60c6 34-40
+internal/rpcserver/export_test.go
+  s_a164c3468b64fd::t_7c505f90bf2d7e 1-8
+internal/gateway/service.go
+  s_a164c3468b64fd::t_7affee64f2077f 77
+internal/gateway/request_limits.go
+  s_a164c3468b64fd::t_9d93a9363e60c6 1-63
+internal/gateway/request_limits_bdd_test.go
+  s_a164c3468b64fd::t_9d93a9363e60c6 3-35,37-208
+  s_a164c3468b64fd::t_d48554d3c73220 1-2
+  s_a164c3468b64fd::t_0e4d2236b6126e 36
+README.md
+  s_a164c3468b64fd::t_a8aa4283d807d6 761-764
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "95592301a884d8dbe926238416181e50769f0873",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
