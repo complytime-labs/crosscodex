@@ -1,0 +1,31 @@
+pkg/authn/x509.go
+  s_a164c3468b64fd::t_fc67e81e97efaa 94-95,117-122
+  s_a164c3468b64fd::t_0f89e9e7f7db06 123
+internal/gateway/tenant_status_bdd_test.go
+  s_a164c3468b64fd::t_fc67e81e97efaa 9-10,13,214-254
+  s_a164c3468b64fd::t_3198aefbb450ac 255
+pkg/authn/authn_bdd_test.go
+  s_a164c3468b64fd::t_fc67e81e97efaa 820-847
+internal/gateway/auth_interceptor.go
+  s_a164c3468b64fd::t_fc67e81e97efaa 74,157
+README.md
+  s_a164c3468b64fd::t_0eb563c04e6dca 1279
+docs/dev/service-runtime.md
+  s_a164c3468b64fd::t_6b2900b2bbdae7 195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e286cd793321d23092ed41fb53880ab449ca41c3",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
