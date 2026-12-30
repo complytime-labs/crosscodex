@@ -1,0 +1,34 @@
+docs/dev/releasing.md
+  s_a164c3468b64fd::t_f9b712de0f294d 24
+deploy/.env.example
+  s_a164c3468b64fd::t_a7f3a1e5466eb3 39
+deploy/compose.yaml
+  s_a164c3468b64fd::t_f9b712de0f294d 35
+test/tooling/deploy-images.venom.yml
+  s_a164c3468b64fd::t_9e27732fc2930d 51
+deploy/README.md
+  s_a164c3468b64fd::t_f9b712de0f294d 33,47,50,354,357
+README.md
+  s_a164c3468b64fd::t_7d7df82e434809 596-597
+  s_a164c3468b64fd::t_f9b712de0f294d 84,145,166,591,599,615,698
+  s_a164c3468b64fd::t_fe26a48f76b665 32,594-595,598,704
+  s_a164c3468b64fd::t_60d160319c4bbf 593
+.taskfiles/deploy.yml
+  s_a164c3468b64fd::t_f9b712de0f294d 29,33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e056228f3a1d6224d32cf7113291ec1defb38bb4",
+  "prompts": {},
+  "sessions": {
+    "s_a164c3468b64fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4218304a-b0bc-4cf1-bc65-c7d297e9b616",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "LLM (riotbox) <llm@riotbox>"
+    }
+  }
+}
