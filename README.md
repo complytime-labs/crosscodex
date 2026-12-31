@@ -758,6 +758,10 @@ llm:
   model_revisions:                      # alias → revision label, part of every result-cache key (global-only); change it to force cache misses. Required to cache an alias the gateway names only by itself, with no deployment ID
     default: "2026-11-01"
 
+# Gateway request size (roles gateway and all)
+server:
+  max_upload_size: 134217728  # bytes, default 128 MiB: the largest document one upload may carry. A larger one, or a larger request of any kind, is refused with ResourceExhausted
+
 # Storage (crosscodexd only: embedded mode always stores objects under its data directory)
 storage:
   objects:

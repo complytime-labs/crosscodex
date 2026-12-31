@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	. "github.com/onsi/ginkgo/v2"
@@ -81,5 +82,15 @@ var _ = Describe("Listen and Server", func() {
 	It("reports an empty Addr before Start", func() {
 		srv := rpcserver.New(nil, nil, http.NotFoundHandler(), discardLogger())
 		Expect(srv.Addr()).To(Equal(""))
+	})
+})
+
+var _ = Describe("Server connection timeouts", func() {
+	// The limits are too long to wait for in a unit spec, so this reads them.
+	It("bounds the TLS handshake, the request headers and idle connections", func() {
+		header, idle := rpcserver.ExportTimeouts(rpcserver.New(nil, nil, http.NotFoundHandler(), discardLogger()))
+		Expect(header).To(BeNumerically(">", 0))
+		Expect(header).To(BeNumerically("<=", 30*time.Second))
+		Expect(idle).To(BeNumerically(">", header))
 	})
 })

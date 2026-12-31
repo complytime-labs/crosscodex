@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -97,6 +98,15 @@ func Listen(ctx context.Context, addr string, tlsCfg config.TLSConfig, target st
 	return lis, resolved, nil
 }
 
+// Without these a client that connects and stalls holds its connection
+// forever, and it needs no certificate to do so. net/http also applies
+// readHeaderTimeout to the TLS handshake. There is no limit on a whole
+// request: a large upload or a long-running RPC may take any time.
+const (
+	readHeaderTimeout = 10 * time.Second
+	idleTimeout       = 2 * time.Minute
+)
+
 // Server is a minimal HTTP(S) server wrapper shared by every crosscodexd
 // role that mounts a Connect handler on its own listener.
 type Server struct {
@@ -108,7 +118,11 @@ type Server struct {
 // New wraps listener and handler into a Server. A nil tlsConfig serves
 // plaintext HTTP/1.1 and unencrypted h2c; a non-nil tlsConfig serves TLS.
 func New(listener net.Listener, tlsConfig *tls.Config, handler http.Handler, logger *slog.Logger) *Server {
-	httpSrv := &http.Server{Handler: handler}
+	httpSrv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+	}
 	if tlsConfig != nil {
 		httpSrv.TLSConfig = tlsConfig
 	} else {

@@ -38,6 +38,10 @@ func (s *Service) SubmitDocument(ctx context.Context, req *connect.Request[pb.Su
 	}
 	switch src := req.Msg.Source.(type) {
 	case *pb.SubmitDocumentRequest_Content:
+		if len(src.Content) > s.maxUploadSize {
+			s.recordMetrics(ctx, "SubmitDocument", start, connect.CodeResourceExhausted)
+			return nil, connect.NewError(connect.CodeResourceExhausted, fmt.Errorf("upload exceeds maximum size of %d bytes", s.maxUploadSize))
+		}
 		convertReq.Source = &pb.ConvertDocumentRequest_Content{Content: src.Content}
 	case *pb.SubmitDocumentRequest_SourceUri:
 		convertReq.Source = &pb.ConvertDocumentRequest_SourceUri{SourceUri: src.SourceUri}
