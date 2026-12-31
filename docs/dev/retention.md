@@ -30,10 +30,16 @@ context default-denies.
    and `NewCatalogCollector` reads catalogs, both from relational tables inside a
    tenant transaction; `NewObjectCollector` lists objects under a class prefix in
    the primary object store (attestations). A candidate is emitted only if
-   `Policy.Expired(class, tenant, createdAt, now)` is true.
+   `Policy.Expired(class, tenant, createdAt, now)` is true. The last two also
+   record which jobs a candidate belongs to (`Candidate.JobIDs`): the job in an
+   attestation's key, or every job whose stored config names the catalog. An
+   object that names no job, such as `attestation/ingest/...`, is marked
+   `UnknownJob`. The catalog collector drops the user from its context, because
+   the `jobs` policy would hide other users' jobs and so the holds on them.
 3. **HoldChecker** — drop any candidate covered by an active hold
-   (`Hold.Covers`). Held candidates are counted in `Report.Held` and never
-   archived or purged.
+   (`Hold.Covers`). A hold on a job covers the job, any candidate that lists it
+   in `JobIDs`, and every `UnknownJob` candidate (fail closed). Held candidates
+   are counted in `Report.Held` and never archived or purged.
 4. **Archiver** — copy the candidate to the archive store, then read it back and
    compare content hashes (see Archive-Verify Guarantee). On any archive error
    the engine appends to `Report.Errors`, **skips the purge for that candidate**,

@@ -191,7 +191,7 @@ func newAdminHoldCreateCmd(state *cliState) *cobra.Command {
 	}
 
 	cmd.Flags().String("name", "", "Unique hold name (required)")
-	cmd.Flags().String("job", "", "Restrict the hold to a single job ID")
+	cmd.Flags().String("job", "", "Restrict the hold to one job: its results, attestations and the catalogs it used")
 	cmd.Flags().String("tenant-scope", "", "Advisory scope tenant ID; the server forces this to the caller's tenant")
 	cmd.Flags().String("created-before", "", "Only hold data created before this RFC3339 timestamp")
 	cmd.Flags().String("expires-at", "", "Automatically release the hold at this RFC3339 timestamp")

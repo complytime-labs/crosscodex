@@ -56,6 +56,15 @@ crosscodex admin hold list --tenant acme
 crosscodex admin hold release --tenant acme --name "litigation-2026-014"
 ```
 
+A hold with `--job` covers everything that job depends on:
+
+- its results;
+- its attestations;
+- every catalog it used, as source or target;
+- the signed import records of all the tenant's catalogs. They are filed by document, not by job, so a hold on any job keeps them all.
+
+A job whose stored configuration cannot be read counts as using every catalog. `--created-before` narrows each of these by its own age, so a catalog imported after the cutoff is not covered.
+
 Hold names are unique among a tenant's active holds: creating a second active hold with a name the tenant already uses fails with `AlreadyExists`. Another tenant's holds never conflict and are never revealed: two tenants may each hold the same name. Releasing touches only your tenant's hold; a name with no active hold of your tenant (never created, already released, another tenant's, or only a global hold's) fails with `NotFound` and `nothing was released`, so a script never mistakes a no-op for a release. `--tenant` is required on every admin command because the server requires admin requests to name their tenant; pass the tenant your client certificate authenticates.
 
 ## Configuration Reference
