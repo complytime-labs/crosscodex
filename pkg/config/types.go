@@ -233,6 +233,11 @@ type X509MatchConfig struct {
 //     to run as an owner, superuser or BYPASSRLS role
 //     (pkg/db.CheckRestrictedRole). Global-only. Empty makes
 //     `crosscodexd migrate` refuse.
+//
+// SSLMode is PostgreSQL's sslmode for all of them and for backup.dsn. Load
+// adds it to each DSN that names no sslmode, so code that connects needs only
+// the DSN, and refuses a DSN that names a weaker one. The default, prefer,
+// guarantees nothing and changes no DSN. Global-only.
 type DatabaseConfig struct {
 	DSN            string   `yaml:"dsn" json:"dsn"`
 	MigrationDSN   string   `yaml:"migration_dsn" json:"migration_dsn"`

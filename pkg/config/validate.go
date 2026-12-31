@@ -49,6 +49,7 @@ func validate(cfg *Config, tracker *sourceTracker) error {
 	err := errors.Join(
 		validateCLI(&cfg.CLI, tracker),
 		validateTLS(&cfg.TLS, tracker),
+		validateDatabase(cfg, tracker),
 		validateStorage(&cfg.Storage, tracker),
 		validateLogging(&cfg.Logging, tracker),
 		validateLLM(&cfg.LLM, tracker),

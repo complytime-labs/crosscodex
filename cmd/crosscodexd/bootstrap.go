@@ -689,7 +689,7 @@ func buildRetentionWiring(ctx context.Context, cfg *config.Config, shared *share
 		}
 		dbTracer, dbMeter := telemetry.Instrumentation("pkg/db")
 		pool, err := dbpkg.NewPool(dbpkg.NewPoolConfigFrom(
-			cfg.Database.PurgeDSN, cfg.Database.GraphDSN, cfg.Database.MaxConns, cfg.Database.SSLMode, cfg.Database.Extensions,
+			cfg.Database.PurgeDSN, cfg.Database.GraphDSN, cfg.Database.MaxConns, cfg.Database.Extensions,
 		), dbpkg.WithTelemetry(dbTracer, dbMeter))
 		if err != nil {
 			return retentionWiring{}, fmt.Errorf("connect purge_user pool: %w", err)

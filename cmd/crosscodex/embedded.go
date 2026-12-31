@@ -618,7 +618,6 @@ func buildEmbeddedService(ctx context.Context, cfg *config.Config, clientCertPat
 		cfg.Database.DSN,
 		cfg.Database.GraphDSN,
 		cfg.Database.MaxConns,
-		cfg.Database.SSLMode,
 		cfg.Database.Extensions,
 	)
 	dbTracer, dbMeter := telemetry.Instrumentation("pkg/db")
