@@ -59,9 +59,10 @@ touch "$PGDATA/recovery.signal"
 {
   echo "restore_command = 'wal-g wal-fetch %f %p'"
   echo "recovery_target_action = 'promote'"
-  if [ -n "$target" ]; then
-    echo "recovery_target_time = '$pg_target'"
-  fi
+  # Written even when empty (no target): the backup holds the settings of the
+  # database it was taken from, and if that was itself restored to a target
+  # time, recovery would silently stop there again. The last setting wins.
+  echo "recovery_target_time = '$pg_target'"
 } >> "$PGDATA/postgresql.auto.conf"
 chmod 0700 "$PGDATA"
 echo "crosscodex-db-restore: restored $name into $PGDATA; start the database to replay WAL${target:+ up to $target} and promote"
