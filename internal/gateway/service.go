@@ -74,7 +74,7 @@ func NewService(opts ...ServiceOption) *Service {
 		}
 	}
 
-	if s.maxUploadSize == 0 {
+	if s.maxUploadSize <= 0 {
 		s.maxUploadSize = 128 * 1024 * 1024 // 128MB default
 	}
 

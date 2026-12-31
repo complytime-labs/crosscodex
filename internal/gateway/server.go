@@ -73,24 +73,36 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 		interceptors = append([]connect.Interceptor{otelInterceptor}, interceptors...)
 	}
 
+	// Connect reads and decodes a whole unary request before it runs any
+	// interceptor, so its size is limited here and callers with no client
+	// certificate are refused by gateRPC, before the body is read.
+	readLimits := connect.WithConditionalHandlerOptions(func(spec connect.Spec) []connect.HandlerOption {
+		if isHealthProc(spec.Procedure) {
+			return []connect.HandlerOption{connect.WithReadMaxBytes(maxHealthRequestBytes)}
+		}
+		return []connect.HandlerOption{connect.WithReadMaxBytes(cfg.Service.maxMessageBytes())}
+	})
+
 	path, handler := crosscodexv1connect.NewGatewayServiceHandler(
 		cfg.Service,
+		readLimits,
 		connect.WithInterceptors(interceptors...),
 	)
 
 	mux := http.NewServeMux()
-	mux.Handle(path, handler)
+	mux.Handle(path, cfg.Service.gateRPC(healthBodyTimeout, handler))
 	if cfg.Admin != nil {
 		// internal/admin returns raw store errors, so the mount applies the
 		// gateway's error policy; the second option chains it innermost.
 		adminPath, adminHandler := crosscodexv1connect.NewAdminServiceHandler(
 			cfg.Admin,
+			readLimits,
 			connect.WithInterceptors(interceptors...),
 			connect.WithInterceptors(publicErrorInterceptor{service: cfg.Service}),
 		)
-		mux.Handle(adminPath, adminHandler)
+		mux.Handle(adminPath, cfg.Service.gateRPC(healthBodyTimeout, adminHandler))
 	}
-	cleaningOpts := []connect.HandlerOption{connect.WithInterceptors(interceptors...)}
+	cleaningOpts := []connect.HandlerOption{readLimits, connect.WithInterceptors(interceptors...)}
 	cleaning := cfg.Cleaning
 	if cleaning == nil {
 		// The refusal is Unavailable, whose message publicError withholds,
@@ -100,7 +112,7 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 		cleaningOpts = append(cleaningOpts, connect.WithInterceptors(publicErrorInterceptor{service: cfg.Service}))
 	}
 	cleaningPath, cleaningHandler := crosscodexv1connect.NewEdgeCleaningServiceHandler(cleaning, cleaningOpts...)
-	mux.Handle(cleaningPath, cleaningHandler)
+	mux.Handle(cleaningPath, cfg.Service.gateRPC(healthBodyTimeout, cleaningHandler))
 	mux.HandleFunc("GET /api/version", versionHandler)
 	mux.HandleFunc("GET /healthz", healthzHandler(cfg.Service))
 

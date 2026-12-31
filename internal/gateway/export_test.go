@@ -31,3 +31,10 @@ func ExportAuthInterceptor(s *Service, ts TenantStatusChecker) connect.Intercept
 func ExportContextWithTLSState(ctx context.Context, state *tls.ConnectionState) context.Context {
 	return authn.WithTLSState(ctx, state)
 }
+
+// ExportMaxMessageBytes is the request message limit NewServer sets for s.
+var ExportMaxMessageBytes = (*Service).maxMessageBytes
+
+// ExportGateRPC wraps an RPC handler the way NewServer does, with a chosen
+// deadline for reading a Health request.
+var ExportGateRPC = (*Service).gateRPC
