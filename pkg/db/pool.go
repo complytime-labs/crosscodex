@@ -241,12 +241,13 @@ func (p *pgPool) startSpan(ctx context.Context, name string) (context.Context, t
 	return trace.SpanFromContext(ctx).TracerProvider().Tracer("db").Start(ctx, name)
 }
 
-// kvPasswordRe matches the password field in a keyword=value DSN.
-// It handles both unquoted values (non-whitespace) and single-quoted values.
-var kvPasswordRe = regexp.MustCompile(`(?i)(password\s*=\s*)('[^']*'|\S+)`)
+// kvPasswordRe matches the password or sslpassword field in a keyword=value
+// DSN. It handles unquoted and single-quoted values, with backslash escapes.
+var kvPasswordRe = regexp.MustCompile(`(?i)(password\s*=\s*)('(?:[^'\\]|\\.)*'|(?:[^\s\\]|\\.)+)`)
 
-// redactDSN replaces the password in a DSN with "REDACTED" and returns the
-// sanitised string. It supports both URI-style DSNs
+// redactDSN replaces the password in a DSN, and the passphrase of its TLS key,
+// with "REDACTED" and returns the sanitised string. A URI can hold either as a
+// query parameter as well as in its userinfo. It supports both URI-style DSNs
 // (postgres://user:pass@host/db) and PostgreSQL keyword=value DSNs
 // (host=localhost password=secret dbname=mydb).
 //
@@ -267,6 +268,20 @@ func redactDSN(dsn string) string {
 		if _, hasPassword := u.User.Password(); hasPassword {
 			u.User = url.UserPassword(u.User.Username(), "REDACTED")
 		}
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "<unparseable-dsn>"
+	}
+	redacted := false
+	for key := range query {
+		if k := strings.ToLower(key); k == "password" || k == "sslpassword" {
+			query[key] = []string{"REDACTED"}
+			redacted = true
+		}
+	}
+	if redacted {
+		u.RawQuery = query.Encode()
 	}
 	return u.String()
 }

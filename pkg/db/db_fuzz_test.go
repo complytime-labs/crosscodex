@@ -7,6 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/complytime-labs/crosscodex/pkg/db"
 )
 
@@ -18,7 +20,9 @@ func FuzzRedactDSN(f *testing.F) {
 	f.Add("postgresql://nopassword@host/db")
 	f.Add("postgresql://user:p%40ssw0rd@host/db")
 	f.Add("host=localhost password=s3cret sslmode=require")
-	f.Add("postgresql://user:pass@host:5432/db?sslmode=require&password=leaked")
+	f.Add("postgresql://user:pass@host:5432/db?sslmode=require&password=leaked-pw")
+	f.Add(`host=localhost password='it\'s-a-secret' dbname=test`)
+	f.Add("postgresql://user@host/db?sslpassword=key-passphrase")
 
 	f.Fuzz(func(t *testing.T, dsn string) {
 		result := db.ExportRedactDSN(dsn)
@@ -27,8 +31,17 @@ func FuzzRedactDSN(f *testing.F) {
 		if dsn != "" && result == "" {
 			t.Fatalf("redactDSN returned empty for non-empty input %q", dsn)
 		}
-		// If input contained "password" followed by a value, output must contain REDACTED or be unparseable.
-		// When the DSN has no actual password value, neither REDACTED nor unparseable is required — that is acceptable.
+		// The driver takes the password from the URL userinfo, a query
+		// parameter or a keyword; whichever one it would use must be gone.
+		cfg, err := pgconn.ParseConfig(dsn)
+		if err != nil || len(cfg.Password) < 8 {
+			return // not a usable DSN, or a password too short to tell from other text
+		}
+		// A password that also appears elsewhere, such as in the host name,
+		// proves nothing.
+		if strings.Count(dsn, cfg.Password) == 1 && strings.Contains(result, cfg.Password) {
+			t.Fatalf("redactDSN leaked the password of %q: %q", dsn, result)
+		}
 	})
 }
 
