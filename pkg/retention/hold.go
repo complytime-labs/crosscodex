@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/complytime-labs/crosscodex/pkg/db"
@@ -32,8 +33,9 @@ type HoldScope struct {
 	// TenantID restricts the hold to candidates belonging to this tenant.
 	// An empty string matches candidates from any tenant.
 	TenantID string
-	// JobID restricts the hold to candidates whose ID equals this job ID.
-	// An empty string matches candidates with any ID.
+	// JobID restricts the hold to this job: its results, its attestations and
+	// the catalogs it used (see Hold.Covers). An empty string matches
+	// candidates of any job and of none.
 	JobID string
 }
 
@@ -65,6 +67,7 @@ func (h Hold) ActiveAt(now time.Time) bool {
 //   - CreatedBefore set: candidate matches only if c.CreatedAt.Before(*CreatedBefore)
 //   - TenantID set: must equal c.TenantID
 //   - JobID set: must equal c.ID (a job-results candidate's ID is its job id)
+//     or be one of c.JobIDs, unless c.UnknownJob
 func (h Hold) Covers(c Candidate) bool {
 	s := h.Scope
 	if s.CreatedBefore != nil && !c.CreatedAt.Before(*s.CreatedBefore) {
@@ -73,7 +76,7 @@ func (h Hold) Covers(c Candidate) bool {
 	if s.TenantID != "" && c.TenantID != s.TenantID {
 		return false
 	}
-	if s.JobID != "" && c.ID != s.JobID {
+	if s.JobID != "" && c.ID != s.JobID && !c.UnknownJob && !slices.Contains(c.JobIDs, s.JobID) {
 		return false
 	}
 	return true

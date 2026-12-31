@@ -99,3 +99,28 @@ var _ = Describe("HoldChecker.Held", func() {
 			retention.Candidate{TenantID: "t2", CreatedAt: before}, true),
 	)
 })
+
+var _ = Describe("Hold.Covers with a job scope", func() {
+	h := retention.Hold{Scope: retention.HoldScope{TenantID: "t1", JobID: "job-held"}}
+
+	DescribeTable("covers what belongs to the job",
+		func(c retention.Candidate) {
+			c.TenantID = "t1"
+			Expect(h.Covers(c)).To(BeTrue())
+		},
+		Entry("the job itself", retention.Candidate{ID: "job-held"}),
+		Entry("data of several jobs, one of them held", retention.Candidate{ID: "cat-1", JobIDs: []string{"job-other", "job-held"}}),
+		Entry("data whose job cannot be determined", retention.Candidate{ID: "attestation/ingest/doc-1", UnknownJob: true}),
+	)
+
+	DescribeTable("does not cover",
+		func(c retention.Candidate) {
+			Expect(h.Covers(c)).To(BeFalse())
+		},
+		Entry("another job", retention.Candidate{TenantID: "t1", ID: "job-other"}),
+		Entry("data of other jobs only", retention.Candidate{TenantID: "t1", ID: "cat-1", JobIDs: []string{"job-other", "job-held-2"}}),
+		Entry("data of no job", retention.Candidate{TenantID: "t1", ID: "cat-1"}),
+		Entry("another tenant's data of a job with the same ID", retention.Candidate{TenantID: "t2", ID: "cat-1", JobIDs: []string{"job-held"}}),
+		Entry("another tenant's data whose job cannot be determined", retention.Candidate{TenantID: "t2", ID: "x", UnknownJob: true}),
+	)
+})

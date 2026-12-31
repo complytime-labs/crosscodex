@@ -36,4 +36,12 @@ type Candidate struct {
 	// catalogCollector). Engine.Scan skips it exactly like a held candidate
 	// (counted in Held; not archived, purged or audited).
 	Protected bool
+	// JobIDs are the jobs the candidate belongs to besides ID itself: the job
+	// an attestation is stored under, or the jobs that used a catalog. A hold
+	// on any of them covers it.
+	JobIDs []string
+	// UnknownJob marks a candidate whose job its store cannot tell, such as
+	// the signed record of a catalog import, which is filed by document. A
+	// hold on any job of the tenant covers it (fail closed).
+	UnknownJob bool
 }

@@ -284,7 +284,10 @@ message RetentionReport {
 message HoldScope {
   optional google.protobuf.Timestamp created_before = 1;
   string tenant_id                                  = 2;
-  string job_id                                     = 3;
+  // Empty covers every job and catalog. Otherwise the hold covers this job's
+  // results and attestations, the catalogs it used, and the signed import
+  // records of all the tenant's catalogs, which are not filed by job.
+  string job_id = 3;
 }
 
 // Hold represents a legal hold that prevents data deletion.

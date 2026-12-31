@@ -828,6 +828,53 @@ var _ = Describe("Retention engine end-to-end", Ordered, func() {
 		Expect(integJobExists(tid, jobID)).To(BeTrue(), "held job must remain")
 	})
 
+	It("keeps the attestations and catalogs of a job under a job-scoped hold, and purges another job's", func() {
+		const tid = "ret-e2e-job-hold"
+		const heldJob, otherJob = "job-e2e-held", "job-e2e-free"
+		const heldCatalog, otherCatalog = "cat-e2e-held", "cat-e2e-free"
+		const holdName = "e2e-job-hold"
+		kit := newIntegKit(tid, nil)
+		ctx, err := tenant.WithTenant(context.Background(), tid)
+		Expect(err).NotTo(HaveOccurred())
+
+		integSeedCatalogAggregate(tid, otherCatalog)
+		DeferCleanup(func() { integPurgeCatalog(tid, otherCatalog) })
+		integSeedVersionChain(tid, "held-doc", heldCatalog, heldCatalog+"-next")
+		for job, catalogID := range map[string]string{heldJob: heldCatalog, otherJob: otherCatalog} {
+			tx, err := db.NewTenantPool(holdIntegPool).Begin(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tx.Exec(ctx,
+				`INSERT INTO jobs (job_id, tenant_id, status, created_by, config)
+				 VALUES ($1, $2, 'completed', 'retention-integ', jsonb_build_object('catalog_id', $3::text, 'target_catalog_id', $3::text))`,
+				job, tid, catalogID)).To(Succeed())
+			Expect(tx.Commit()).To(Succeed())
+			DeferCleanup(func() { integPurgeJob(tid, job) })
+		}
+		held := []string{"attestation/" + heldJob + "/bundle.json", "attestation/" + heldJob + "/links/synthesis.json", "attestation/ingest/documents/doc-1.json"}
+		free := "attestation/" + otherJob + "/bundle.json"
+		for _, key := range append([]string{free}, held...) {
+			Expect(kit.primary.Put(ctx, key, strings.NewReader("signed"))).To(Succeed())
+		}
+		holds := retention.NewPgHoldStore(db.NewTenantPool(holdIntegPool))
+		_, err = holds.Create(ctx, retention.Hold{Name: holdName, CreatedBy: "retention-integ", Scope: retention.HoldScope{TenantID: tid, JobID: heldJob}})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { integDeleteHold(tid, holdName) })
+
+		// The caller is a user who created neither job: the hold must not
+		// depend on which jobs that user may see.
+		rep, err := kit.engine.Scan(tenant.WithUser(ctx, "someone-else"), retention.ScanOptions{Now: integScanTime()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rep.Errors).To(BeEmpty())
+
+		Expect(integJobExists(tid, heldJob)).To(BeTrue())
+		Expect(integCatalogExists(tid, heldCatalog)).To(BeTrue(), "a catalog the held job used must stay")
+		for _, key := range held {
+			Expect(kit.primary.Exists(ctx, key)).To(BeTrue(), "%s must stay", key)
+		}
+		Expect(integCatalogExists(tid, otherCatalog)).To(BeFalse(), "a catalog no held job used is purged")
+		Expect(kit.primary.Exists(ctx, free)).To(BeFalse(), "another job's attestation is purged")
+	})
+
 	It("purges a job's cached results and archives its cache audit record with it", func() {
 		const tid = "ret-e2e-cache-job"
 		const jobID = "job-e2e-cache-1"
