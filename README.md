@@ -775,6 +775,7 @@ storage:
 database:
   dsn: "${DATABASE_DSN}"          # app_user, e.g. postgres://app_user:example-password@localhost:5432/crosscodex
   migration_dsn: "${MIGRATION_DSN}"  # schema owner, used only by `crosscodexd migrate`, e.g. postgres://owner:example-password@localhost:5432/crosscodex
+  ssl_mode: verify-full           # PostgreSQL sslmode for every database.*_dsn and backup.dsn that names none; a DSN that names a weaker one is refused. The default, prefer, connects without TLS when the server has none. A private CA goes in the DSN: ?sslrootcert=/path/to/ca.crt
   extensions: [age, vector]
 
 # TLS (Global Default)

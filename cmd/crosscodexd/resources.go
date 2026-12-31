@@ -136,7 +136,7 @@ func buildSharedResources(ctx context.Context, cfg *config.Config, need required
 	if need.db {
 		dbTracer, dbMeter := telemetry.Instrumentation("pkg/db")
 		appPool, err := dbpkg.NewPool(dbpkg.NewPoolConfigFrom(
-			cfg.Database.DSN, cfg.Database.GraphDSN, cfg.Database.MaxConns, cfg.Database.SSLMode, cfg.Database.Extensions,
+			cfg.Database.DSN, cfg.Database.GraphDSN, cfg.Database.MaxConns, cfg.Database.Extensions,
 		), dbpkg.WithTelemetry(dbTracer, dbMeter))
 		if err != nil {
 			return nil, fmt.Errorf("connect app_user pool: %w", err)

@@ -66,6 +66,7 @@ func (l *loader) Load(_ context.Context, opts ...Option) (*Config, error) {
 		return nil, fmt.Errorf("%w: %w", ErrLoadFailed, vErr)
 	}
 
+	applySSLMode(&cfg)
 	return &cfg, nil
 }
 

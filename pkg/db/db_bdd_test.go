@@ -76,14 +76,13 @@ var _ = Describe("Database Package", Ordered, func() {
 				cfg := db.NewPoolConfigFrom(
 					"postgres://localhost/test",       // DevSkim: ignore DS162092 - test fixture
 					"postgres://localhost/test_graph", // DevSkim: ignore DS162092 - test fixture
-					20, "require", []string{"age", "vector"},
+					20, []string{"age", "vector"},
 				)
 
 				By("verifying all fields are populated correctly")
 				Expect(cfg.DSN).To(Equal("postgres://localhost/test"))            // DevSkim: ignore DS162092 - test fixture
 				Expect(cfg.GraphDSN).To(Equal("postgres://localhost/test_graph")) // DevSkim: ignore DS162092 - test fixture
 				Expect(cfg.MaxOpenConns).To(Equal(20))
-				Expect(cfg.SSLMode).To(Equal("require"))
 				Expect(cfg.Extensions).To(HaveLen(2))
 				Expect(cfg.Extensions).To(ConsistOf("age", "vector"))
 			})
@@ -173,13 +172,12 @@ var _ = Describe("Database Package", Ordered, func() {
 				cfg := db.NewPoolConfigFrom(
 					"postgres://localhost/db1",       // DevSkim: ignore DS162092 - test fixture
 					"postgres://localhost/db1_graph", // DevSkim: ignore DS162092 - test fixture
-					50, "verify-full", []string{"pgcrypto"},
+					50, []string{"pgcrypto"},
 				)
 
 				Expect(cfg.DSN).To(Equal("postgres://localhost/db1"))            // DevSkim: ignore DS162092 - test fixture
 				Expect(cfg.GraphDSN).To(Equal("postgres://localhost/db1_graph")) // DevSkim: ignore DS162092 - test fixture
 				Expect(cfg.MaxOpenConns).To(Equal(50))
-				Expect(cfg.SSLMode).To(Equal("verify-full"))
 				Expect(cfg.Extensions).To(Equal([]string{"pgcrypto"}))
 			})
 
@@ -187,7 +185,7 @@ var _ = Describe("Database Package", Ordered, func() {
 				cfg := db.NewPoolConfigFrom(
 					"postgres://localhost/db2",       // DevSkim: ignore DS162092 - test fixture
 					"postgres://localhost/db2_graph", // DevSkim: ignore DS162092 - test fixture
-					5, "disable", nil,
+					5, nil,
 				)
 				Expect(cfg.Extensions).To(BeNil())
 			})
@@ -196,7 +194,7 @@ var _ = Describe("Database Package", Ordered, func() {
 				cfg := db.NewPoolConfigFrom(
 					"postgres://localhost/db3",       // DevSkim: ignore DS162092 - test fixture
 					"postgres://localhost/db3_graph", // DevSkim: ignore DS162092 - test fixture
-					5, "disable", []string{},
+					5, []string{},
 				)
 				Expect(cfg.Extensions).To(BeEmpty())
 			})
@@ -395,7 +393,6 @@ var _ = Describe("Database Package", Ordered, func() {
 				MaxOpenConns: 25,
 				MaxIdleConns: 10,
 				ConnMaxLife:  15 * time.Minute,
-				SSLMode:      "verify-ca",
 				Extensions:   []string{"age", "vector", "pgcrypto"},
 			}
 
@@ -404,7 +401,6 @@ var _ = Describe("Database Package", Ordered, func() {
 			Expect(cfg.MaxOpenConns).To(Equal(25))
 			Expect(cfg.MaxIdleConns).To(Equal(10))
 			Expect(cfg.ConnMaxLife).To(Equal(15 * time.Minute))
-			Expect(cfg.SSLMode).To(Equal("verify-ca"))
 			Expect(cfg.Extensions).To(HaveLen(3))
 		})
 

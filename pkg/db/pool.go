@@ -98,12 +98,11 @@ func NewPool(cfg PoolConfig, opts ...Option) (Pool, error) {
 	return p, nil
 }
 
-func NewPoolConfigFrom(dsn, graphDSN string, maxConns int, sslMode string, extensions []string) PoolConfig {
+func NewPoolConfigFrom(dsn, graphDSN string, maxConns int, extensions []string) PoolConfig {
 	return PoolConfig{
 		DSN:          dsn,
 		GraphDSN:     graphDSN,
 		MaxOpenConns: maxConns,
-		SSLMode:      sslMode,
 		Extensions:   extensions,
 	}
 }

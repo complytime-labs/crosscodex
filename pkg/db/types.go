@@ -40,6 +40,5 @@ type PoolConfig struct {
 	MaxOpenConns int
 	MaxIdleConns int
 	ConnMaxLife  time.Duration
-	SSLMode      string
 	Extensions   []string
 }
