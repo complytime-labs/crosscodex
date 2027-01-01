@@ -6,8 +6,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"log/slog"
+	"math/big"
 
 	"connectrpc.com/connect"
 	. "github.com/onsi/ginkgo/v2"
@@ -207,4 +210,46 @@ var _ = Describe("NewPoolTenantStatus", func() {
 		_, err := gateway.NewPoolTenantStatus(conn).TenantActive(context.Background(), "acme")
 		Expect(err).To(MatchError(ContainSubstring("boom")))
 	})
+})
+
+var _ = Describe("auth interceptor certificate refusal", func() {
+	// The caller is told only that authentication failed, so the log is where
+	// an operator finds out why.
+	DescribeTable("logs why, and does not tell the caller",
+		func(call func(connect.Interceptor, context.Context) error) {
+			x509Auth, err := authn.NewX509Authenticator(authn.X509Config{
+				SingleTenant: true, DefaultTenant: "acme",
+				Mappings: []authn.X509Mapping{{Match: authn.X509Match{Organization: "Acme"}, Roles: []string{authn.RoleReviewer}}},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			reg, err := authn.NewRegistry(nil, []authn.Authenticator{x509Auth})
+			Expect(err).NotTo(HaveOccurred())
+			var logs bytes.Buffer
+			svc := gateway.NewService(gateway.WithAuthn(reg), gateway.WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+			ctx := gateway.ExportContextWithTLSState(context.Background(), &tls.ConnectionState{PeerCertificates: []*x509.Certificate{
+				{SerialNumber: big.NewInt(42), Subject: pkix.Name{Organization: []string{"Acme"}}},
+			}})
+
+			err = call(gateway.ExportAuthInterceptor(svc, &fakeTenantStatus{active: true}), ctx)
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnauthenticated))
+			Expect(err).To(MatchError(HaveSuffix("authentication failed")))
+			Expect(err).NotTo(MatchError(ContainSubstring("common name")))
+			Expect(logs.String()).To(ContainSubstring("client certificate refused"))
+			Expect(logs.String()).To(ContainSubstring("has no common name (CN)"))
+			Expect(logs.String()).To(ContainSubstring("serial 42"))
+		},
+		Entry("unary", func(i connect.Interceptor, ctx context.Context) error {
+			_, err := i.WrapUnary(func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) {
+				Fail("the handler was reached")
+				return nil, nil
+			})(ctx, connect.NewRequest(&pb.HealthRequest{}))
+			return err
+		}),
+		Entry("streaming", func(i connect.Interceptor, ctx context.Context) error {
+			return i.WrapStreamingHandler(func(context.Context, connect.StreamingHandlerConn) error {
+				Fail("the handler was reached")
+				return nil
+			})(ctx, fakeStreamConn{})
+		}),
+	)
 })

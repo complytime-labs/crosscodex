@@ -91,7 +91,8 @@ func NewX509Authenticator(cfg X509Config) (*X509Authenticator, error) {
 
 // Authenticate extracts identity from a client certificate. The first mapping
 // whose Match accepts the leaf certificate decides roles (and, in multi-tenant
-// mode, the tenant); no match is ErrAuthenticationFailed.
+// mode, the tenant); no match, or a certificate with no common name, is
+// ErrAuthenticationFailed.
 //
 // SECURITY NOTE: This authenticator does not perform CRL or OCSP revocation
 // checking. A compromised or revoked certificate remains valid until it
@@ -112,6 +113,13 @@ func (a *X509Authenticator) Authenticate(_ context.Context, req *Request) (*Iden
 	for _, m := range a.config.Mappings {
 		if !m.Match.Matches(leaf) {
 			continue
+		}
+		// The CN becomes the identity's subject, which scopes a non-admin to
+		// its own jobs. pkg/db reads an empty one as "no user" and applies the
+		// tenant scope alone, so it must never get that far.
+		if leaf.Subject.CommonName == "" {
+			return nil, fmt.Errorf("client certificate O=%v, serial %s, has no common name (CN), so its jobs cannot be told from other users': issue a certificate with a CN: %w",
+				leaf.Subject.Organization, leaf.SerialNumber, ErrAuthenticationFailed)
 		}
 		tenantID := a.config.DefaultTenant
 		if !a.config.SingleTenant {

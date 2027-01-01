@@ -1281,7 +1281,7 @@ X.509 client certificates are the only way to sign in today. The GSSAPI and SAML
 
 ### Roles and job access
 
-A certificate gets its tenant and roles from `auth.x509_mappings` (see [Key Configuration Examples](#key-configuration-examples)). The roles are `admin` and `reviewer`; neither includes the other. Every mapped certificate of a tenant is a user of that tenant, whatever its roles: today any user may import catalogs and start analysis jobs, and only the calls below that name a role check one. A finer authorization model is planned ([#288](https://github.com/complytime-labs/crosscodex/issues/288)).
+A certificate gets its tenant and roles from `auth.x509_mappings` (see [Key Configuration Examples](#key-configuration-examples)). The roles are `admin` and `reviewer`; neither includes the other. Whatever field a mapping matches, the certificate needs a common name (CN): it is the user's name, and a certificate without one is refused. Give each person a different CN, because certificates of one tenant that share a CN are one user. Every mapped certificate of a tenant is a user of that tenant, whatever its roles: today any user may import catalogs and start analysis jobs, and only the calls below that name a role check one. A finer authorization model is planned ([#288](https://github.com/complytime-labs/crosscodex/issues/288)).
 
 A job belongs to the user who started it. An admin of the tenant may read, cancel and retry every job of the tenant; any other user only its own. Asking about another user's job answers exactly as for a job that does not exist (`NOT_FOUND`), so the answer does not reveal that the job exists. Reviewer calls are the exception: they act on any completed job of the tenant.
 

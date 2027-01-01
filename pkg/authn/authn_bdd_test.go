@@ -817,6 +817,34 @@ var _ = Describe("Authn Package", Ordered, func() {
 			})
 		})
 
+		// An identity with no subject has no user for the per-user job filter to
+		// apply, so it would see every job of its tenant.
+		DescribeTable("refuses a certificate with no common name that a mapping matches",
+			func(singleTenant bool, match authn.X509Match) {
+				cfg := authn.X509Config{SingleTenant: singleTenant, Mappings: []authn.X509Mapping{
+					{Match: match, Tenant: "acme-tenant", Roles: []string{authn.RoleReviewer}},
+				}}
+				if singleTenant {
+					cfg.DefaultTenant = "acme-tenant"
+				}
+				auth, err := authn.NewX509Authenticator(cfg)
+				Expect(err).NotTo(HaveOccurred())
+				_, err = auth.Authenticate(context.Background(), &authn.Request{TLSState: tlsStateWith(acmeCert)})
+				Expect(err).NotTo(HaveOccurred(), "the mapping must match the certificate")
+
+				nameless := *acmeCert
+				nameless.Subject.CommonName = ""
+				identity, err := auth.Authenticate(context.Background(), &authn.Request{TLSState: tlsStateWith(&nameless)})
+				Expect(err).To(MatchError(authn.ErrAuthenticationFailed))
+				Expect(err).To(MatchError(ContainSubstring("has no common name (CN)")))
+				Expect(err).To(MatchError(ContainSubstring("issue a certificate with a CN")))
+				Expect(identity).To(BeNil())
+			},
+			Entry("multi-tenant, by organization", false, authn.X509Match{Organization: "Acme*"}),
+			Entry("multi-tenant, by email", false, authn.X509Match{SANEmail: "admin@acme.com"}),
+			Entry("single-tenant, by organizational unit", true, authn.X509Match{OrgUnit: "Engineering"}),
+		)
+
 		Describe("Claims extraction in Authenticate", func() {
 			It("populates claims from the leaf certificate", func() {
 				auth, err := authn.NewX509Authenticator(authn.X509Config{
