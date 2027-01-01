@@ -3,6 +3,8 @@ package config_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -129,4 +131,43 @@ var _ = Describe("RetentionConfig defaults round-trip", func() {
 		Expect(cfg.Retention.Defaults.JobResults).To(Equal("90d"))
 		Expect(cfg.Retention.Defaults.Catalogs).To(Equal("indefinite"))
 	})
+})
+
+var _ = Describe("retention.archive and storage.objects", func() {
+	load := func(objects, archive string) error {
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_CONFIG_HOME", home)
+		Expect(os.MkdirAll(filepath.Join(home, "crosscodex"), 0o700)).To(Succeed())
+		yaml := "storage:\n  objects: " + objects + "\nretention:\n  archive: " + archive + "\n"
+		Expect(os.WriteFile(filepath.Join(home, "crosscodex", "config.yaml"), []byte(yaml), 0o600)).To(Succeed())
+		_, err := config.NewLoader().Load(context.Background())
+		return err
+	}
+
+	// A purge deletes the primary object once its archive copy reads back, so
+	// an archive in the same place would lose the only copy.
+	DescribeTable("refuses an archive that shares the object store",
+		func(objects, archive, field string) {
+			err := load(objects, archive)
+			Expect(err).To(MatchError(config.ErrInvalidConfig))
+			Expect(err).To(MatchError(ContainSubstring("a purge would delete the only copy")))
+			expectOnlyFieldError(err, field)
+		},
+		Entry("same directory", "{backend: local, base_path: /srv/objects}", "{backend: local, local: {path: /srv/objects}}", "retention.archive.local.path"),
+		Entry("same directory, spelled differently", "{backend: local, base_path: /srv/objects}", "{backend: local, local: {path: /srv/x/../objects/}}", "retention.archive.local.path"),
+		Entry("archive inside the object store", "{backend: local, base_path: /srv/objects}", "{backend: local, local: {path: /srv/objects/archive}}", "retention.archive.local.path"),
+		Entry("object store inside the archive", "{backend: local, base_path: /srv/a/objects}", "{backend: local, local: {path: /srv/a}}", "retention.archive.local.path"),
+		Entry("same bucket", "{backend: s3, bucket: cc}", "{backend: s3, s3: {bucket: cc}}", "retention.archive.s3.bucket"),
+	)
+
+	DescribeTable("accepts an archive of its own",
+		func(objects, archive string) {
+			Expect(load(objects, archive)).To(Succeed())
+		},
+		Entry("sibling directory with a shared name prefix", "{backend: local, base_path: /srv/objects}", "{backend: local, local: {path: /srv/objects-archive}}"),
+		Entry("another bucket", "{backend: s3, bucket: cc}", "{backend: s3, s3: {bucket: cc-archive}}"),
+		Entry("local objects, s3 archive", "{backend: local, base_path: /srv/objects}", "{backend: s3, s3: {bucket: cc}}"),
+		Entry("s3 objects, local archive", "{backend: s3, bucket: cc}", "{backend: local, local: {path: /srv/archive}}"),
+		Entry("no archive, with its path left set", "{backend: local, base_path: /srv/objects}", "{backend: '', local: {path: /srv/objects}}"),
+	)
 })

@@ -82,6 +82,10 @@ Purge never runs on data that was not provably archived first. The archiver
 
 - For object candidates: `Get` from primary, `Put` to archive, then `Get` the
   archived copy back and compare `storage.ContentHash` of source and read-back.
+  The two stores must be separate, or the read-back compares an object with
+  itself: `pkg/config` (`validateArchiveStore`) refuses an archive that overlaps
+  `storage.objects`. It compares configured names only, so it does not see a
+  symlink, a bind mount or an S3 access point that leads to the same place.
 - For relational candidates: serialize to JSON inside a tenant transaction, `Put`
   it to the archive at the deterministic key `db/<class>/<id>.json`, read it back,
   and compare hashes. Every relational class is an **aggregate** — a parent row

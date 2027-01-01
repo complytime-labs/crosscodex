@@ -1851,6 +1851,31 @@ func (rc *RetentionConfig) validate(tracker *sourceTracker) error {
 	return p.err()
 }
 
+// validateArchiveStore refuses an archive in the same place as the object
+// store. The archiver would write each object over itself and find the copy
+// intact, and the purge would then delete the only one. Bucket names are
+// compared without the endpoint: the archive has no endpoint setting of its
+// own, so nothing here can tell two stores with one bucket name apart.
+func validateArchiveStore(a *ArchiveConfig, objects *ObjectStorageConfig, tracker *sourceTracker) error {
+	if a.Backend != objects.Backend {
+		return nil
+	}
+	var p problems
+	switch a.Backend {
+	case "local":
+		if a.Local.Path != "" && objects.BasePath != "" && pathsOverlap(a.Local.Path, objects.BasePath) {
+			p.add("retention.archive.local.path", "retention.archive.local.path %q%s overlaps storage.objects.base_path %q: a purge would delete the only copy of what it archived. Use a separate directory: %w",
+				a.Local.Path, formatSource(tracker, "retention.archive.local.path"), objects.BasePath, ErrInvalidConfig)
+		}
+	case "s3":
+		if a.S3.Bucket != "" && a.S3.Bucket == objects.Bucket {
+			p.add("retention.archive.s3.bucket", "retention.archive.s3.bucket %q%s is also storage.objects.bucket: a purge would delete the only copy of what it archived. Use a separate bucket: %w",
+				a.S3.Bucket, formatSource(tracker, "retention.archive.s3.bucket"), ErrInvalidConfig)
+		}
+	}
+	return p.err()
+}
+
 // For returns the effective RetentionTiers for a tenant. Non-empty fields in
 // the tenant's override replace the corresponding default field; empty fields
 // fall back to the default.

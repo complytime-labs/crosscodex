@@ -92,6 +92,8 @@ retention:
   scan_schedule: ""
 
   # Archive backend for data moved out of the primary store before purge.
+  # It must not share a directory or bucket with storage.objects: the purge
+  # would delete the only copy, so the configuration is refused.
   archive:
     backend: local          # local | s3 | "" (disabled)
     local:
