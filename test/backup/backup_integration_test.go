@@ -466,6 +466,25 @@ func destinationSpecs(dest string) func() {
 			Expect(rows).NotTo(ContainElement("acme-corp|B"))
 		})
 
+		// The database restored above keeps its recovery settings, and every
+		// backup taken from it carries them.
+		It("restores to the end of the WAL from a backup of a database that was itself restored to a point in time", func() {
+			_, err := db.Exec(`INSERT INTO backup_it_rows (tenant_id, payload) VALUES ('acme-corp', 'C')`)
+			Expect(err).NotTo(HaveOccurred())
+			out, code := s.admin("run")
+			Expect(code).To(BeZero(), out)
+			base := walgNameRe.FindString(out)
+			_, err = db.Exec(`INSERT INTO backup_it_rows (tenant_id, payload) VALUES ('acme-corp', 'D')`)
+			Expect(err).NotTo(HaveOccurred())
+			switchAndWaitArchived(db)
+
+			s.destroyDB()
+			out, code = s.dbRestore(base)
+			Expect(code).To(BeZero(), out)
+			s.startDB(db)
+			Expect(dbRows(db)).To(ContainElements("acme-corp|A", "acme-corp|C", "acme-corp|D"))
+		})
+
 		It("verify fails when an archived WAL segment is missing", func() {
 			// wal-verify walks back from the current segment and reports gaps
 			// among the newest WALG_UPLOAD_CONCURRENCY (default 16) segments
