@@ -100,7 +100,7 @@ services:
       retries: 30
 
   nats:
-    image: docker.io/nats:2.11.17-alpine@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
+    image: docker.io/nats:2.15.4-alpine@sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523
     restart: unless-stopped
     group_add: ["10001"]
     # Stays root (uid 0): existing jetstream volumes hold root-owned files, and
