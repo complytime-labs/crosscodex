@@ -71,6 +71,7 @@ func (i *connectAuthInterceptor) WrapUnary(next connect.UnaryFunc) connect.Unary
 		identity, err := i.service.authn.Authenticate(ctx, authReq)
 		if err != nil {
 			i.service.recordAuthFailure(ctx, "auth_failed")
+			i.service.logger.WarnContext(ctx, "client certificate refused", "client_ip", authReq.ClientIP, "error", err)
 			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication failed"))
 		}
 
@@ -153,6 +154,7 @@ func (i *connectAuthInterceptor) WrapStreamingHandler(next connect.StreamingHand
 		identity, err := i.service.authn.Authenticate(ctx, authReq)
 		if err != nil {
 			i.service.recordAuthFailure(ctx, "auth_failed")
+			i.service.logger.WarnContext(ctx, "client certificate refused", "client_ip", authReq.ClientIP, "error", err)
 			return connect.NewError(connect.CodeUnauthenticated, errors.New("authentication failed"))
 		}
 
