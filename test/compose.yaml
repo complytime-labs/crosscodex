@@ -142,7 +142,7 @@ services:
 
   litellm:
     profiles: [llm, all]
-    image: docker.io/litellm/litellm:1.87.1@sha256:9de33287d844a164f873479a04eebe065610e131d7e3aaf010f520fb5b4cfd7b
+    image: docker.io/litellm/litellm:v1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
     container_name: crosscodex-test-litellm
     ports:
       - "14000:14000"
