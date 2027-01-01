@@ -26,11 +26,11 @@ vars:
   IMAGE_PREFIX: '{{.CROSSCODEX_IMAGE_PREFIX | default .IMAGE_PREFIX_DOTENV | default ""}}'
   IMAGE_REF_ERROR: >-
     {{if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" .TAG)}}TAG is {{quote .TAG}}, which is not an image tag
-    (letters, digits, _ . - only, at most 128). Set TAG to a release such as v0.0.1, or leave it unset for latest.
+    (letters, digits, _ . - only, at most 128). Set TAG to a release such as v0.0.2, or leave it unset for latest.
     {{- else if not (regexMatch "^([a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)*/)?$" .IMAGE_PREFIX)}}CROSSCODEX_IMAGE_PREFIX
     is {{quote .IMAGE_PREFIX}}: it must be empty (images built here) or a lowercase registry path ending in "/", such as ghcr.io/complytime-labs/.
     {{- else if and .IMAGE_PREFIX (eq .TAG "latest")}}CROSSCODEX_IMAGE_PREFIX is {{quote .IMAGE_PREFIX}} but TAG is latest: releases
-    publish only version tags. Set TAG to the release to run, such as TAG=v0.0.1.{{end}}
+    publish only version tags. Set TAG to the release to run, such as TAG=v0.0.2.{{end}}
   VERSION: '{{.VERSION | default "dev"}}'
   GIT_COMMIT:
     sh: git rev-parse HEAD 2>/dev/null || echo unknown

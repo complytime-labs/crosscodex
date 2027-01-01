@@ -32,7 +32,7 @@
 # crosscodex-litellm-tls. Unset, the prefix is empty and TAG is latest: the
 # images `task deploy:build` builds locally. To run a release instead, set
 # CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/ and TAG=<release> (e.g.
-# v0.0.1) in .env or the environment; compose then pulls them.
+# v0.0.2) in .env or the environment; compose then pulls them.
 #
 # Database roles: crosscodexd connects only as the restricted roles app_user
 # and graph_user, and refuses to start as a superuser or the schema owner.

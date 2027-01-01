@@ -4,7 +4,9 @@
 # is built or started: deploy/local_up.sh and test/deploy/smoke_up.sh print
 # "ran=<script>" and the identity, then exit 3 (deploy/local_reviewer.sh too); a nested `task` (deploy:local:down
 # runs `task deploy:down`) prints "nested_task=<args>" and the identity, then
-# exits with $STUB_TASK_EXIT (default 0). Before the run, .local/crosscodex holds
+# exits with $STUB_TASK_EXIT (default 0). podman and docker are stubs too, so
+# no real container or volume is touched; the commands they were given are
+# printed after the run as "engine=<args>". Before the run, .local/crosscodex holds
 # a marker; after it, "pki=present|removed" says whether the task deleted it.
 # Paths under the scratch copy are printed as ROOT.
 # Env: FOREIGN_STACK  non-empty: run the task as from a shell that exports
@@ -45,7 +47,11 @@ printf '#!/bin/sh\necho "ran=smoke_up.sh"\nidentity\nexit 3\n' >"$d/test/deploy/
 printf '#!/bin/sh\necho "ran=local_reviewer.sh"\nidentity\nexit 3\n' >"$d/deploy/local_reviewer.sh"
 # shellcheck disable=SC2016 # the $ must reach the stub unexpanded
 printf '#!/bin/sh\necho "nested_task=$*"\nidentity\nexit "${STUB_TASK_EXIT:-0}"\n' >"$d/bin/task"
-chmod +x "$d/bin/identity" "$d/bin/task"
+# The Taskfiles read some engine output, so the stub logs to a file instead.
+# shellcheck disable=SC2016 # the $ must reach the stub unexpanded
+printf '#!/bin/sh\necho "engine=$*" >>"$SCRATCH/engine.log"\n' >"$d/bin/podman"
+cp "$d/bin/podman" "$d/bin/docker"
+chmod +x "$d/bin/identity" "$d/bin/task" "$d/bin/podman" "$d/bin/docker"
 mkdir -p "$d/.local/crosscodex"
 if [ -n "${FOREIGN_STACK:-}" ]; then
 	for k in COMPOSE_PROJECT_NAME CROSSCODEX_CERTS_VOLUME CROSSCODEX_CLIENT_CERTS_VOLUME \
@@ -56,4 +62,5 @@ if [ -n "${FOREIGN_STACK:-}" ]; then
 fi
 (cd "$d" && SCRATCH="$d" PATH="$d/bin:$PATH" "$task_bin" "$@" 2>&1)
 echo "task_exit=$?"
+if [ -f "$d/engine.log" ]; then cat "$d/engine.log"; fi
 if [ -d "$d/.local/crosscodex" ]; then echo "pki=present"; else echo "pki=removed"; fi

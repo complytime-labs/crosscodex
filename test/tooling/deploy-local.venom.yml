@@ -227,4 +227,5 @@ testcases:
         assertions:
           - result.systemout ShouldContainSubstring "nested_task=deploy:down VOLUMES=1"
           - result.systemout ShouldContainSubstring COMPOSE_PROJECT_NAME=crosscodex-smoke
+          - result.systemout ShouldContainSubstring "engine=volume rm -f crosscodex-smoke_crosscodex-backup"
           - result.systemout ShouldContainSubstring "owned=7 leaked=0"
