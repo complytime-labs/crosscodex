@@ -31,7 +31,7 @@ services:
     # RUSTFS_ACCESS_KEY / RUSTFS_SECRET_KEY, serves GET /health, and without
     # RUSTFS_SERVER_DOMAINS accepts path-style requests only, which both
     # clients send to a custom endpoint.
-    image: docker.io/rustfs/rustfs:1.0.6@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+    image: docker.io/rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -55,7 +55,7 @@ services:
   # signs the S3 requests itself (SigV4), so no extra client image is needed.
   # A wrong credential fails the HEAD and the PUT (403), so the stack stops.
   rustfs-init:
-    image: docker.io/rustfs/rustfs:1.0.6@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+    image: docker.io/rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
     restart: "no"
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
