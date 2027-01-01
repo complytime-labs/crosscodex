@@ -65,6 +65,7 @@ func validate(cfg *Config, tracker *sourceTracker) error {
 		validateCleaning(&cfg.Cleaning, tracker),
 		validateFeedback(&cfg.Feedback, tracker),
 		cfg.Retention.validate(tracker),
+		validateArchiveStore(&cfg.Retention.Archive, &cfg.Storage.Objects, tracker),
 		validateBackup(&cfg.Backup, &cfg.Storage.Objects, tracker),
 		validateGraph(&cfg.Graph, tracker),
 		validateNATS(&cfg.NATS, tracker),
