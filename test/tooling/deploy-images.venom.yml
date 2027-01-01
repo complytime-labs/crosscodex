@@ -48,7 +48,7 @@ testcases:
         script: bash {{.root}}/test/tooling/lib/deploy-ingestion.sh {{.root}} deploy:up CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/
         assertions:
           - result.systemout ShouldNotContainSubstring task_exit=0
-          - result.systemout ShouldContainSubstring "releases publish only version tags. Set TAG to the release to run, such as TAG=v0.0.1."
+          - result.systemout ShouldContainSubstring "releases publish only version tags. Set TAG to the release to run, such as TAG=v0.0.2."
           - result.systemout ShouldNotContainSubstring "podman:"
           - result.systemout ShouldNotContainSubstring "compose:"
           - result.systemout ShouldContainSubstring env_unchanged=yes

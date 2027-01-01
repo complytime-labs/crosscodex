@@ -29,7 +29,7 @@ ______________________________________________________________________
 
 ## Status
 
-v0.0.1 is the first release. CrossCodex is pre-1.0: the CLI flags and output, the configuration keys, the Connect/gRPC API and the database schema may change in any release, and each breaking change is listed under [Upgrading](#upgrading).
+v0.0.2 is the current release. It fixes defects found in v0.0.1, some of which can lose data or leave a connection unprotected; every deployment should upgrade (see [Upgrading](#upgrading)). CrossCodex is pre-1.0: the CLI flags and output, the configuration keys, the Connect/gRPC API and the database schema may change in any release, and each breaking change is listed under [Upgrading](#upgrading).
 
 What works today:
 
@@ -81,7 +81,7 @@ Two things follow. 80% sits inside the range people reach, toward the upper end 
 
 How the project holds itself to this:
 
-- Every release records its scores for the targets above, on the same catalog pairs, under [`test/eval/crosswalk/results/`](test/eval/crosswalk/results/). The v0.0.1 column is the starting line.
+- Every release records its scores for the targets above, on the same catalog pairs, under [`test/eval/crosswalk/results/`](test/eval/crosswalk/results/). The v0.0.1 column is the starting line. v0.0.2 does not change the analysis, so the v0.0.1 scores apply to it.
 - A change to the analysis defaults (prompts, models, stages, thresholds) is adopted on measurement: it has to hold every bar already met and should move one that is not.
 - The bars only go up. Once a release clears 80% on a target, the next goal for that target is set above it.
 - The human figures are evidence, not a fixed number. When better measurements of people mapping controls appear, the table and the bars are updated to match.
@@ -142,7 +142,7 @@ Step 2 also needs a checkout, for the compose files and tasks that run the stack
 ```sh
 git clone https://github.com/complytime-labs/crosscodex.git
 cd crosscodex
-git checkout v0.0.1
+git checkout v0.0.2
 ```
 
 To build the binaries from the checkout instead of downloading them, run `task build` there.
@@ -163,7 +163,7 @@ Every release binary and container image carries a build-provenance attestation,
 
 ```sh
 gh attestation verify crosscodex-linux-amd64 --repo complytime-labs/crosscodex
-gh attestation verify oci://ghcr.io/complytime-labs/crosscodexd:v0.0.1 --repo complytime-labs/crosscodex
+gh attestation verify oci://ghcr.io/complytime-labs/crosscodexd:v0.0.2 --repo complytime-labs/crosscodex
 ```
 
 `--repo` is required (or `--owner`): it is the identity the attestation must name. The command fails if the file or image does not match an attestation from that repository. The images (`crosscodexd`, `crosscodex-cli`, `crosscodex-db`, `crosscodex-litellm-tls`) also carry an SPDX SBOM and BuildKit's own provenance, attached to the image index; read them with a BuildKit-aware tool such as `docker buildx imagetools inspect`. `crosscodex-db` is published for `linux/amd64` only; the other images also have `linux/arm64`. There is no `:latest` tag: name the release.
@@ -588,7 +588,15 @@ v0.0.1 was the first release. Every breaking change since (CLI flags and output,
 
 **v0.0.2**
 
+- **Local and smoke tasks ignore stack variables in your shell.** In v0.0.1, an exported `COMPOSE_PROJECT_NAME`, `CERTS_DIR`, `CROSSCODEX_GATEWAY_PORT` or `CROSSCODEX_*_VOLUME` made `task deploy:local*` and `task deploy:smoke*` act on the stack it named, and a teardown could delete that stack's data. They now always use their own names, port and certificates. If you relied on those variables to rename or move the local stack, that no longer works. While you still run v0.0.1, unset them first.
 - **An unknown control ID is an error.** `results summary`, `export`, `candidates` and `debug` returned nothing, with exit code 0, for a control ID the job does not know, the bare identifier included (`--control ac-2`). The identifier now works when only one of the job's catalogs has it. An ID in neither catalog fails with `NotFound`, and an identifier in both fails with `InvalidArgument` and the full IDs to choose from. The same holds for `control_id` in `ListJobMappings` and `ListJobCandidates`. If you filtered by identifier in v0.0.1 and got nothing, run it again. `results debug` with a mapping ID needs the v0.0.2 CLI against a v0.0.2 server.
+- **`database.ssl_mode` now takes effect.** v0.0.1 ignored it, so a deployment that set `verify-full` there and no `sslmode` in its DSNs could connect without TLS. The mode now applies to every database DSN, and to `backup.dsn`, that names no `sslmode`. A DSN that names a weaker mode is refused at startup, with its key: remove `sslmode` from that DSN, or lower `database.ssl_mode`. `verify-ca` and `verify-full` need `sslrootcert` in the DSN unless the system already trusts the server's CA. The compose stack sets all of this already.
+- **A legal hold on a job covers what the job used.** In v0.0.1, `admin hold create --job` kept only the job's results: a scan could still purge its attestations and its catalogs. It now keeps those, and the signed import records of all the tenant's catalogs. If you have a job hold and `retention` purges on, upgrade before the next scan. A scan now reports more items as held.
+- **Restoring a backup of a restored database no longer loses changes.** In v0.0.1, once you had restored a database with `--target-time`, a later backup of it kept that target. Restoring that backup without `--target-time` started normally but, with no error, left out every change made after the backup was taken. If you restored a database twice this way, check it for missing changes. The fix is in the `crosscodex-db` image, and it also restores backups you already have correctly.
+- **The retention archive must be a separate store.** v0.0.1 accepted a `retention.archive` in the same directory or bucket as `storage.objects`, and a purge then deleted the only copy of each object. The configuration is now refused at startup, and so is one directory inside the other. Give the archive a directory or bucket of its own; if the old one was inside the object store, move its files there. The compose stack already keeps them apart.
+- **A client certificate needs a common name (CN).** In v0.0.1, a certificate without one that matched an `auth.x509_mappings` entry by another field, such as its organization, could read every job in its tenant without being an admin. It is now refused, and the gateway logs why any certificate is refused. Issue a certificate with a CN to anyone who has none.
+- **The gateway limits what it reads.** A caller with no client certificate is refused before its request is read, and no request may be much larger than `server.max_upload_size` (128 MiB by default). In v0.0.1 only streamed uploads had that limit, so raise it if you send larger documents in one message.
+- **Building from source needs Go 1.27.5.** v0.0.1 needed Go 1.26. This includes `task deploy:local`, which builds the CLI.
 
 **v0.0.1**
 
@@ -604,7 +612,7 @@ The changes made while CrossCodex was developed before the first release are kep
 
 ## Architecture
 
-CrossCodex is seven services in one Go module. `crosscodexd` runs them together in one process (role `all`, the layout v0.0.1 ships and tests end to end), or as separate processes selected with `--role` (see [Deployment Modes](#deployment-modes) for what is supported). Shared infrastructure lives in `pkg/` (`config`, `db`, `storage`, `natsbus`, `tlsconfig`, `authn`, `tenant`, `telemetry`, `llmclient`) and domain packages in `pkg/` (`analyzer`, `attestation`, `oscal`, `graphdb`, `vectordb`, `prompt`). The services are in `internal/`: `worker` (LLM task execution), `synthesis` (viability ranking and quality diagnostics), `graph` (compliance relationship graph), `analysis` (analysis engine), `catalog` (OSCAL catalog management), `gateway` (API gateway), `pipeline` (job orchestration), and the analyzer plugins (`internal/analyzer/`: `classify`, `embedding`, `relationship`, `requires`, `critique` and `artifacts`).
+CrossCodex is seven services in one Go module. `crosscodexd` runs them together in one process (role `all`, the layout v0.0.2 ships and tests end to end), or as separate processes selected with `--role` (see [Deployment Modes](#deployment-modes) for what is supported). Shared infrastructure lives in `pkg/` (`config`, `db`, `storage`, `natsbus`, `tlsconfig`, `authn`, `tenant`, `telemetry`, `llmclient`) and domain packages in `pkg/` (`analyzer`, `attestation`, `oscal`, `graphdb`, `vectordb`, `prompt`). The services are in `internal/`: `worker` (LLM task execution), `synthesis` (viability ranking and quality diagnostics), `graph` (compliance relationship graph), `analysis` (analysis engine), `catalog` (OSCAL catalog management), `gateway` (API gateway), `pipeline` (job orchestration), and the analyzer plugins (`internal/analyzer/`: `classify`, `embedding`, `relationship`, `requires`, `critique` and `artifacts`).
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {
@@ -687,13 +695,13 @@ The Ingestion service lives in its own repository, [complytime-labs/crosscodex-i
 
 ### Deployment Modes
 
-| Mode                                                                         | Status in v0.0.1           | What it is                                                                                                                                         |
+| Mode                                                                         | Status in v0.0.2           | What it is                                                                                                                                         |
 |------------------------------------------------------------------------------|----------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|
 | Embedded                                                                     | Supported, limited         | The CLI runs the services in its own process. Catalog import, list and inspect work; analysis, crosswalks, graph queries and edge cleaning do not. |
 | Single host, compose, role `all`                                             | **Supported**              | One `crosscodexd` process plus PostgreSQL, NATS and an LLM gateway in containers, with mutual TLS. This is the layout to deploy.                   |
 | Single host, LLM gateway Praxis (`LLM_GATEWAY=praxis`)                       | Experimental               | A spike on alpha software with known differences from LiteLLM; see [deploy/README.md](deploy/README.md#praxis-gateway).                            |
 | Separate roles (`--role gateway`, `pipeline`, `worker`, `graph`)             | Implemented, not supported | The daemon starts each role, and the tests exercise them, but no deployment recipe ships for them.                                                 |
-| Multi-host, external PostgreSQL and NATS clusters, FIPS 140 container images | Planned                    | Tracked in issue [#17](https://github.com/complytime-labs/crosscodex/issues/17). Nothing in v0.0.1 provides it.                                    |
+| Multi-host, external PostgreSQL and NATS clusters, FIPS 140 container images | Planned                    | Tracked in issue [#17](https://github.com/complytime-labs/crosscodex/issues/17). Nothing in v0.0.2 provides it.                                    |
 
 - **Embedded** -- All services in one process with auto-bootstrapped mTLS. Requires PostgreSQL with AGE and pgvector extensions (start with `task dev:up`). Local filesystem for object storage. Catalog import, list, and inspect work for OSCAL JSON documents. Analysis does not run in embedded mode: `crosscodex run start` fails with an error that says to start `crosscodexd` and set `cli.endpoint`, and no job is stored. Run `crosscodexd migrate` before starting `crosscodexd` against a database. `crosscodexd` (default `--role=all`) bootstraps a DB pool and NATS client and runs the graph, worker, and gateway/pipeline roles together in one process; analysis result persistence is durable end-to-end at the library layer (`internal/pipeline`, `pkg/analyzer`).
 - **Single host, compose** -- Full mutual TLS across all services (PostgreSQL, NATS, the LLM gateway, CrossCodex gateway). One-command bring-up via `task deploy:up` after populating `deploy/.env` and generating certificates with `task deploy:certs`; `task deploy:local` is the offline variant for trying it. The default LiteLLM gateway runs behind a stunnel sidecar to provide end-to-end mTLS. Every container drops all Linux capabilities (one-shot `backup-init` keeps the four it needs), runs with no-new-privileges and memory and pids limits, and all but `db-restore` have a read-only root filesystem. See [deploy/README.md](deploy/README.md) for setup, first-use CLI commands, and operations.

@@ -30,7 +30,7 @@ Edit `deploy/.env` and fill in these required values:
 | `CROSSCODEX_LLM_DEFAULT_MODEL`   | Model alias the daemon requests for general inference (must exist in the gateway config: `deploy/litellm/config.yaml` or `deploy/praxis/config.yaml`) | `default`                  |
 | `CROSSCODEX_LLM_EMBEDDING_MODEL` | Model alias the daemon requests for embeddings (must exist in the gateway config: `deploy/litellm/config.yaml` or `deploy/praxis/config.yaml`)        | `embed`                    |
 | `CROSSCODEX_IMAGE_PREFIX`        | Registry path the images come from, ending in `/` (optional; empty builds them here, see [Run a published release](#run-a-published-release)) | `ghcr.io/complytime-labs/` |
-| `TAG`                            | Image tag to run (optional; a release such as `v0.0.1` when the prefix is set, else the tag of the images built here) | `latest`                   |
+| `TAG`                            | Image tag to run (optional; a release such as `v0.0.2` when the prefix is set, else the tag of the images built here) | `latest`                   |
 
 **Security note**: Never commit real secrets. The `.env` file is gitignored by default.
 
@@ -44,10 +44,10 @@ By default `task deploy:up` builds the images from your checkout (`crosscodexd`,
 
 ```bash
 CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/   # the trailing slash is required
-TAG=v0.0.1
+TAG=v0.0.2
 ```
 
-Check out the same release first (`git checkout v0.0.1`). The compose files and `deploy/config.yaml` come from the checkout and the images from `TAG`, so a newer checkout can give an older daemon settings it does not know. To try a release without an LLM provider, see [Try a release offline](#try-a-release-offline).
+Check out the same release first (`git checkout v0.0.2`). The compose files and `deploy/config.yaml` come from the checkout and the images from `TAG`, so a newer checkout can give an older daemon settings it does not know. To try a release without an LLM provider, see [Try a release offline](#try-a-release-offline).
 
 Nothing is built: compose pulls `<prefix>crosscodexd:<TAG>`, `crosscodex-db` and `crosscodex-litellm-tls`. Releases publish only version tags, and there is no `:latest`, so a prefix with `TAG` unset or `latest` is refused with a message saying so, as is a prefix that is not a lowercase registry path ending in `/`. With the prefix empty (the default) the local build described below applies. Every release image carries a provenance attestation you can verify; see [Verify a release](../README.md#verify-a-release). `crosscodex-db` is published for `linux/amd64` only; the other images also have `linux/arm64`.
 
@@ -351,10 +351,10 @@ When the gateway is healthy, the task builds the CLI into `.local/crosscodex/bin
 `deploy:local` builds the images from the checkout unless `deploy/.env` names a release. To try the published images, check out the release and set the same two values as for [`deploy:up`](#run-a-published-release):
 
 ```bash
-git checkout v0.0.1
+git checkout v0.0.2
 # in deploy/.env:
 #   CROSSCODEX_IMAGE_PREFIX=ghcr.io/complytime-labs/
-#   TAG=v0.0.1
+#   TAG=v0.0.2
 task deploy:local
 ```
 
