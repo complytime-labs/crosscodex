@@ -5,7 +5,7 @@
 # -f files, so this fragment adds to the daemon without restating it.
 services:
   praxis:
-    image: ghcr.io/praxis-proxy/ai:0.8.0@sha256:f38f429ac97101a18f2c00e0cb7a5ed65090f5534261fa14aa1d105086f332cf
+    image: ghcr.io/praxis-proxy/ai:0.15.1@sha256:c0077839b4ebe14a63a3e9aef508c9d85aff6db70b83bc5dbd323056cc7f6f62
     restart: unless-stopped
     # Runs as praxis (uid 100); joins the cert GID to read its own server-key.pem
     # (0640), the only key it needs.
