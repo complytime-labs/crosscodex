@@ -179,7 +179,7 @@ services:
 
   jaeger:
     profiles: [telemetry, llm, llm-praxis, all]
-    image: docker.io/jaegertracing/jaeger:2.19.0@sha256:ede4864215be4cd85bd8c3129a2fea6c5713c5653c7282c429dba123014bc68b
+    image: docker.io/jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
     container_name: crosscodex-test-jaeger
     ports:
       - "14317:4317" # OTLP gRPC
