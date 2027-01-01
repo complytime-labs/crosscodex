@@ -97,9 +97,8 @@ tasks:
       # at -fuzztime even though nothing crashed (golang/go#75804: a race in
       # the fuzz coordinator, fixed in go1.27). No crash input is written, so
       # such a failure is rerun once. A real finding (crash or hung worker)
-      # always prints "Failing input written to" and is never rerun. The bump
-      # to go1.27 is deferred until Red Hat ships a Go 1.27 toolchain, because
-      # FIPS=1 builds use Red Hat Go's OpenSSL FIPS module.
+      # always prints "Failing input written to" and is never rerun. go.mod
+      # requires a fixed Go, so the rerun is not expected to trigger.
       - |
         set -o pipefail
         failed=0
